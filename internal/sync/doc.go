@@ -121,7 +121,7 @@
 // and deletes in the agent namespace while an update takes the namespace of its payload, so its
 // ownership check could refuse the delete of a resource synced from another namespace
 // (config.ValidateGitOpsNamespaces). TESTKUBE_NAMESPACE alone in the token Environment passes
-// without the capability, as before.
+// without the capability.
 //
 // Each store call takes a Target (target.go): the namespace of the resource and the Environment
 // that config.GitOpsNamespaces.EnvironmentID maps it to, empty for the Environment of the agent
