@@ -24,13 +24,19 @@
 // shared by every Environment of the Organization (declarative.ScopeOrganization, a Board) is one
 // record whatever Environment its namespace syncs into, so for it the rule compares every watched
 // namespace, not only those of one Environment; the winner of a handover still goes to the
-// Environment of its own namespace. Their delete tells apart the resource that lost the check from
-// the one that held the record, by its creationTimestamp, which the runner keeps from the last event
-// of the resource: the delete of a loser sends nothing, so the record stays the winner's, even when
-// the winner pauses its sync. The delete of the holder prepares the next resource as an update
-// would (its SKILL.md read, and normalized), and deletes the record instead when that resource
-// pauses its sync with testkube.io/no-gitops-sync or is invalid, since it could not take the record
-// either; a failure that a retry may clear, such as a missing ConfigMap, is retried.
+// Environment of its own namespace. The creationTimestamp decides which resource syncs, but not
+// which one holds the record: a newer resource keeps the record it synced when an older one appears
+// in a newly watched namespace, and a handover moves the record to a newer one. So the runner
+// remembers, by UID, the resource whose update the store last took for each record
+// (recordHolders), and the delete of a resource sends nothing while another one holds its record,
+// even one that paused its sync since. The delete of the holder, or of a resource whose holder the
+// runner does not know (after a restart), prepares the next resource as an update would (its
+// SKILL.md read, and normalized), and deletes the record instead when that resource pauses its sync
+// with testkube.io/no-gitops-sync or is invalid, since it could not take the record either. A next
+// resource refused for ownership is sent again once the record is deleted, so it claims it. A
+// failure that a retry may clear, such as a missing ConfigMap, is retried. With the holder unknown,
+// the Control Plane's ownership check keeps the delete from removing a record owned from another
+// namespace.
 //
 // Some store rejections do not clear on retry: an ownership conflict, an invalid resource, a
 // forbidden Environment or a name collision (see syncagent.IsRejection). terminalOnRejection wraps

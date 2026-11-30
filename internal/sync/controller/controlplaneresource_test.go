@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"testing"
 
@@ -70,10 +71,20 @@ type fakeControlPlaneResourceStore struct {
 	Err           error
 	// SendErr, when set, is returned by the updates instead of Err.
 	SendErr error
+	// SendErrs are returned by the next updates, one each, before SendErr and Err.
+	SendErrs []error
+	// Sends counts the updates.
+	Sends int
 }
 
 func (s *fakeControlPlaneResourceStore) UpdateOrCreateControlPlaneResource(_ context.Context, target gitopssync.Target, obj declarative.Object) error {
 	s.Sent, s.Target = obj, target
+	s.Sends++
+	if len(s.SendErrs) > 0 {
+		err := s.SendErrs[0]
+		s.SendErrs = s.SendErrs[1:]
+		return err
+	}
 	if s.SendErr != nil {
 		return s.SendErr
 	}
@@ -477,6 +488,7 @@ func requestIn(namespace, name string) reconcile.Request {
 func boardIn(namespace string, created int64) *insightsv1.Board {
 	return &insightsv1.Board{ObjectMeta: metav1.ObjectMeta{
 		Name: "release-health", Namespace: namespace, CreationTimestamp: metav1.Unix(created, 0),
+		UID: types.UID("board-" + namespace),
 	}}
 }
 
@@ -624,52 +636,119 @@ func TestControlPlaneResourceSyncReconciler_DeleteHandsOver(t *testing.T) {
 	})
 }
 
+// boardSync runs one board sync over the reconciles of a test, as the controller does, so what it
+// learns of the record holders carries over. Each reconcile reads with c and sends to store.
+type boardSync struct {
+	t *testing.T
+	s *controlPlaneResourceSync
+}
+
+func newBoardSync(t *testing.T) boardSync {
+	return boardSync{t: t, s: controlPlaneResourceSyncReconciler(nil, nil, nil, boardKind(t), newPausedResources(), nil)}
+}
+
+func (b boardSync) reconcile(c boardClient, store *fakeControlPlaneResourceStore, namespace string) error {
+	b.s.reader, b.s.store = c, store
+	_, err := b.s.Reconcile(b.t.Context(), requestIn(namespace, "release-health"))
+	return err
+}
+
+func (b boardSync) holder(namespace string) types.UID {
+	uid, _ := b.s.holders.get(b.s.recordKey(namespace, "release-health"))
+	return uid
+}
+
+func pausedCopy(board *insightsv1.Board) *insightsv1.Board {
+	out := board.DeepCopy()
+	out.Annotations = map[string]string{noGitOpsSyncAnnotation: "true"}
+	return out
+}
+
+func finalizingCopy(board *insightsv1.Board) *insightsv1.Board {
+	now := metav1.Now()
+	out := board.DeepCopy()
+	out.DeletionTimestamp, out.Finalizers = &now, []string{"keep"}
+	return out
+}
+
 // The delete of a board that lost the name collision check leaves the Control Plane record alone: the
-// record is the older board's, which keeps it even after it paused its sync. Before, the delete skipped
-// the paused older board as a successor and deleted its record.
+// record is the older board's, which keeps it even after it paused its sync.
 func TestControlPlaneResourceSyncReconciler_DeletedLoserKeepsTheRecord(t *testing.T) {
-	owner := boardIn("team-a", 1)
-	owner.Annotations = map[string]string{noGitOpsSyncAnnotation: "true"}
-	loser := boardIn("testkube", 2)
-
-	// The loser is refused while both live.
-	store := &fakeControlPlaneResourceStore{}
-	_, err := controlPlaneResourceSyncReconciler(boardClient{Board: loser, Others: []insightsv1.Board{*owner}}, nil, store, boardKind(t), newPausedResources(), nil).Reconcile(t.Context(), requestIn("testkube", "release-health"))
-	require.ErrorIs(t, err, gitopssync.ErrNameCollision)
-
-	t.Run("deleted", func(t *testing.T) {
-		paused := newPausedResources()
-		paused.predicate().Create(event.CreateEvent{Object: loser})
-		paused.predicate().Delete(event.DeleteEvent{Object: loser})
-		store := &fakeControlPlaneResourceStore{}
-		_, err := controlPlaneResourceSyncReconciler(boardClient{Err: fakeNotFoundErr, Others: []insightsv1.Board{*owner}}, nil, store, boardKind(t), paused, nil).Reconcile(t.Context(), requestIn("testkube", "release-health"))
-		require.NoError(t, err)
-		assert.Empty(t, store.Deleted, "the paused owner's record is kept")
-		assert.Nil(t, store.Sent)
-	})
+	owner, loser := boardIn("team-a", 1), boardIn("testkube", 2)
+	pausedOwner := pausedCopy(owner)
+	b := newBoardSync(t)
+	require.NoError(t, b.reconcile(boardClient{Board: owner, Others: []insightsv1.Board{*loser}}, &fakeControlPlaneResourceStore{}, "team-a"))
+	require.NoError(t, b.reconcile(boardClient{Board: pausedOwner, Others: []insightsv1.Board{*loser}}, &fakeControlPlaneResourceStore{}, "team-a"))
+	require.ErrorIs(t, b.reconcile(boardClient{Board: loser, Others: []insightsv1.Board{*pausedOwner}}, &fakeControlPlaneResourceStore{}, "testkube"), gitopssync.ErrNameCollision)
+	require.Equal(t, owner.UID, b.holder("testkube"), "pausing keeps the record with the owner")
 
 	t.Run("marked for deletion", func(t *testing.T) {
-		now := metav1.Now()
-		finalizing := loser.DeepCopy()
-		finalizing.DeletionTimestamp, finalizing.Finalizers = &now, []string{"keep"}
 		store := &fakeControlPlaneResourceStore{}
-		_, err := controlPlaneResourceSyncReconciler(boardClient{Board: finalizing, Others: []insightsv1.Board{*owner}}, nil, store, boardKind(t), newPausedResources(), nil).Reconcile(t.Context(), requestIn("testkube", "release-health"))
-		require.NoError(t, err)
+		require.NoError(t, b.reconcile(boardClient{Board: finalizingCopy(loser), Others: []insightsv1.Board{*pausedOwner}}, store, "testkube"))
 		assert.Empty(t, store.Deleted)
-		assert.Nil(t, store.Sent)
+		assert.Zero(t, store.Sends)
 	})
-
-	t.Run("the owner's own delete still hands over", func(t *testing.T) {
-		unpaused := owner.DeepCopy()
-		unpaused.Annotations = nil
-		paused := newPausedResources()
-		paused.predicate().Delete(event.DeleteEvent{Object: unpaused})
+	t.Run("deleted", func(t *testing.T) {
+		b.s.paused.predicate().Delete(event.DeleteEvent{Object: loser})
 		store := &fakeControlPlaneResourceStore{}
-		_, err := controlPlaneResourceSyncReconciler(boardClient{Err: fakeNotFoundErr, Others: []insightsv1.Board{*loser}}, nil, store, boardKind(t), paused, nil).Reconcile(t.Context(), requestIn("team-a", "release-health"))
-		require.NoError(t, err)
-		require.NotNil(t, store.Sent)
-		assert.Equal(t, "testkube", store.Target.Namespace)
+		require.NoError(t, b.reconcile(boardClient{Err: fakeNotFoundErr, Others: []insightsv1.Board{*pausedOwner}}, store, "testkube"))
+		assert.Empty(t, store.Deleted, "the paused owner's record is kept")
+		assert.Zero(t, store.Sends)
 	})
+}
+
+// After an upgrade, or when a namespace is newly watched, an older board can win the name collision
+// check while a newer one still owns the stored record, so the older one's update is refused for
+// ownership. Deleting the newer one deletes its record, and the older one then claims it, rather than
+// leaving the record orphaned and the older board blocked.
+func TestControlPlaneResourceSyncReconciler_DeletedHolderNewerThanTheWinner(t *testing.T) {
+	newer, older := boardIn("testkube", 2), boardIn("team-a", 1)
+	conflict := fmt.Errorf("%w: owned from namespace %q", gitopssync.ErrOwnershipConflict, "testkube")
+
+	for name, learn := range map[string]func(b boardSync){
+		"holder unknown, as after a restart": func(boardSync) {},
+		"holder known": func(b boardSync) {
+			require.NoError(t, b.reconcile(boardClient{Board: newer}, &fakeControlPlaneResourceStore{}, "testkube"))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := newBoardSync(t)
+			learn(b)
+			b.s.paused.predicate().Delete(event.DeleteEvent{Object: newer})
+
+			store := &fakeControlPlaneResourceStore{SendErrs: []error{conflict}}
+			require.NoError(t, b.reconcile(boardClient{Err: fakeNotFoundErr, Others: []insightsv1.Board{*older}}, store, "testkube"))
+			assert.Equal(t, "release-health", store.Deleted, "the newer board's record is deleted")
+			assert.Equal(t, gitopssync.Target{Namespace: "testkube"}, store.DeletedTarget)
+			assert.Equal(t, 2, store.Sends, "the older board is sent again once the record is gone")
+			assert.Equal(t, gitopssync.Target{Namespace: "team-a"}, store.Target)
+			assert.Equal(t, older.UID, b.holder("team-a"))
+		})
+	}
+}
+
+// A handover is remembered: when a finalizing board hands its record to the next one, which then
+// pauses its sync, the final delete event of the first board does not delete the record the next one
+// now holds.
+func TestControlPlaneResourceSyncReconciler_HandoverIsRemembered(t *testing.T) {
+	first, next := boardIn("team-a", 1), boardIn("testkube", 2)
+	finalizing := finalizingCopy(first)
+	pausedNext := pausedCopy(next)
+	b := newBoardSync(t)
+	require.NoError(t, b.reconcile(boardClient{Board: first, Others: []insightsv1.Board{*next}}, &fakeControlPlaneResourceStore{}, "team-a"))
+
+	store := &fakeControlPlaneResourceStore{}
+	require.NoError(t, b.reconcile(boardClient{Board: finalizing, Others: []insightsv1.Board{*next}}, store, "team-a"))
+	require.Equal(t, gitopssync.Target{Namespace: "testkube"}, store.Target, "handed over")
+	require.Empty(t, store.Deleted)
+	require.NoError(t, b.reconcile(boardClient{Board: pausedNext, Others: []insightsv1.Board{*finalizing}}, &fakeControlPlaneResourceStore{}, "testkube"))
+	require.Equal(t, next.UID, b.holder("team-a"))
+
+	b.s.paused.predicate().Delete(event.DeleteEvent{Object: finalizing})
+	store = &fakeControlPlaneResourceStore{}
+	require.NoError(t, b.reconcile(boardClient{Err: fakeNotFoundErr, Others: []insightsv1.Board{*pausedNext}}, store, "team-a"))
+	assert.Empty(t, store.Deleted, "the record the paused board holds is kept")
+	assert.Zero(t, store.Sends)
 }
 
 // A kind is synced only when the runner may list and watch it in every watched namespace; one it
