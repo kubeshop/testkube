@@ -624,6 +624,54 @@ func TestControlPlaneResourceSyncReconciler_DeleteHandsOver(t *testing.T) {
 	})
 }
 
+// The delete of a board that lost the name collision check leaves the Control Plane record alone: the
+// record is the older board's, which keeps it even after it paused its sync. Before, the delete skipped
+// the paused older board as a successor and deleted its record.
+func TestControlPlaneResourceSyncReconciler_DeletedLoserKeepsTheRecord(t *testing.T) {
+	owner := boardIn("team-a", 1)
+	owner.Annotations = map[string]string{noGitOpsSyncAnnotation: "true"}
+	loser := boardIn("testkube", 2)
+
+	// The loser is refused while both live.
+	store := &fakeControlPlaneResourceStore{}
+	_, err := controlPlaneResourceSyncReconciler(boardClient{Board: loser, Others: []insightsv1.Board{*owner}}, nil, store, boardKind(t), newPausedResources(), nil).Reconcile(t.Context(), requestIn("testkube", "release-health"))
+	require.ErrorIs(t, err, gitopssync.ErrNameCollision)
+
+	t.Run("deleted", func(t *testing.T) {
+		paused := newPausedResources()
+		paused.predicate().Create(event.CreateEvent{Object: loser})
+		paused.predicate().Delete(event.DeleteEvent{Object: loser})
+		store := &fakeControlPlaneResourceStore{}
+		_, err := controlPlaneResourceSyncReconciler(boardClient{Err: fakeNotFoundErr, Others: []insightsv1.Board{*owner}}, nil, store, boardKind(t), paused, nil).Reconcile(t.Context(), requestIn("testkube", "release-health"))
+		require.NoError(t, err)
+		assert.Empty(t, store.Deleted, "the paused owner's record is kept")
+		assert.Nil(t, store.Sent)
+	})
+
+	t.Run("marked for deletion", func(t *testing.T) {
+		now := metav1.Now()
+		finalizing := loser.DeepCopy()
+		finalizing.DeletionTimestamp, finalizing.Finalizers = &now, []string{"keep"}
+		store := &fakeControlPlaneResourceStore{}
+		_, err := controlPlaneResourceSyncReconciler(boardClient{Board: finalizing, Others: []insightsv1.Board{*owner}}, nil, store, boardKind(t), newPausedResources(), nil).Reconcile(t.Context(), requestIn("testkube", "release-health"))
+		require.NoError(t, err)
+		assert.Empty(t, store.Deleted)
+		assert.Nil(t, store.Sent)
+	})
+
+	t.Run("the owner's own delete still hands over", func(t *testing.T) {
+		unpaused := owner.DeepCopy()
+		unpaused.Annotations = nil
+		paused := newPausedResources()
+		paused.predicate().Delete(event.DeleteEvent{Object: unpaused})
+		store := &fakeControlPlaneResourceStore{}
+		_, err := controlPlaneResourceSyncReconciler(boardClient{Err: fakeNotFoundErr, Others: []insightsv1.Board{*loser}}, nil, store, boardKind(t), paused, nil).Reconcile(t.Context(), requestIn("team-a", "release-health"))
+		require.NoError(t, err)
+		require.NotNil(t, store.Sent)
+		assert.Equal(t, "testkube", store.Target.Namespace)
+	})
+}
+
 // A kind is synced only when the runner may list and watch it in every watched namespace; one it
 // may not read would stop the manager.
 func TestCanListAndWatchIn(t *testing.T) {

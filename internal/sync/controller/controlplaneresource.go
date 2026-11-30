@@ -261,6 +261,9 @@ type observedResource struct {
 	deleted bool
 	// unknown is set for a delete whose final state is unknown (DeleteStateUnknown).
 	unknown bool
+	// created is its creationTimestamp, which says whether it won the name collision check while it
+	// lived (controlPlaneResourceSync.delete).
+	created metav1.Time
 }
 
 func newPausedResources() *pausedResources {
@@ -276,7 +279,7 @@ func (p *pausedResources) observe(obj client.Object, deleted, unknown bool) {
 	name := types.NamespacedName{Namespace: obj.GetNamespace(), Name: obj.GetName()}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.names[name] = observedResource{paused: syncPaused(obj), deleted: deleted, unknown: deleted && unknown}
+	p.names[name] = observedResource{paused: syncPaused(obj), deleted: deleted, unknown: deleted && unknown, created: obj.GetCreationTimestamp()}
 }
 
 // missingResource is what to do with a resource read missing.
@@ -312,6 +315,14 @@ func (p *pausedResources) missing(name types.NamespacedName) missingResource {
 		return missingUnknown
 	}
 	return missingDeleted
+}
+
+// created returns the creationTimestamp of the named resource as its last event carried it, or the
+// zero time when the runner never saw it.
+func (p *pausedResources) created(name types.NamespacedName) metav1.Time {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.names[name].created
 }
 
 // sent drops the entry of a resource whose delete was sent, unless an event changed it meanwhile,
@@ -509,7 +520,7 @@ func (s *controlPlaneResourceSync) Reconcile(ctx context.Context, req ctrl.Reque
 				"kind", s.kind.Kind, "name", req.Name, "namespace", req.Namespace)
 			return ctrl.Result{}, nil
 		}
-		if err := s.delete(ctx, req.Name, target); err != nil {
+		if err := s.delete(ctx, req.Name, target, s.paused.created(req.NamespacedName)); err != nil {
 			return ctrl.Result{}, err
 		}
 		s.paused.sent(req.NamespacedName)
@@ -525,7 +536,7 @@ func (s *controlPlaneResourceSync) Reconcile(ctx context.Context, req ctrl.Reque
 		if syncPaused(obj) {
 			return ctrl.Result{}, nil
 		}
-		return ctrl.Result{}, s.delete(ctx, req.Name, target)
+		return ctrl.Result{}, s.delete(ctx, req.Name, target, obj.GetCreationTimestamp())
 	}
 
 	if err := checkNameCollision(ctx, s.reader, s.newList(), obj, s.collisionTarget(req.Namespace), s.collisionTarget); err != nil {
@@ -585,15 +596,29 @@ func (s *controlPlaneResourceSync) collisionTarget(namespace string) syncagent.T
 	return s.resolveTarget(namespace)
 }
 
-// delete removes the resource named name in the namespace of target from the Environment of
-// target. When another watched namespace that shares the record (collisionTarget) still holds a
-// resource of the same name, the Control Plane record can belong to it, so the winning one is sent
-// instead, to its own Environment, as syncDelete does for the other kinds. A winner that pauses its
-// sync, is invalid or is rejected cannot take the record, which is then deleted.
-func (s *controlPlaneResourceSync) delete(ctx context.Context, name string, target syncagent.Target) error {
+// delete removes the resource named name in the namespace of target, created at created, from the
+// Environment of target. When another watched namespace that shares the record (collisionTarget)
+// still holds a resource of the same name, the Control Plane record can belong to it:
+//
+//   - If that resource wins over the deleted one, the deleted one lost the name collision check, so
+//     it never held the record, and nothing is sent: the record is the winner's, even one that pauses
+//     its sync with testkube.io/no-gitops-sync.
+//   - Otherwise the deleted one held the record, and the next winner is sent instead, to its own
+//     Environment, as syncDelete does for the other kinds. One that pauses its sync, is invalid or is
+//     rejected cannot take the record, which is then deleted.
+//
+// A zero created, for a resource the runner never saw, counts as the oldest, so it is deleted as the
+// holder of the record.
+func (s *controlPlaneResourceSync) delete(ctx context.Context, name string, target syncagent.Target, created metav1.Time) error {
 	winner, err := remainingWinner(ctx, s.reader, s.newList(), name, s.collisionTarget(target.Namespace), s.collisionTarget)
 	if err != nil {
 		return err
+	}
+	deleted := &metav1.PartialObjectMetadata{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: target.Namespace, CreationTimestamp: created}}
+	if winner != nil && winsOver(winner, deleted) {
+		log.FromContext(ctx).Info("not deleting a Control Plane resource: the deleted custom resource lost its name to one in another namespace, which keeps the record",
+			"kind", s.kind.Kind, "name", name, "namespace", target.Namespace, "holder", winner.GetNamespace())
+		return nil
 	}
 	if obj, ok := winner.(declarative.Object); ok && !syncPaused(obj) {
 		err := s.prepare(ctx, obj)
