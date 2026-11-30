@@ -20,6 +20,12 @@
 // conflict, or on any other rejection of that update, such as an invalid resource, syncDelete
 // deletes the record, and the next resource syncs after its next change.
 //
+// The Control Plane resource kinds (controlPlaneResourceSync) apply the same rule per kind. Their
+// delete prepares the next resource as an update would (its SKILL.md read, and normalized), and
+// deletes the record instead when that resource pauses its sync with testkube.io/no-gitops-sync
+// or is invalid, since it could not take the record either; a failure that a retry may clear,
+// such as a missing ConfigMap, is retried.
+//
 // Some store rejections do not clear on retry: an ownership conflict, an invalid resource, a
 // forbidden Environment or a name collision (see syncagent.IsRejection). terminalOnRejection wraps
 // such an error in reconcile.TerminalError, so controller-runtime stops the requeue of the resource. The reconcilers return every other error

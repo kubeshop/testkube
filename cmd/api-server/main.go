@@ -23,11 +23,9 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
-	"k8s.io/client-go/rest"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
-	"sigs.k8s.io/controller-runtime/pkg/client/apiutil"
 	"sigs.k8s.io/controller-runtime/pkg/manager"
 
 	testworkflowsv1 "github.com/kubeshop/testkube/api/testworkflows/v1"
@@ -754,29 +752,13 @@ func main() {
 		}
 		log.DefaultLogger.Infow("kubernetes controller manager", "namespaces", loggedNamespaces, "leaderElection", !cfg.LeaderElectionDisabled)
 
-		// Executions run only in the agent namespace, whatever GITOPS_NAMESPACES watches. So are
-		// the Control Plane resources synced: their sync names a resource by kind and name alone,
-		// and their access is checked in the agent namespace only. The manager resolves every
-		// object listed here when it is created, so a kind is listed only when its controller
-		// runs: a GitOps-only agent may lack the TestWorkflowExecution CRD.
-		agentNamespaceOnly := func() cache.ByObject {
-			return cache.ByObject{Namespaces: map[string]cache.Config{cfg.TestkubeNamespace: {}}}
-		}
+		// Executions run only in the agent namespace, whatever GITOPS_NAMESPACES watches. The
+		// manager resolves every object listed here when it is created, so a kind is listed only
+		// when its controller runs: a GitOps-only agent may lack the TestWorkflowExecution CRD.
 		cachedByObject := map[ctrlclient.Object]cache.ByObject{}
 		if cfg.EnableK8sControllers {
-			cachedByObject[&testworkflowsv1.TestWorkflowExecution{}] = agentNamespaceOnly()
-		}
-		syncsControlPlaneResources := proContext.CloudStorageSupportedInControlPlane && cfg.GitOpsSyncKubernetesToCloudEnabled &&
-			cfg.GitOpsSyncControlPlaneResourcesEnabled && len(proContext.ControlPlaneResourceCapabilities) > 0
-		if syncsControlPlaneResources {
-			httpClient, err := rest.HTTPClientFor(kubeConfig)
-			commons.ExitOnError("creating kubernetes HTTP client", err)
-			mapper, err := apiutil.NewDynamicRESTMapper(kubeConfig, httpClient)
-			commons.ExitOnError("creating kubernetes REST mapper", err)
-			objects, err := synccontroller.ControlPlaneResourceCacheObjects(mapper, proContext.ControlPlaneResourceCapabilities)
-			commons.ExitOnError("looking up the Control Plane resource CRDs", err)
-			for _, obj := range objects {
-				cachedByObject[obj] = agentNamespaceOnly()
+			cachedByObject[&testworkflowsv1.TestWorkflowExecution{}] = cache.ByObject{
+				Namespaces: map[string]cache.Config{cfg.TestkubeNamespace: {}},
 			}
 		}
 		mgr, err := manager.New(kubeConfig, manager.Options{
@@ -820,7 +802,12 @@ func main() {
 			case len(proContext.ControlPlaneResourceCapabilities) == 0:
 				log.DefaultLogger.Infow("not syncing Control Plane resources: the Control Plane does not take them")
 			default:
-				err = synccontroller.NewControlPlaneResourceSyncControllers(ctx, mgr, syncStore, cfg.TestkubeNamespace, proContext.ControlPlaneResourceCapabilities, gitOpsSynced, log.DefaultLogger)
+				// nil, when every namespace is watched, checks the access cluster-wide.
+				var accessNamespaces []string
+				if !gitopsNamespaces.WatchesAll() {
+					accessNamespaces = gitopsNamespaces.Names()
+				}
+				err = synccontroller.NewControlPlaneResourceSyncControllers(ctx, mgr, syncStore, accessNamespaces, syncTarget, proContext.ControlPlaneResourceCapabilities, gitOpsSynced, log.DefaultLogger)
 				commons.ExitOnError("creating Control Plane resource sync controllers", err)
 			}
 		}

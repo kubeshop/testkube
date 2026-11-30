@@ -37,7 +37,8 @@ type testSrv struct {
 	// Deleted is the last delete request.
 	Deleted *syncv1.DeleteRequest
 
-	// Namespace is the namespace of the last call; a delete records it only for a TestWorkflow.
+	// Namespace is the namespace of the last call; a delete records it only for a TestWorkflow
+	// and a Control Plane resource.
 	Namespace string
 	// DeleteId is the name of the last TestWorkflow delete.
 	DeleteId string
@@ -84,6 +85,9 @@ func (t *testSrv) Delete(ctx context.Context, req *syncv1.DeleteRequest) (*syncv
 	t.Deleted = req
 	if id := req.GetTestWorkflow(); id != nil {
 		t.DeleteId = id.GetId()
+		t.Namespace = id.GetNamespace()
+	}
+	if id := req.GetControlPlaneResource(); id != nil {
 		t.Namespace = id.GetNamespace()
 	}
 	return nil, t.Err

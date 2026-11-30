@@ -47,15 +47,16 @@
 // in the order they reference each other, MCP servers and Skills before the AI Agents that link
 // them, so a first sync needs fewer retries. A resource naming one the Control Plane does not have
 // yet is retried with backoff, not refused, as what it names may be synced next. A
-// kind whose CRD is not installed, that the runner may not list and watch in its namespace, or
+// kind whose CRD is not installed, that the runner may not list and watch in every namespace it
+// watches (cluster-wide with GITOPS_NAMESPACES=*), or
 // whose access the runner may not check (a cluster that forbids SelfSubjectAccessReviews) is
 // skipped with a warning: a controller whose cache cannot sync would stop the manager, and the
 // runner with it. The Helm charts install the CRDs (testkube-crds) and grant the read access (the
 // runner chart's watcher role when gitops.enabled and gitops.controlPlaneResources.enabled, and
 // the testkube-api chart's controlplaneresources role when next.gitops.syncControlPlaneResources).
 //
-// A Skill, or an AI Agent's own Skill, may read its SKILL.md from a ConfigMap in the runner's
-// namespace (skillFrom.configMapKeyRef). The runner reads it straight from the API server and sends
+// A Skill, or an AI Agent's own Skill, may read its SKILL.md from a ConfigMap in its own namespace
+// (skillFrom.configMapKeyRef). The runner reads it straight from the API server and sends
 // the Skill as if written inline (declarative.ResolveSkillSources), since the Control Plane cannot
 // read the cluster. A missing ConfigMap or key is retried; a SKILL.md that does not fit, such as
 // one naming another Skill, is not, until it changes. When the runner may list and watch ConfigMaps
@@ -127,15 +128,11 @@
 // LEADER_ELECTION_DISABLED is set, so one replica syncs; the lease is
 // testkube-controllers-<APIServerFullname> in TESTKUBE_NAMESPACE.
 //
-// Only the six syncable kinds widen with GITOPS_NAMESPACES. The manager caches
-// TestWorkflowExecution objects, the Control Plane resources (Boards and the AI kinds) and the
-// ConfigMaps Skills are read from only in TESTKUBE_NAMESPACE
-// (controller.ControlPlaneResourceCacheObjects): a Control Plane resource is synced by kind and
-// name alone, so same-name resources of two namespaces would overwrite each other, and its access
-// is checked in TESTKUBE_NAMESPACE only. The manager resolves each of these kinds when it is
-// created, so it lists one only when its controller runs: TestWorkflowExecution with
-// ENABLE_K8S_CONTROLLERS, and a Control Plane kind only when its CRD is installed, so a missing
-// CRD of a kind the agent does not use never stops it.
+// The six syncable kinds, the Control Plane resources (Boards and the AI kinds) and the ConfigMaps
+// Skills are read from are watched in every namespace of GITOPS_NAMESPACES. The manager caches
+// TestWorkflowExecution objects only in TESTKUBE_NAMESPACE, and lists that kind only with
+// ENABLE_K8S_CONTROLLERS, because it resolves the kind when it is created and a GitOps-only agent
+// may lack its CRD.
 //
 // The agent needs get, list and watch on the six syncable kinds in every namespace it watches
 // (testworkflows, testworkflowtemplates and workflowtriggers in testworkflows.testkube.io,
@@ -144,7 +141,10 @@
 // cache, and the manager, and with it the agent, stops. Listing a namespace in
 // additionalNamespaces of the testkube-api chart is not enough: the Role it renders there covers
 // only the trigger watchers' built-in kinds. Add the six kinds with rbac.extraWatchedResources,
-// which that Role includes, or grant them with a Role or ClusterRole of your own.
+// which that Role includes, or grant them with a Role or ClusterRole of your own. A Control Plane
+// resource kind, and the ConfigMap watch of the Skill sync, needs the same in every watched
+// namespace too; the agent checks that at startup and skips the kind, or the watch, with a warning
+// rather than stopping.
 //
 // A store call takes a Target (target.go): the namespace of the resource and the Environment that
 // config.GitOpsNamespaces.EnvironmentID maps it to, empty for the Environment of the agent token.
@@ -154,7 +154,9 @@
 // (testkube.io/source-namespace) to a copy of each resource it sends, so the Kubernetes object in
 // the cache stays unchanged. The Control Plane keys a resource by its name in an Environment, so
 // the controller package refuses a second resource with the same name from another namespace of
-// the same Environment (ErrNameCollision); the controller package documents the rule.
+// the same Environment (ErrNameCollision); the controller package documents the rule. Control
+// Plane resources follow it per kind, as their ControlPlaneResource and ControlPlaneResourceId
+// messages are keyed by kind and name, and carry the namespace like the other kinds.
 //
 // The Control Plane side lives in testkube-cloud-api: it persists the owner on the six syncable
 // tables and enforces it in internal/sync/ownership.go, on every Upsert and Delete path.

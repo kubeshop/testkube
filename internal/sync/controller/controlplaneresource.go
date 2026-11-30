@@ -29,14 +29,16 @@ import (
 
 	aiv1 "github.com/kubeshop/testkube/api/ai/v1alpha1"
 	insightsv1 "github.com/kubeshop/testkube/api/insights/v1alpha1"
+	syncagent "github.com/kubeshop/testkube/internal/sync"
 	"github.com/kubeshop/testkube/pkg/capabilities"
 	"github.com/kubeshop/testkube/pkg/controlplane/declarative"
 )
 
-// ControlPlaneResourceStore receives the Control Plane resources this runner syncs.
+// ControlPlaneResourceStore receives the Control Plane resources this runner syncs, each sent to
+// the Environment of its namespace.
 type ControlPlaneResourceStore interface {
-	UpdateOrCreateControlPlaneResource(ctx context.Context, obj declarative.Object) error
-	DeleteControlPlaneResource(ctx context.Context, kind declarative.Kind, name string) error
+	UpdateOrCreateControlPlaneResource(ctx context.Context, target syncagent.Target, obj declarative.Object) error
+	DeleteControlPlaneResource(ctx context.Context, target syncagent.Target, kind declarative.Kind, name string) error
 }
 
 // syncedControlPlaneResource is a kind of the declarative registry that is synced, by resource,
@@ -77,46 +79,24 @@ func SyncedControlPlaneKinds(advertised []capabilities.Capability) []declarative
 	return out
 }
 
-// ControlPlaneResourceCacheObjects returns an empty object of each kind that
-// NewControlPlaneResourceSyncControllers may sync and whose CRD is installed, and a ConfigMap when one
-// of them reads Skills from ConfigMaps. The manager caches these only in the runner's namespace,
-// whatever GITOPS_NAMESPACES watches: their sync names a resource by kind and name alone, so the
-// same name in two namespaces would overwrite or delete each other, and their access is checked in
-// the runner's namespace only. A kind whose CRD is not installed is left out, because the manager
-// resolves every object of its per-object cache settings when it starts.
-func ControlPlaneResourceCacheObjects(mapper meta.RESTMapper, advertised []capabilities.Capability) ([]client.Object, error) {
-	var objects []client.Object
-	configMaps := false
-	for _, kind := range SyncedControlPlaneKinds(advertised) {
-		_, err := mapper.RESTMapping(kind.GroupVersionKind().GroupKind(), kind.GroupVersion.Version)
-		if meta.IsNoMatchError(err) {
-			continue
-		}
-		if err != nil {
-			return nil, fmt.Errorf("look up the %s CRD: %w", kind.Kind, err)
-		}
-		objects = append(objects, kind.New())
-		configMaps = configMaps || readsSkillSources(kind)
-	}
-	if configMaps {
-		objects = append(objects, &corev1.ConfigMap{})
-	}
-	return objects, nil
-}
-
 // NewControlPlaneResourceSyncControllers registers a sync controller for each synced kind that the
 // Control Plane takes (it advertises the kind's capability) and whose custom resource the runner
-// can watch in namespace. A kind whose CRD is not installed, that the
-// runner's role does not let it list and watch, or whose access the runner may not check (a cluster
-// that forbids SelfSubjectAccessReviews), is skipped with a warning rather than failing: these
-// kinds are optional, and a controller that cannot sync its cache stops the manager, and with it
-// the runner.
-func NewControlPlaneResourceSyncControllers(ctx context.Context, mgr ctrl.Manager, store ControlPlaneResourceStore, namespace string, advertised []capabilities.Capability, synced *SyncedResources, logger *zap.SugaredLogger) error {
+// can list and watch in every namespace of namespaces, the namespaces the manager watches; nil means
+// every namespace, checked cluster-wide. A kind whose CRD is not installed, that the runner's role
+// does not let it list and watch in one of them, or whose access the runner may not check (a
+// cluster that forbids SelfSubjectAccessReviews), is skipped with a warning rather than failing:
+// these kinds are optional, and a controller that cannot sync its cache stops the manager, and with
+// it the runner. resolveTarget gives the Environment each namespace syncs into.
+func NewControlPlaneResourceSyncControllers(ctx context.Context, mgr ctrl.Manager, store ControlPlaneResourceStore, namespaces []string, resolveTarget syncagent.TargetFunc, advertised []capabilities.Capability, synced *SyncedResources, logger *zap.SugaredLogger) error {
 	clientset, err := kubernetes.NewForConfig(mgr.GetConfig())
 	if err != nil {
 		return fmt.Errorf("create client for access reviews: %w", err)
 	}
 	reviews := clientset.AuthorizationV1().SelfSubjectAccessReviews()
+	if namespaces == nil {
+		// A review without a namespace asks for every namespace.
+		namespaces = []string{""}
+	}
 	for _, kind := range SyncedControlPlaneKinds(advertised) {
 		mapping, err := mgr.GetRESTMapper().RESTMapping(kind.GroupVersionKind().GroupKind(), kind.GroupVersion.Version)
 		if meta.IsNoMatchError(err) {
@@ -126,29 +106,44 @@ func NewControlPlaneResourceSyncControllers(ctx context.Context, mgr ctrl.Manage
 		if err != nil {
 			return fmt.Errorf("look up the %s CRD: %w", kind.Kind, err)
 		}
-		allowed, err := canListAndWatch(ctx, reviews, namespace, mapping.Resource.Group, mapping.Resource.Resource)
-		switch {
-		case errors.Is(err, errAccessReviewForbidden):
-			logger.Warnw("not syncing a Control Plane resource kind: the runner may not check its access to it", "kind", kind.Kind, "group", kind.GroupVersion.Group, "namespace", namespace, "error", err)
-			continue
-		case err != nil:
+		allowed, err := canListAndWatchIn(ctx, reviews, namespaces, mapping.Resource.Group, mapping.Resource.Resource, kind, logger)
+		if err != nil {
 			return fmt.Errorf("check access to %s: %w", kind.Resource, err)
-		case !allowed:
-			logger.Warnw("not syncing a Control Plane resource kind: the runner may not list and watch it", "kind", kind.Kind, "group", kind.GroupVersion.Group, "namespace", namespace)
+		}
+		if !allowed {
 			continue
 		}
 		watchConfigMaps := false
 		if readsSkillSources(kind) {
-			watchConfigMaps, err = canWatchSkillSources(ctx, mgr.GetScheme(), reviews, namespace, kind, logger)
+			watchConfigMaps, err = canWatchSkillSources(ctx, mgr.GetScheme(), reviews, namespaces, kind, logger)
 			if err != nil {
 				return err
 			}
 		}
-		if err := NewControlPlaneResourceSyncController(mgr, store, kind, watchConfigMaps, synced); err != nil {
+		if err := NewControlPlaneResourceSyncController(mgr, store, kind, watchConfigMaps, resolveTarget, synced); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// canListAndWatchIn reports whether the runner may list and watch the resource of kind in every
+// namespace of namespaces, warning about the first one where it may not, or where it may not check.
+func canListAndWatchIn(ctx context.Context, reviews accessReviews, namespaces []string, group, resource string, kind declarative.Kind, logger *zap.SugaredLogger) (bool, error) {
+	for _, namespace := range namespaces {
+		allowed, err := canListAndWatch(ctx, reviews, namespace, group, resource)
+		switch {
+		case errors.Is(err, errAccessReviewForbidden):
+			logger.Warnw("not syncing a Control Plane resource kind: the runner may not check its access to it", "kind", kind.Kind, "group", kind.GroupVersion.Group, "namespace", namespace, "error", err)
+			return false, nil
+		case err != nil:
+			return false, err
+		case !allowed:
+			logger.Warnw("not syncing a Control Plane resource kind: the runner may not list and watch it", "kind", kind.Kind, "group", kind.GroupVersion.Group, "namespace", namespace)
+			return false, nil
+		}
+	}
+	return true, nil
 }
 
 // readsSkillSources reports whether resources of kind may read Skills from ConfigMaps
@@ -159,21 +154,24 @@ func readsSkillSources(kind declarative.Kind) bool {
 
 // canWatchSkillSources reports whether the sync of kind may watch the ConfigMaps Skills are read
 // from: the manager's scheme must know ConfigMaps, and the runner must be allowed to list and
-// watch them in namespace. Otherwise it warns, and the kind is synced without the watch, so a
-// changed SKILL.md is synced only when its resource changes.
-func canWatchSkillSources(ctx context.Context, scheme *runtime.Scheme, reviews accessReviews, namespace string, kind declarative.Kind, logger *zap.SugaredLogger) (bool, error) {
+// watch them in every namespace of namespaces. Otherwise it warns, and the kind is synced without
+// the watch, so a changed SKILL.md is synced only when its resource changes.
+func canWatchSkillSources(ctx context.Context, scheme *runtime.Scheme, reviews accessReviews, namespaces []string, kind declarative.Kind, logger *zap.SugaredLogger) (bool, error) {
 	if !scheme.Recognizes(corev1.SchemeGroupVersion.WithKind("ConfigMap")) {
 		logger.Warnw("not watching the ConfigMaps Skills are read from: the controller scheme does not register core/v1 ConfigMaps, so a changed SKILL.md is synced only when its resource changes", "kind", kind.Kind)
 		return false, nil
 	}
-	allowed, err := canListAndWatch(ctx, reviews, namespace, "", "configmaps")
-	if err != nil && !errors.Is(err, errAccessReviewForbidden) {
-		return false, fmt.Errorf("check access to configmaps: %w", err)
+	for _, namespace := range namespaces {
+		allowed, err := canListAndWatch(ctx, reviews, namespace, "", "configmaps")
+		if err != nil && !errors.Is(err, errAccessReviewForbidden) {
+			return false, fmt.Errorf("check access to configmaps: %w", err)
+		}
+		if !allowed {
+			logger.Warnw("not watching the ConfigMaps Skills are read from: the runner may not list and watch them, so a changed SKILL.md is synced only when its resource changes", "kind", kind.Kind, "namespace", namespace)
+			return false, nil
+		}
 	}
-	if !allowed {
-		logger.Warnw("not watching the ConfigMaps Skills are read from: the runner may not list and watch them, so a changed SKILL.md is synced only when its resource changes", "kind", kind.Kind, "namespace", namespace)
-	}
-	return allowed, nil
+	return true, nil
 }
 
 // accessReviews creates SelfSubjectAccessReviews, as the client-go client of the authorization API
@@ -390,21 +388,35 @@ func (s *SyncedResources) Counts() map[string]int {
 }
 
 // NewControlPlaneResourceSyncController syncs the custom resources of one kind of the declarative
-// registry to the Control Plane, counting what it syncs in synced. The SKILL.md a resource reads with skillFrom is read straight from
-// the API server, so the runner caches no ConfigMap; with watchConfigMaps, a change to one of those
-// ConfigMaps (watched by metadata only) syncs the resources reading it again.
-func NewControlPlaneResourceSyncController(mgr ctrl.Manager, store ControlPlaneResourceStore, kind declarative.Kind, watchConfigMaps bool, synced *SyncedResources) error {
+// registry to the Control Plane, each to the Environment resolveTarget gives its namespace,
+// counting what it syncs in synced. The SKILL.md a resource reads with skillFrom is read straight
+// from the API server, so the runner caches no ConfigMap; with watchConfigMaps, a change to one of
+// those ConfigMaps (watched by metadata only) syncs the resources reading it again.
+func NewControlPlaneResourceSyncController(mgr ctrl.Manager, store ControlPlaneResourceStore, kind declarative.Kind, watchConfigMaps bool, resolveTarget syncagent.TargetFunc, synced *SyncedResources) error {
+	list, err := newList(mgr.GetScheme(), kind)
+	if err != nil {
+		return err
+	}
+	if err := indexByName(mgr, kind.New()); err != nil {
+		return fmt.Errorf("index %s by name: %w", kind.Kind, err)
+	}
 	paused := newPausedResources()
 	b := ctrl.NewControllerManagedBy(mgr).
 		For(kind.New(), builder.WithPredicates(paused.predicate()))
 	if watchConfigMaps {
-		list, err := newList(mgr.GetScheme(), kind)
-		if err != nil {
-			return err
-		}
 		b = b.Watches(&corev1.ConfigMap{}, handler.EnqueueRequestsFromMapFunc(skillSourceReaders(mgr.GetClient(), list)), builder.OnlyMetadata)
 	}
-	if err := b.Complete(controlPlaneResourceSyncReconciler(mgr.GetClient(), mgr.GetAPIReader(), store, kind, paused, synced)); err != nil {
+	sync := &controlPlaneResourceSync{
+		reader:        mgr.GetClient(),
+		configMaps:    mgr.GetAPIReader(),
+		store:         store,
+		kind:          kind,
+		newList:       list,
+		resolveTarget: resolveTarget,
+		paused:        paused,
+		synced:        synced,
+	}
+	if err := b.Complete(sync); err != nil {
 		return fmt.Errorf("create new sync controller for %s: %w", kind.Kind, err)
 	}
 	return nil
@@ -460,82 +472,129 @@ func configMapKeyReader(ctx context.Context, reader client.Reader, namespace str
 	}
 }
 
-// controlPlaneResourceSyncReconciler syncs one kind. A resource carrying testkube.io/no-gitops-sync
-// is sent, and the Control Plane skips it, but its delete is not sent at all: paused says whether
-// the resource carried the annotation when the runner last saw it. configMaps reads the SKILL.md
-// files that skillFrom selects. synced counts what it syncs.
-func controlPlaneResourceSyncReconciler(client client.Reader, configMaps client.Reader, store ControlPlaneResourceStore, kind declarative.Kind, paused *pausedResources, synced *SyncedResources) reconcile.Reconciler {
-	return reconcile.Func(func(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
-		obj := kind.New()
-		err := client.Get(ctx, req.NamespacedName, obj)
-		switch {
-		case apierrors.IsNotFound(err):
-			// Deleted. Resources are named by their name alone in the Control Plane.
-			synced.set(kind.Resource, req.NamespacedName, false)
-			switch paused.missing(req.NamespacedName) {
-			case missingUnseen:
-				return ctrl.Result{RequeueAfter: deleteEventWait}, nil
-			case missingPaused, missingGone:
-				return ctrl.Result{}, nil
-			case missingUnknown:
-				log.FromContext(ctx).Info("not deleting a Control Plane resource: it was deleted while the runner's watch was interrupted, so whether it carried testkube.io/no-gitops-sync is unknown; delete it in the Control Plane if it should go",
-					"kind", kind.Kind, "name", req.Name)
-				return ctrl.Result{}, nil
-			}
-			if err := deleteControlPlaneResource(ctx, store, kind, req.Name); err != nil {
-				return ctrl.Result{}, err
-			}
-			paused.sent(req.NamespacedName)
-			return ctrl.Result{}, nil
-		case err != nil:
-			return ctrl.Result{}, fmt.Errorf("retrieve %s %q from Kubernetes: %w", kind.Kind, req.NamespacedName, err)
-		}
-
-		// Marked for deletion: there may be no event when it finally goes, so this is when the
-		// Control Plane is told, unless the resource pauses its sync.
-		if !obj.GetDeletionTimestamp().IsZero() {
-			synced.set(kind.Resource, req.NamespacedName, false)
-			if syncPaused(obj) {
-				return ctrl.Result{}, nil
-			}
-			return ctrl.Result{}, deleteControlPlaneResource(ctx, store, kind, req.Name)
-		}
-
-		// Reading it back may leave the type unset, which the shared rules read.
-		obj.GetObjectKind().SetGroupVersionKind(kind.GroupVersionKind())
-		// A Skill read from a SKILL.md is sent as written inline: the Control Plane cannot read the
-		// ConfigMap. A missing ConfigMap or key is retried, as Git may bring it next; a SKILL.md
-		// that does not fit is fixed only by a change, which the ConfigMap watch picks up.
-		if err := declarative.ResolveSkillSources(obj, configMapKeyReader(ctx, configMaps, req.Namespace)); err != nil {
-			synced.set(kind.Resource, req.NamespacedName, false)
-			err = fmt.Errorf("%s %q reads a Skill it cannot use, so it is not synced: %w", kind.Kind, obj.GetName(), err)
-			if errors.Is(err, declarative.ErrInvalidSkillSource) {
-				return ctrl.Result{}, reconcile.TerminalError(err)
-			}
-			return ctrl.Result{}, err
-		}
-		// Checked here with the rules the Control Plane applies, so an invalid resource is reported
-		// where it is declared and never sent. No retry fixes it; a change in Git does.
-		if err := declarative.Normalize(obj); err != nil {
-			synced.set(kind.Resource, req.NamespacedName, false)
-			return ctrl.Result{}, reconcile.TerminalError(fmt.Errorf("%s %q is invalid, so it is not synced: %w", kind.Kind, obj.GetName(), err))
-		}
-		if err := store.UpdateOrCreateControlPlaneResource(ctx, obj); err != nil {
-			err = terminalOnRejection(fmt.Errorf("update %s %q in store: %w", kind.Kind, obj.GetName(), err))
-			if errors.Is(err, reconcile.TerminalError(nil)) {
-				synced.set(kind.Resource, req.NamespacedName, false)
-			}
-			return ctrl.Result{}, err
-		}
-		// The Control Plane skips a paused resource, so it is not counted as synced.
-		synced.set(kind.Resource, req.NamespacedName, !syncPaused(obj))
-		return ctrl.Result{}, nil
-	})
+// controlPlaneResourceSync syncs one kind, each resource to the Environment of its namespace. A
+// resource carrying testkube.io/no-gitops-sync is sent, and the Control Plane skips it, but its
+// delete is not sent at all: paused says whether the resource carried the annotation when the
+// runner last saw it. The Control Plane keys a resource by its kind and name, so of the resources
+// of one name in the watched namespaces of one Environment only the winner of checkNameCollision
+// syncs, and the delete of the one it holds hands the record to the next winner. synced counts what
+// it syncs.
+type controlPlaneResourceSync struct {
+	// reader reads the resources of the kind from the manager cache.
+	reader client.Reader
+	// configMaps reads the SKILL.md files that skillFrom selects.
+	configMaps    client.Reader
+	store         ControlPlaneResourceStore
+	kind          declarative.Kind
+	newList       func() client.ObjectList
+	resolveTarget syncagent.TargetFunc
+	paused        *pausedResources
+	synced        *SyncedResources
 }
 
-func deleteControlPlaneResource(ctx context.Context, store ControlPlaneResourceStore, kind declarative.Kind, name string) error {
-	if err := store.DeleteControlPlaneResource(ctx, kind, name); err != nil {
-		return terminalOnRejection(fmt.Errorf("delete %s %q from store: %w", kind.Kind, name, err))
+func (s *controlPlaneResourceSync) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
+	target := s.resolveTarget(req.Namespace)
+	obj := s.kind.New()
+	err := s.reader.Get(ctx, req.NamespacedName, obj)
+	switch {
+	case apierrors.IsNotFound(err):
+		s.synced.set(s.kind.Resource, req.NamespacedName, false)
+		switch s.paused.missing(req.NamespacedName) {
+		case missingUnseen:
+			return ctrl.Result{RequeueAfter: deleteEventWait}, nil
+		case missingPaused, missingGone:
+			return ctrl.Result{}, nil
+		case missingUnknown:
+			log.FromContext(ctx).Info("not deleting a Control Plane resource: it was deleted while the runner's watch was interrupted, so whether it carried testkube.io/no-gitops-sync is unknown; delete it in the Control Plane if it should go",
+				"kind", s.kind.Kind, "name", req.Name, "namespace", req.Namespace)
+			return ctrl.Result{}, nil
+		}
+		if err := s.delete(ctx, req.Name, target); err != nil {
+			return ctrl.Result{}, err
+		}
+		s.paused.sent(req.NamespacedName)
+		return ctrl.Result{}, nil
+	case err != nil:
+		return ctrl.Result{}, fmt.Errorf("retrieve %s %q from Kubernetes: %w", s.kind.Kind, req.NamespacedName, err)
+	}
+
+	// Marked for deletion: there may be no event when it finally goes, so this is when the
+	// Control Plane is told, unless the resource pauses its sync.
+	if !obj.GetDeletionTimestamp().IsZero() {
+		s.synced.set(s.kind.Resource, req.NamespacedName, false)
+		if syncPaused(obj) {
+			return ctrl.Result{}, nil
+		}
+		return ctrl.Result{}, s.delete(ctx, req.Name, target)
+	}
+
+	if err := checkNameCollision(ctx, s.reader, s.newList(), obj, target, s.resolveTarget); err != nil {
+		s.synced.set(s.kind.Resource, req.NamespacedName, false)
+		return ctrl.Result{}, terminalOnRejection(fmt.Errorf("sync %s %q: %w", s.kind.Kind, req.NamespacedName, err))
+	}
+	if err := s.prepare(ctx, obj); err != nil {
+		s.synced.set(s.kind.Resource, req.NamespacedName, false)
+		return ctrl.Result{}, err
+	}
+	if err := s.store.UpdateOrCreateControlPlaneResource(ctx, target, obj); err != nil {
+		err = terminalOnRejection(fmt.Errorf("update %s %q in store: %w", s.kind.Kind, obj.GetName(), err))
+		if errors.Is(err, reconcile.TerminalError(nil)) {
+			s.synced.set(s.kind.Resource, req.NamespacedName, false)
+		}
+		return ctrl.Result{}, err
+	}
+	// The Control Plane skips a paused resource, so it is not counted as synced.
+	s.synced.set(s.kind.Resource, req.NamespacedName, !syncPaused(obj))
+	return ctrl.Result{}, nil
+}
+
+// prepare makes obj what the Control Plane takes. A Skill read from a SKILL.md is sent as written
+// inline: the Control Plane cannot read the ConfigMap, which is read in the namespace of obj. A
+// missing ConfigMap or key is retried, as Git may bring it next; a SKILL.md that does not fit is
+// fixed only by a change, which the ConfigMap watch picks up. obj is then checked with the rules the
+// Control Plane applies, so an invalid resource is reported where it is declared and never sent. No
+// retry fixes it; a change in Git does.
+func (s *controlPlaneResourceSync) prepare(ctx context.Context, obj declarative.Object) error {
+	// Reading it back may leave the type unset, which the shared rules read.
+	obj.GetObjectKind().SetGroupVersionKind(s.kind.GroupVersionKind())
+	if err := declarative.ResolveSkillSources(obj, configMapKeyReader(ctx, s.configMaps, obj.GetNamespace())); err != nil {
+		err = fmt.Errorf("%s %q reads a Skill it cannot use, so it is not synced: %w", s.kind.Kind, obj.GetName(), err)
+		if errors.Is(err, declarative.ErrInvalidSkillSource) {
+			return reconcile.TerminalError(err)
+		}
+		return err
+	}
+	if err := declarative.Normalize(obj); err != nil {
+		return reconcile.TerminalError(fmt.Errorf("%s %q is invalid, so it is not synced: %w", s.kind.Kind, obj.GetName(), err))
+	}
+	return nil
+}
+
+// delete removes the resource named name in the namespace of target from the Environment of
+// target. When another watched namespace of that Environment still holds a resource of the same
+// name, the Control Plane record can belong to it, so the winning one is sent instead, as syncDelete
+// does for the other kinds. A winner that pauses its sync, is invalid or is rejected cannot take the
+// record, which is then deleted.
+func (s *controlPlaneResourceSync) delete(ctx context.Context, name string, target syncagent.Target) error {
+	winner, err := remainingWinner(ctx, s.reader, s.newList(), name, target, s.resolveTarget)
+	if err != nil {
+		return err
+	}
+	if obj, ok := winner.(declarative.Object); ok && !syncPaused(obj) {
+		err := s.prepare(ctx, obj)
+		if err == nil {
+			err = s.store.UpdateOrCreateControlPlaneResource(ctx, s.resolveTarget(obj.GetNamespace()), obj)
+		}
+		switch {
+		case err == nil:
+			s.synced.set(s.kind.Resource, types.NamespacedName{Namespace: obj.GetNamespace(), Name: obj.GetName()}, true)
+			return nil
+		case !errors.Is(err, reconcile.TerminalError(nil)) && !syncagent.IsRejection(err):
+			return fmt.Errorf("update %s %q of namespace %q: %w", s.kind.Kind, name, obj.GetNamespace(), err)
+		}
+	}
+	if err := s.store.DeleteControlPlaneResource(ctx, target, s.kind, name); err != nil {
+		return terminalOnRejection(fmt.Errorf("delete %s %q from store: %w", s.kind.Kind, name, err))
 	}
 	return nil
 }
