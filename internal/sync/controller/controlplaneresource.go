@@ -476,9 +476,9 @@ func configMapKeyReader(ctx context.Context, reader client.Reader, namespace str
 // resource carrying testkube.io/no-gitops-sync is sent, and the Control Plane skips it, but its
 // delete is not sent at all: paused says whether the resource carried the annotation when the
 // runner last saw it. The Control Plane keys a resource by its kind and name, so of the resources
-// of one name in the watched namespaces of one Environment only the winner of checkNameCollision
-// syncs, and the delete of the one it holds hands the record to the next winner. synced counts what
-// it syncs.
+// of one name in the watched namespaces that share a record (see collisionTarget) only the winner
+// of checkNameCollision syncs, and the delete of the one it holds hands the record to the next
+// winner. synced counts what it syncs.
 type controlPlaneResourceSync struct {
 	// reader reads the resources of the kind from the manager cache.
 	reader client.Reader
@@ -528,8 +528,11 @@ func (s *controlPlaneResourceSync) Reconcile(ctx context.Context, req ctrl.Reque
 		return ctrl.Result{}, s.delete(ctx, req.Name, target)
 	}
 
-	if err := checkNameCollision(ctx, s.reader, s.newList(), obj, target, s.resolveTarget); err != nil {
+	if err := checkNameCollision(ctx, s.reader, s.newList(), obj, s.collisionTarget(req.Namespace), s.collisionTarget); err != nil {
 		s.synced.set(s.kind.Resource, req.NamespacedName, false)
+		if s.kind.Scope == declarative.ScopeOrganization {
+			err = fmt.Errorf("%w (a %s is shared by every Environment of the Organization)", err, s.kind.Kind)
+		}
 		return ctrl.Result{}, terminalOnRejection(fmt.Errorf("sync %s %q: %w", s.kind.Kind, req.NamespacedName, err))
 	}
 	if err := s.prepare(ctx, obj); err != nil {
@@ -570,13 +573,25 @@ func (s *controlPlaneResourceSync) prepare(ctx context.Context, obj declarative.
 	return nil
 }
 
+// collisionTarget groups the namespaces whose resources of one name share a Control Plane record,
+// for checkNameCollision and the delete handover: those that sync into the same Environment, or,
+// for a kind shared by every Environment of the Organization (a Board), every watched namespace,
+// whatever Environment it syncs into. Its EnvironmentID only groups; the store always gets the
+// Target of resolveTarget.
+func (s *controlPlaneResourceSync) collisionTarget(namespace string) syncagent.Target {
+	if s.kind.Scope == declarative.ScopeOrganization {
+		return syncagent.Target{Namespace: namespace}
+	}
+	return s.resolveTarget(namespace)
+}
+
 // delete removes the resource named name in the namespace of target from the Environment of
-// target. When another watched namespace of that Environment still holds a resource of the same
-// name, the Control Plane record can belong to it, so the winning one is sent instead, as syncDelete
-// does for the other kinds. A winner that pauses its sync, is invalid or is rejected cannot take the
-// record, which is then deleted.
+// target. When another watched namespace that shares the record (collisionTarget) still holds a
+// resource of the same name, the Control Plane record can belong to it, so the winning one is sent
+// instead, to its own Environment, as syncDelete does for the other kinds. A winner that pauses its
+// sync, is invalid or is rejected cannot take the record, which is then deleted.
 func (s *controlPlaneResourceSync) delete(ctx context.Context, name string, target syncagent.Target) error {
-	winner, err := remainingWinner(ctx, s.reader, s.newList(), name, target, s.resolveTarget)
+	winner, err := remainingWinner(ctx, s.reader, s.newList(), name, s.collisionTarget(target.Namespace), s.collisionTarget)
 	if err != nil {
 		return err
 	}

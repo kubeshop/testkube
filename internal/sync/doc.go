@@ -156,7 +156,9 @@
 // the controller package refuses a second resource with the same name from another namespace of
 // the same Environment (ErrNameCollision); the controller package documents the rule. Control
 // Plane resources follow it per kind, as their ControlPlaneResource and ControlPlaneResourceId
-// messages are keyed by kind and name, and carry the namespace like the other kinds.
+// messages are keyed by kind and name, and carry the namespace like the other kinds. A Board
+// belongs to the Organization, so Boards of one name collide across every watched namespace,
+// whatever Environment each syncs into.
 //
 // The Control Plane side lives in testkube-cloud-api: it persists the owner on the six syncable
 // tables and enforces it in internal/sync/ownership.go, on every Upsert and Delete path.

@@ -20,8 +20,11 @@
 // conflict, or on any other rejection of that update, such as an invalid resource, syncDelete
 // deletes the record, and the next resource syncs after its next change.
 //
-// The Control Plane resource kinds (controlPlaneResourceSync) apply the same rule per kind. Their
-// delete prepares the next resource as an update would (its SKILL.md read, and normalized), and
+// The Control Plane resource kinds (controlPlaneResourceSync) apply the same rule per kind. A kind
+// shared by every Environment of the Organization (declarative.ScopeOrganization, a Board) is one
+// record whatever Environment its namespace syncs into, so for it the rule compares every watched
+// namespace, not only those of one Environment; the winner of a handover still goes to the
+// Environment of its own namespace. Their delete prepares the next resource as an update would (its SKILL.md read, and normalized), and
 // deletes the record instead when that resource pauses its sync with testkube.io/no-gitops-sync
 // or is invalid, since it could not take the record either; a failure that a retry may clear,
 // such as a missing ConfigMap, is retried.

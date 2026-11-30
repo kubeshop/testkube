@@ -506,9 +506,9 @@ func TestControlPlaneResourceSyncReconciler_Target(t *testing.T) {
 	}
 }
 
-// Of two boards of one name in namespaces of one Environment, only the one created first syncs: the
-// Control Plane keys a board by its name, so they would overwrite each other. A board of the same
-// name in a namespace of another Environment does not collide.
+// Of two boards of one name in watched namespaces, only the one created first syncs: a board is one
+// record of the Organization, so they would overwrite each other, even when their namespaces sync
+// into different Environments.
 func TestControlPlaneResourceSyncReconciler_NameCollision(t *testing.T) {
 	first, second := boardIn("team-a", 1), boardIn("testkube", 2)
 	synced := NewSyncedResources()
@@ -526,13 +526,51 @@ func TestControlPlaneResourceSyncReconciler_NameCollision(t *testing.T) {
 
 	store = &fakeControlPlaneResourceStore{}
 	_, err = controlPlaneResourceSyncReconciler(boardClient{Board: boardIn("team-b", 2), Others: []insightsv1.Board{*first}}, nil, store, boardKind(t), newPausedResources(), nil).Reconcile(t.Context(), requestIn("team-b", "release-health"))
+	require.ErrorIs(t, err, gitopssync.ErrNameCollision, "another Environment shares the board")
+	assert.ErrorContains(t, err, "shared by every Environment of the Organization")
+	assert.Nil(t, store.Sent)
+}
+
+// skillIn returns an inline Skill created at second created, in namespace.
+func skillIn(namespace string, created int64) *aiv1.Skill {
+	return &aiv1.Skill{
+		ObjectMeta: metav1.ObjectMeta{Name: "k6-load-testing", Namespace: namespace, CreationTimestamp: metav1.Unix(created, 0)},
+		Spec:       aiv1.SkillSpec{Description: "Use when writing a k6 load test.", Content: "# k6\n"},
+	}
+}
+
+// A kind that belongs to one Environment, such as a Skill, collides only within the Environment: the
+// Skills of one name in namespaces of different Environments are different records, so both sync,
+// and the delete of one is not handed over to the other.
+func TestControlPlaneResourceSyncReconciler_EnvironmentKindsCollideWithinTheirEnvironment(t *testing.T) {
+	scheme := skillScheme(t)
+	kind := syncedKind(t, "skills")
+	inTeamA, inTeamB, inTestkube := skillIn("team-a", 1), skillIn("team-b", 2), skillIn("testkube", 3)
+	resources := indexedResources(scheme, inTeamA, inTeamB, inTestkube)
+
+	store := &fakeControlPlaneResourceStore{}
+	_, err := controlPlaneResourceSyncReconciler(resources, nil, store, kind, newPausedResources(), nil).Reconcile(t.Context(), requestIn("team-b", "k6-load-testing"))
 	require.NoError(t, err, "another Environment")
-	assert.Equal(t, "env-b", store.Target.EnvironmentID)
+	assert.Equal(t, gitopssync.Target{Namespace: "team-b", EnvironmentID: "env-b"}, store.Target)
+
+	_, err = controlPlaneResourceSyncReconciler(resources, nil, store, kind, newPausedResources(), nil).Reconcile(t.Context(), requestIn("testkube", "k6-load-testing"))
+	require.ErrorIs(t, err, gitopssync.ErrNameCollision, "the same Environment as team-a")
+	assert.NotContains(t, err.Error(), "Organization")
+
+	onlyTeamB := indexedResources(scheme, inTeamB)
+	paused := newPausedResources()
+	paused.predicate().Delete(event.DeleteEvent{Object: inTeamA})
+	store = &fakeControlPlaneResourceStore{}
+	_, err = controlPlaneResourceSyncReconciler(onlyTeamB, nil, store, kind, paused, nil).Reconcile(t.Context(), requestIn("team-a", "k6-load-testing"))
+	require.NoError(t, err)
+	assert.Nil(t, store.Sent, "not handed over to another Environment")
+	assert.Equal(t, gitopssync.Target{Namespace: "team-a"}, store.DeletedTarget)
 }
 
 // The delete of the board that holds the Control Plane record hands the record to the board of the
-// same name that wins next in the Environment. A next board that pauses its sync, is invalid or is
-// rejected cannot take it, so the record is deleted; a failure that is retried is returned.
+// same name that wins next among the watched namespaces, whatever Environment it syncs into, and sends
+// it to its own Environment. A next board that pauses its sync, is invalid or is rejected cannot take
+// it, so the record is deleted; a failure that is retried is returned.
 func TestControlPlaneResourceSyncReconciler_DeleteHandsOver(t *testing.T) {
 	next := boardIn("testkube", 2)
 	paused := next.DeepCopy()
@@ -548,25 +586,31 @@ func TestControlPlaneResourceSyncReconciler_DeleteHandsOver(t *testing.T) {
 	t.Run("to the next board", func(t *testing.T) {
 		store := &fakeControlPlaneResourceStore{}
 		synced := NewSyncedResources()
-		require.NoError(t, deleteFirst(t, store, synced, *next, *boardIn("team-b", 0)))
+		require.NoError(t, deleteFirst(t, store, synced, *next))
 		assert.Empty(t, store.Deleted)
 		require.NotNil(t, store.Sent)
 		assert.Equal(t, gitopssync.Target{Namespace: "testkube"}, store.Target)
 		assert.Equal(t, "release-health", store.Sent.(*insightsv1.Board).Spec.DisplayName, "normalized")
 		assert.Equal(t, map[string]int{"boards": 1}, synced.Counts())
 	})
+	t.Run("to the next board of another Environment", func(t *testing.T) {
+		store := &fakeControlPlaneResourceStore{}
+		require.NoError(t, deleteFirst(t, store, nil, *next, *boardIn("team-b", 0)))
+		assert.Empty(t, store.Deleted)
+		assert.Equal(t, gitopssync.Target{Namespace: "team-b", EnvironmentID: "env-b"}, store.Target, "the oldest board wins, sent to its Environment")
+	})
 	for name, tc := range map[string]struct {
-		other   insightsv1.Board
+		others  []insightsv1.Board
 		sendErr error
 	}{
-		"paused":   {other: *paused},
-		"invalid":  {other: *invalid},
-		"rejected": {other: *next, sendErr: gitopssync.ErrOwnershipConflict},
-		"none":     {other: *boardIn("team-b", 0)},
+		"paused":   {others: []insightsv1.Board{*paused}},
+		"invalid":  {others: []insightsv1.Board{*invalid}},
+		"rejected": {others: []insightsv1.Board{*next}, sendErr: gitopssync.ErrOwnershipConflict},
+		"none":     {},
 	} {
 		t.Run(name, func(t *testing.T) {
 			store := &fakeControlPlaneResourceStore{SendErr: tc.sendErr}
-			require.NoError(t, deleteFirst(t, store, nil, tc.other))
+			require.NoError(t, deleteFirst(t, store, nil, tc.others...))
 			assert.Equal(t, "release-health", store.Deleted)
 			assert.Equal(t, gitopssync.Target{Namespace: "team-a"}, store.DeletedTarget)
 		})
