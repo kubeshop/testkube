@@ -654,8 +654,8 @@ func (b boardSync) reconcile(c boardClient, store *fakeControlPlaneResourceStore
 }
 
 func (b boardSync) holder(namespace string) types.UID {
-	uid, _ := b.s.holders.get(b.s.recordKey(namespace, "release-health"))
-	return uid
+	holder, _ := b.s.holders.get(b.s.recordKey(namespace, "release-health"))
+	return holder.uid
 }
 
 func pausedCopy(board *insightsv1.Board) *insightsv1.Board {
@@ -749,6 +749,29 @@ func TestControlPlaneResourceSyncReconciler_HandoverIsRemembered(t *testing.T) {
 	require.NoError(t, b.reconcile(boardClient{Err: fakeNotFoundErr, Others: []insightsv1.Board{*pausedNext}}, store, "team-a"))
 	assert.Empty(t, store.Deleted, "the record the paused board holds is kept")
 	assert.Zero(t, store.Sends)
+}
+
+// A board deleted and created again in the same namespace, under a new UID, and deleted again before
+// the runner reconciles it, is deleted from the Control Plane: the record the first one synced is
+// that namespace's, and nothing is left to hold it. Before, the new UID read as another holder and
+// the record was left behind.
+func TestControlPlaneResourceSyncReconciler_ReplacedInTheSameNamespace(t *testing.T) {
+	first := boardIn("testkube", 1)
+	replacement := first.DeepCopy()
+	replacement.UID, replacement.CreationTimestamp = "board-testkube-again", metav1.Unix(5, 0)
+	b := newBoardSync(t)
+	require.NoError(t, b.reconcile(boardClient{Board: first}, &fakeControlPlaneResourceStore{}, "testkube"))
+	require.Equal(t, first.UID, b.holder("testkube"))
+
+	b.s.paused.predicate().Delete(event.DeleteEvent{Object: first})
+	b.s.paused.predicate().Create(event.CreateEvent{Object: replacement})
+	b.s.paused.predicate().Delete(event.DeleteEvent{Object: replacement})
+	store := &fakeControlPlaneResourceStore{}
+	require.NoError(t, b.reconcile(boardClient{Err: fakeNotFoundErr}, store, "testkube"))
+	assert.Equal(t, "release-health", store.Deleted)
+	assert.Equal(t, gitopssync.Target{Namespace: "testkube"}, store.DeletedTarget)
+	_, known := b.s.holders.get(b.s.recordKey("testkube", "release-health"))
+	assert.False(t, known, "the record is gone")
 }
 
 // A kind is synced only when the runner may list and watch it in every watched namespace; one it

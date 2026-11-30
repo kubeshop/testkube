@@ -27,13 +27,14 @@
 // Environment of its own namespace. The creationTimestamp decides which resource syncs, but not
 // which one holds the record: a newer resource keeps the record it synced when an older one appears
 // in a newly watched namespace, and a handover moves the record to a newer one. So the runner
-// remembers, by UID, the resource whose update the store last took for each record
-// (recordHolders), and the delete of a resource sends nothing while another one holds its record,
-// even one that paused its sync since. The delete of the holder, or of a resource whose holder the
-// runner does not know (after a restart), prepares the next resource as an update would (its
-// SKILL.md read, and normalized), and deletes the record instead when that resource pauses its sync
-// with testkube.io/no-gitops-sync or is invalid, since it could not take the record either. A next
-// resource refused for ownership is sent again once the record is deleted, so it claims it. A
+// remembers the resource whose update the store last took for each record, with its namespace and
+// UID (recordHolders), and the delete of a resource sends nothing while a resource of another
+// namespace holds its record, even one that paused its sync since. The delete of a resource whose
+// namespace holds the record (the holder, or a resource that replaced it under a new UID), or whose
+// holder the runner does not know (after a restart), prepares the next resource as an update would
+// (its SKILL.md read, and normalized), and deletes the record instead when that resource pauses its
+// sync with testkube.io/no-gitops-sync or is invalid, since it could not take the record either. A
+// next resource refused for ownership is sent again once the record is deleted, so it claims it. A
 // failure that a retry may clear, such as a missing ConfigMap, is retried. With the holder unknown,
 // the Control Plane's ownership check keeps the delete from removing a record owned from another
 // namespace.

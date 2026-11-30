@@ -261,9 +261,6 @@ type observedResource struct {
 	deleted bool
 	// unknown is set for a delete whose final state is unknown (DeleteStateUnknown).
 	unknown bool
-	// uid is its UID, which tells it apart from a resource of the same name that holds the Control
-	// Plane record (controlPlaneResourceSync.delete).
-	uid types.UID
 }
 
 func newPausedResources() *pausedResources {
@@ -279,7 +276,7 @@ func (p *pausedResources) observe(obj client.Object, deleted, unknown bool) {
 	name := types.NamespacedName{Namespace: obj.GetNamespace(), Name: obj.GetName()}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.names[name] = observedResource{paused: syncPaused(obj), deleted: deleted, unknown: deleted && unknown, uid: obj.GetUID()}
+	p.names[name] = observedResource{paused: syncPaused(obj), deleted: deleted, unknown: deleted && unknown}
 }
 
 // missingResource is what to do with a resource read missing.
@@ -315,14 +312,6 @@ func (p *pausedResources) missing(name types.NamespacedName) missingResource {
 		return missingUnknown
 	}
 	return missingDeleted
-}
-
-// uid returns the UID of the named resource as its last event carried it, or empty when the runner
-// never saw it.
-func (p *pausedResources) uid(name types.NamespacedName) types.UID {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return p.names[name].uid
 }
 
 // sent drops the entry of a resource whose delete was sent, unless an event changed it meanwhile,
@@ -506,33 +495,42 @@ type controlPlaneResourceSync struct {
 	holders recordHolders
 }
 
-// recordHolders remembers, by the UID of the custom resource, which resource holds each Control Plane
-// record the runner wrote: the one whose update the store last took, as such or as a handover. The
-// creationTimestamp that decides the name collision check does not say this: a newer resource keeps
-// the record it synced when an older one appears in a newly watched namespace, and a handover moves
-// the record to a newer one. Pausing a resource leaves its record with it, as the Control Plane
-// keeps it. The runner learns it as it syncs, so after a restart it is unknown until the next update.
+// recordHolders remembers which custom resource holds each Control Plane record the runner wrote:
+// the one whose update the store last took, as such or as a handover. The creationTimestamp that
+// decides the name collision check does not say this: a newer resource keeps the record it synced
+// when an older one appears in a newly watched namespace, and a handover moves the record to a newer
+// one. Pausing a resource leaves its record with it, as the Control Plane keeps it. The runner learns
+// it as it syncs, so after a restart it is unknown until the next update.
 type recordHolders struct {
-	mu   sync.Mutex
-	uids map[string]types.UID
+	mu      sync.Mutex
+	holders map[string]recordHolder
 }
 
-// get returns the UID of the resource that holds the record of key, and whether it is known.
-func (h *recordHolders) get(key string) (types.UID, bool) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	uid, ok := h.uids[key]
-	return uid, ok
+// recordHolder is the custom resource that holds a record. The Control Plane owns a record by the
+// runner and the namespace it syncs from, so the namespace is what tells holders apart: a resource
+// deleted and created again in the same namespace, under a new UID, holds the record of the one it
+// replaced. The UID tells apart the resources of one namespace for forget.
+type recordHolder struct {
+	namespace string
+	uid       types.UID
 }
 
-// set records that the resource of uid holds the record of key.
-func (h *recordHolders) set(key string, uid types.UID) {
+// get returns the holder of the record of key, and whether it is known.
+func (h *recordHolders) get(key string) (recordHolder, bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.uids == nil {
-		h.uids = map[string]types.UID{}
+	holder, ok := h.holders[key]
+	return holder, ok
+}
+
+// set records that obj holds the record of key.
+func (h *recordHolders) set(key string, obj client.Object) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.holders == nil {
+		h.holders = map[string]recordHolder{}
 	}
-	h.uids[key] = uid
+	h.holders[key] = recordHolder{namespace: obj.GetNamespace(), uid: obj.GetUID()}
 }
 
 // forget drops what is known of the record of key: it is gone, or held by no resource the runner
@@ -540,8 +538,8 @@ func (h *recordHolders) set(key string, uid types.UID) {
 func (h *recordHolders) forget(key string, uid types.UID) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if current, ok := h.uids[key]; ok && (uid == "" || current == uid) {
-		delete(h.uids, key)
+	if current, ok := h.holders[key]; ok && (uid == "" || current.uid == uid) {
+		delete(h.holders, key)
 	}
 }
 
@@ -568,7 +566,7 @@ func (s *controlPlaneResourceSync) Reconcile(ctx context.Context, req ctrl.Reque
 				"kind", s.kind.Kind, "name", req.Name, "namespace", req.Namespace)
 			return ctrl.Result{}, nil
 		}
-		if err := s.delete(ctx, req.Name, target, s.paused.uid(req.NamespacedName)); err != nil {
+		if err := s.delete(ctx, req.Name, target); err != nil {
 			return ctrl.Result{}, err
 		}
 		s.paused.sent(req.NamespacedName)
@@ -584,7 +582,7 @@ func (s *controlPlaneResourceSync) Reconcile(ctx context.Context, req ctrl.Reque
 		if syncPaused(obj) {
 			return ctrl.Result{}, nil
 		}
-		return ctrl.Result{}, s.delete(ctx, req.Name, target, obj.GetUID())
+		return ctrl.Result{}, s.delete(ctx, req.Name, target)
 	}
 
 	if err := checkNameCollision(ctx, s.reader, s.newList(), obj, s.collisionTarget(req.Namespace), s.collisionTarget); err != nil {
@@ -611,7 +609,7 @@ func (s *controlPlaneResourceSync) Reconcile(ctx context.Context, req ctrl.Reque
 	// The Control Plane skips a paused resource, so it is not counted as synced, and the record stays
 	// with whichever resource held it.
 	if !syncPaused(obj) {
-		s.holders.set(s.recordKey(req.Namespace, req.Name), obj.GetUID())
+		s.holders.set(s.recordKey(req.Namespace, req.Name), obj)
 	}
 	s.synced.set(s.kind.Resource, req.NamespacedName, !syncPaused(obj))
 	return ctrl.Result{}, nil
@@ -651,12 +649,14 @@ func (s *controlPlaneResourceSync) collisionTarget(namespace string) syncagent.T
 	return s.resolveTarget(namespace)
 }
 
-// delete removes the resource named name, of UID uid, in the namespace of target from the
-// Environment of target, unless another custom resource holds its Control Plane record:
+// delete removes the resource named name in the namespace of target from the Environment of target,
+// unless a custom resource of another namespace holds its Control Plane record:
 //
-//   - When the runner knows that another resource holds the record (holders), nothing is sent: the
-//     deleted one lost the name collision check, or handed the record over already, and the holder
-//     keeps it, even one that pauses its sync with testkube.io/no-gitops-sync since.
+//   - When the runner knows that a resource of another namespace holds the record (holders), nothing
+//     is sent: the deleted one lost the name collision check, or handed the record over already, and
+//     the holder keeps it, even one that pauses its sync with testkube.io/no-gitops-sync since. A
+//     holder of the same namespace, such as the resource the deleted one replaced, does not stop it:
+//     the record is that namespace's, and nothing else in it is left to hold it.
 //   - Otherwise the deleted one holds the record, or the runner does not know (after a restart), and
 //     the winner among the other watched namespaces that share the record (collisionTarget) is sent
 //     instead, to its own Environment, as syncDelete does for the other kinds. One that pauses its
@@ -666,11 +666,11 @@ func (s *controlPlaneResourceSync) collisionTarget(namespace string) syncagent.T
 //
 // When the runner does not know the holder, the Control Plane decides: it refuses the delete of a
 // record owned from another namespace or by another runner, as an ownership conflict.
-func (s *controlPlaneResourceSync) delete(ctx context.Context, name string, target syncagent.Target, uid types.UID) error {
+func (s *controlPlaneResourceSync) delete(ctx context.Context, name string, target syncagent.Target) error {
 	key := s.recordKey(target.Namespace, name)
-	if holder, known := s.holders.get(key); known && holder != uid {
-		log.FromContext(ctx).Info("not deleting a Control Plane resource: another custom resource of the same name holds its record",
-			"kind", s.kind.Kind, "name", name, "namespace", target.Namespace)
+	if holder, known := s.holders.get(key); known && holder.namespace != target.Namespace {
+		log.FromContext(ctx).Info("not deleting a Control Plane resource: a custom resource of the same name in another namespace holds its record",
+			"kind", s.kind.Kind, "name", name, "namespace", target.Namespace, "holder", holder.namespace)
 		return nil
 	}
 	winner, err := remainingWinner(ctx, s.reader, s.newList(), name, s.collisionTarget(target.Namespace), s.collisionTarget)
@@ -716,7 +716,7 @@ func (s *controlPlaneResourceSync) handOver(ctx context.Context, key string, nex
 	if err := s.store.UpdateOrCreateControlPlaneResource(ctx, s.resolveTarget(next.GetNamespace()), next); err != nil {
 		return err
 	}
-	s.holders.set(key, next.GetUID())
+	s.holders.set(key, next)
 	s.synced.set(s.kind.Resource, types.NamespacedName{Namespace: next.GetNamespace(), Name: next.GetName()}, true)
 	return nil
 }
