@@ -95,6 +95,8 @@ Unless the bug is cosmetic or static copy, keep a test that fails on the old cod
 ### Configuration references
 
 - Runner behavior is driven by env vars defined in `internal/config/config.go`, defaults included (scan for `envconfig:"..."` tags when researching a toggle).
+- `GRPC_MAX_CONNECTION_AGE` / `GRPC_MAX_CONNECTION_AGE_GRACE` on the standalone Control Plane recycle long-lived agent streams (default 30m / 30s, zero disables) so kube-proxy or Ingress can pick a different replica. See `ARCHITECTURE.md` ("Control Plane Connection").
+- An unreachable Control Plane at startup no longer exits: `connectToRemoteControlPlane` and `ReadProContext` retry, and `internal/startuphealth` answers `/health` so the startup probe does not restart the container while they wait.
 - Helm chart values are the source of deployment defaults. For concrete local overrides, see `tilt-values.yaml` (repo root), which the Tilt setup uses; personal overrides go in the gitignored `tilt-values.local.yaml`. `build/_local/values.dev.tpl.yaml` is the template that Skaffold and `tk-dev` (in testkube-cloud-api, `js/scripts/tk-dev`) copy to the gitignored `build/_local/values.dev.yaml`.
 - The convert tool reads its own env vars, not `internal/config`; `pkg/convert/doc.go` lists them.
 - Standalone MCP HTTP requires `TK_MCP_SHTTP_AUTH_TOKEN`, distinct from the outbound API token. CLI transport/host/port use flags; loopback is the default even in Docker. Authentication wraps all HTTP requests before MCP dispatch. Stdio and the Control Plane integration are unchanged.

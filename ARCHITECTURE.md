@@ -13,6 +13,7 @@ You can read more about the differences between the two deployment modes in the 
 
 - [Core Components](#core-components)
   - [1. API Server](#1-api-server)
+    - [Control Plane Connection](#control-plane-connection)
   - [2. Kubernetes Controllers](#2-kubernetes-controllers)
   - [3. TestWorkflow Execution Runtime](#3-testworkflow-execution-runtime)
   - [4. Execution Lineage and Reruns](#4-execution-lineage-and-reruns)
@@ -46,6 +47,18 @@ The API server is the main service that:
 - [`internal/app/api/v1/`](internal/app/api/v1/) - HTTP/gRPC API handlers
 - [`internal/config/`](internal/config/) - Configuration and environment variables
 - [`pkg/server/`](pkg/server/) - HTTP/gRPC server setup
+
+#### Control Plane Connection
+
+**Location**: [`pkg/agent/client/`](pkg/agent/client/)
+
+When running against a Control Plane, the agent opens a single long-lived gRPC connection and multiplexes every stream over it (notifications, service, parallel step, runner requests). Because HTTP/2 multiplexes onto one TCP connection, and kube-proxy or an Ingress only chooses a backend when a new connection is made, that connection determines which Control Plane replica the agent talks to for its whole lifetime.
+
+The Control Plane recycles those connections with `GRPC_MAX_CONNECTION_AGE` (GOAWAY, default 30m, zero disables) so the load balancer can pick a different replica. The agent reconnects on any stream error; live notification streams resume from a `seqNo` replay buffer tied to the agent context, not the stream. An Ingress may reset the streams instead of forwarding the GOAWAY (Traefik does this), which costs the grace period but is otherwise handled.
+
+[`client.go`](pkg/agent/client/client.go) owns credential selection (plaintext, verified TLS, loopback-local, `InsecureSkipVerify`), where only the verified-TLS mode is attempted unconditionally; the insecure modes require their respective env toggles.
+
+Startup tolerates an unreachable Control Plane: the dial and the `ReadProContext` call retry instead of exiting, and `internal/startuphealth` answers the startup probe while they wait so Kubernetes does not restart the container mid-wait.
 
 ### 2. Kubernetes Controllers
 
