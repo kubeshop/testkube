@@ -76,7 +76,7 @@ func CreateControlPlane(ctx context.Context, cfg *config.Config, eventsEmitter *
 
 	enqueuer := scheduling.NewEnqueuer(log.DefaultLogger, testWorkflowsClient, testWorkflowTemplatesClient, testWorkflowResultsRepository, eventsEmitter,
 		envID, cfg.GlobalWorkflowTemplateName, cfg.GlobalWorkflowTemplateInline != "")
-	scheduler := factory.NewScheduler()
+
 	executionController := factory.NewExecutionController()
 	executionQuerier := factory.NewExecutionQuerier()
 
@@ -100,7 +100,11 @@ func CreateControlPlane(ctx context.Context, cfg *config.Config, eventsEmitter *
 		FeatureTestWorkflowsCloudStorage: cfg.FeatureCloudStorage,
 		MaxConnectionAge:                 cfg.GRPCMaxConnectionAge,
 		MaxConnectionAgeGrace:            cfg.GRPCMaxConnectionAgeGrace,
-	}, enqueuer, scheduler, executionController, executionQuerier, eventsEmitter, storageClient, testWorkflowsClient, testWorkflowTemplatesClient,
+		DispatchBatchSize:                cfg.ExecutionDispatchBatchSize,
+		RedispatchAfter:                  cfg.ExecutionRedispatchAfter,
+		StartTimeout:                     cfg.ExecutionStartTimeout,
+		ReaperInterval:                   cfg.ExecutionReaperInterval,
+	}, enqueuer, executionController, executionQuerier, eventsEmitter, storageClient, testWorkflowsClient, testWorkflowTemplatesClient,
 		testWorkflowResultsRepository, testWorkflowOutputRepository, repoManager, envID, commands...)
 }
 

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -90,7 +91,7 @@ func NewInitCmdStandalone() *cobra.Command {
 			ui.NL()
 			common.ShowOperatorDeprecationWarning("Testkube API Server", options.NoCRDs)
 
-			if !isContextApproved(options.NoConfirm, standaloneInstallationName) {
+			if !isContextApproved(options, standaloneInstallationName) {
 				return
 			}
 
@@ -237,6 +238,8 @@ func NewInitCmdDemo() *cobra.Command {
 				if ok := ui.Confirm("Do you want to continue"); !ok {
 					sendErrTelemetry(cmd, cfg, "install_cancelled", license, "user install confirmation",
 						errors.New("user cancelled installation"))
+					sendInstallLocalFunnel(cfg, license, installErrorEvent,
+						map[string]any{"category": "user_cancelled", "stage": "init_demo"})
 					return
 				}
 			}
@@ -290,6 +293,7 @@ func NewInitCmdDemo() *cobra.Command {
 			spinner.Success()
 
 			sendTelemetry(cmd, cfg, license, "installing finished", licenseName)
+			sendInstallLocalFunnel(cfg, license, installSuccessEvent, map[string]any{})
 			tracker.Send("init_demo_finished", map[string]any{"dry_run": dryRun})
 
 			reportLicenseEvent(cfg, license, licensevalidator.EventCLIInstallFinished)
@@ -346,23 +350,31 @@ func NewInitCmdDemo() *cobra.Command {
 	return cmd
 }
 
-func isContextApproved(isNoConfirm bool, installedComponent string) bool {
-	if !isNoConfirm {
-		ui.Warn("This will install " + installedComponent + " to the latest version. This may take a few minutes.")
-		ui.Warn("Please be sure you're on valid kubectl context before continuing!")
-		ui.NL()
+// isContextApproved shows where the installation goes (the kubectl context, the namespace and the release name) and
+// asks for confirmation, unless --no-confirm is set. The namespace and release are shown either way, also when they
+// are the defaults, so it is clear where Testkube is installed.
+func isContextApproved(options common.HelmOptions, installedComponent string) bool {
+	if options.NoConfirm {
+		ui.Info(fmt.Sprintf("Installing %s as the Helm release %q in namespace %q.", installedComponent, options.Name, options.Namespace))
+		return true
+	}
 
-		currentContext, err := common.GetCurrentKubernetesContext()
-		common.HandleCLIError(err)
+	ui.Warn("This will install " + installedComponent + " to the latest version. This may take a few minutes.")
+	ui.Warn("Please be sure you're on valid kubectl context before continuing!")
+	ui.NL()
 
-		ui.Alert("Current kubectl context:", currentContext)
-		ui.NL()
+	currentContext, err := common.GetCurrentKubernetesContext()
+	common.HandleCLIError(err)
 
-		ok := ui.Confirm("Do you want to continue?")
-		if !ok {
-			ui.Errf("Installation cancelled")
-			return false
-		}
+	ui.Alert("Current kubectl context:", currentContext)
+	ui.Alert("Namespace:", options.Namespace)
+	ui.Alert("Helm release:", options.Name)
+	ui.NL()
+
+	ok := ui.Confirm("Do you want to continue?")
+	if !ok {
+		ui.Errf("Installation cancelled")
+		return false
 	}
 	return true
 }
@@ -380,8 +392,37 @@ func exitOnInstallError(cmd *cobra.Command, clientCfg config.Data, step, errType
 		cliErr.AddTelemetry(cmd, step, errType, license)
 		_, _ = handleCLIErrorTelemetry(common.Version, cliErr)
 	}
+	category := "install_stuck"
+	// Ctrl+C kills helm too, which then looks like a failure.
+	if cmd.Context() != nil && cmd.Context().Err() != nil {
+		category = "user_cancelled"
+	} else if strings.Contains(errType, "license") {
+		category = "license"
+	} else if errType == "kubeconfig_not_found" {
+		category = "other"
+	}
+	sendInstallLocalFunnel(clientCfg, license, installErrorEvent,
+		map[string]any{"category": category, "stage": "init_demo", "reason": errType})
 
 	common.HandleCLIError(cliErr)
+}
+
+// Install local's own-cluster path ends here; its funnel needs how.
+func sendInstallLocalFunnel(clientCfg config.Data, license, name string, props map[string]any) {
+	owner, fromInstallLocal := os.LookupEnv(installLocalOwnerEnv)
+	if !clientCfg.TelemetryEnabled || !fromInstallLocal {
+		return
+	}
+	props["path"] = "cluster"
+	sent := make(chan struct{})
+	go func() {
+		_, _ = telemetry.SendInstallLocalEvent(common.Version, name, license, owner, props)
+		close(sent)
+	}()
+	select {
+	case <-sent:
+	case <-time.After(3 * time.Second):
+	}
 }
 
 func sendErrTelemetry(cmd *cobra.Command, clientCfg config.Data, errType, license, step string, errorLogs error) {

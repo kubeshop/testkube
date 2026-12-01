@@ -14,8 +14,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/docker/docker/api/types/container"
-	"github.com/docker/docker/client"
 	"github.com/pkg/errors"
 	"github.com/skratchdot/open-golang/open"
 	"github.com/spf13/cobra"
@@ -45,6 +43,49 @@ type HelmOptions struct {
 	MultiNamespace bool
 	NoCRDs         bool
 	EmbeddedNATS   bool
+
+	// ReuseValues keeps the values of the installed release (`helm upgrade --reuse-values`).
+	// Helm applies --set over reused values, so the CLI then sends only the settings of the
+	// flags in ExplicitFlags; a flag default would otherwise overwrite what the user set.
+	ReuseValues   bool
+	ExplicitFlags map[string]bool
+}
+
+// sendsFlag says whether the Helm setting derived from a flag is sent: always, unless the
+// release's values are reused and the user did not pass the flag.
+func (o HelmOptions) sendsFlag(name string) bool {
+	return !o.ReuseValues || o.ExplicitFlags[name]
+}
+
+// sendsAnyFlag is sendsFlag for a setting composed from several flags: it is sent when the
+// user passed any of them. A composed value is never empty on its own, since the CLI fills
+// the missing parts with defaults, so its presence says nothing about what the user asked for.
+func (o HelmOptions) sendsAnyFlag(names ...string) bool {
+	if !o.ReuseValues {
+		return true
+	}
+	for _, name := range names {
+		if o.ExplicitFlags[name] {
+			return true
+		}
+	}
+	return false
+}
+
+// The flags each control plane address of a runner is composed from.
+var (
+	rootDomainFlags = []string{"root-domain", "pro-root-domain", "cloud-root-domain"}
+	agentURIFlags   = append([]string{"runner-uri-override", "agent-uri-override", "runner-uri", "agent-uri", "runner-prefix", "agent-prefix", "cloud-agent-prefix"}, rootDomainFlags...)
+	uiURIFlags      = append([]string{"ui-uri-override", "ui-prefix", "cloud-ui-prefix"}, rootDomainFlags...)
+	agentTokenFlags = []string{"runner-token", "agent-token"}
+)
+
+// RunnerEndpointFlags lists the flags that the control plane address and key of a runner are
+// composed from, so that a test can check the upgrade command defines every one of them.
+func RunnerEndpointFlags() []string {
+	flags := append([]string{}, agentURIFlags...)
+	flags = append(flags, uiURIFlags...)
+	return append(flags, agentTokenFlags...)
 }
 
 type HelmGenericOptions struct {
@@ -62,12 +103,11 @@ type HelmGenericOptions struct {
 }
 
 const (
-	github                = "GitHub"
-	gitlab                = "GitLab"
-	google                = "Google"
-	emailLink             = "Email (magic link)"
-	dockerDaemonPrefixLen = 8
-	latestReleaseUrl      = "https://api.github.com/repos/kubeshop/testkube/releases/latest"
+	github           = "GitHub"
+	gitlab           = "GitLab"
+	google           = "Google"
+	emailLink        = "Email (magic link)"
+	latestReleaseUrl = "https://api.github.com/repos/kubeshop/testkube/releases/latest"
 )
 
 func (o HelmOptions) GetApiURI() string {
@@ -490,11 +530,25 @@ func prepareTestkubeOnPremDemoArgs(options HelmOptions) []string {
 
 // prepareTestkubeProHelmArgs prepares Helm arguments for Testkube Pro installation.
 func prepareTestkubeProHelmArgs(options HelmOptions, isMigration bool) []string {
+	// a runner disables MinIO, MongoDB and PostgreSQL on purpose, so they are sent even when
+	// the release's values are reused
+	explicit := map[string]bool{"no-minio": true, "no-mongo": true, "no-postgres": true}
+	for name := range options.ExplicitFlags {
+		explicit[name] = true
+	}
+	options.ExplicitFlags = explicit
+
 	args, settings := prepareCommonHelmArgs(options)
 
-	settings["testkube-api.cloud.url"] = options.Master.URIs.Agent
-	settings["testkube-api.cloud.key"] = options.Master.AgentToken
-	settings["testkube-api.cloud.uiUrl"] = options.Master.URIs.Ui
+	if options.sendsAnyFlag(agentURIFlags...) {
+		settings["testkube-api.cloud.url"] = options.Master.URIs.Agent
+	}
+	if options.sendsAnyFlag(agentTokenFlags...) {
+		settings["testkube-api.cloud.key"] = options.Master.AgentToken
+	}
+	if options.sendsAnyFlag(uiURIFlags...) {
+		settings["testkube-api.cloud.uiUrl"] = options.Master.URIs.Ui
+	}
 
 	if isMigration {
 		settings["testkube-api.cloud.migrate"] = "true"
@@ -514,7 +568,9 @@ func prepareTestkubeProHelmArgs(options HelmOptions, isMigration bool) []string 
 // prepareTestkubeHelmArgs prepares Helm arguments for Testkube OS installation.
 func prepareTestkubeHelmArgs(options HelmOptions) []string {
 	args, settings := prepareCommonHelmArgs(options)
-	settings["testkube-api.logs.storage"] = "minio"
+	if !options.ReuseValues {
+		settings["testkube-api.logs.storage"] = "minio"
+	}
 	return appendHelmArgs(args, options, settings)
 }
 
@@ -525,12 +581,22 @@ func prepareCommonHelmArgs(options HelmOptions) ([]string, map[string]string) {
 		"--namespace", options.Namespace,
 	}
 
-	settings := map[string]string{
-		"testkube-api.multinamespace.enabled": fmt.Sprintf("%t", options.MultiNamespace),
-		"testkube-api.minio.enabled":          fmt.Sprintf("%t", !options.NoMinio),
-		"testkube-operator.installCRD":        fmt.Sprintf("%t", !options.NoCRDs),
-		"mongodb.enabled":                     fmt.Sprintf("%t", !options.NoMongo),
-		"postgresql.enabled":                  fmt.Sprintf("%t", !options.NoPostgres),
+	if options.ReuseValues {
+		args = append(args, "--reuse-values")
+	}
+
+	settings := map[string]string{}
+	flagSettings := []struct{ flag, key, value string }{
+		{"multi-namespace", "testkube-api.multinamespace.enabled", fmt.Sprintf("%t", options.MultiNamespace)},
+		{"no-minio", "testkube-api.minio.enabled", fmt.Sprintf("%t", !options.NoMinio)},
+		{"no-crds", "testkube-operator.installCRD", fmt.Sprintf("%t", !options.NoCRDs)},
+		{"no-mongo", "mongodb.enabled", fmt.Sprintf("%t", !options.NoMongo)},
+		{"no-postgres", "postgresql.enabled", fmt.Sprintf("%t", !options.NoPostgres)},
+	}
+	for _, s := range flagSettings {
+		if options.sendsFlag(s.flag) {
+			settings[s.key] = s.value
+		}
 	}
 
 	if options.MinioReplicas > 0 {
@@ -550,7 +616,7 @@ func prepareCommonHelmArgs(options HelmOptions) ([]string, map[string]string) {
 	}
 
 	// if embedded nats is enabled disable nats chart
-	if options.EmbeddedNATS {
+	if options.EmbeddedNATS && options.sendsFlag("embedded-nats") {
 		settings["testkube-api.nats.enabled"] = "false"
 		settings["testkube-api.nats.embedded"] = "true"
 	}
@@ -1520,43 +1586,43 @@ func prepareTestkubeUpgradeDockerArgs(options HelmOptions, dockerContainerName, 
 }
 
 func StreamDockerLogs(dockerContainerName string) *CLIError {
-	// Create a Docker client
-	cli, err := client.NewClientWithOpts(client.FromEnv, client.WithAPIVersionNegotiation())
-	if err != nil {
-		return NewCLIError(
-			TKErrInvalidDockerConfig,
-			"Invalid docker config",
-			"Check your environment variables used to connect to Docker daemon",
-			err)
-	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 
-	ctx := context.Background()
-	// Set options to stream logs and show both stdout and stderr logs
-	opts := container.LogsOptions{
-		ShowStdout: true,
-		ShowStderr: true,
-		Follow:     true, // Follow logs in real-time
-		Timestamps: false,
-	}
-
-	// Fetch logs from the container
-	logs, err := cli.ContainerLogs(ctx, dockerContainerName, opts)
-	if err != nil {
+	// Use the docker CLI, as RunDockerCommand does, so binaries importing this package
+	// do not link github.com/docker/docker and its daemon-side CVEs.
+	// process.Execute cannot be used here: it waits for exit, and "docker logs --follow" does not exit.
+	args := []string{"logs", "--follow", dockerContainerName}
+	cmd := exec.CommandContext(ctx, "docker", args...)
+	logs, writer := io.Pipe()
+	// docker logs writes the container's stdout and stderr to its own stdout and stderr
+	cmd.Stdout = writer
+	cmd.Stderr = writer
+	if err := cmd.Start(); err != nil {
 		return NewCLIError(
 			TKErrDockerLogStreamingFailed,
 			"Docker log streaming failed",
-			"Check that your Testkube Docker Runner container is up and runnning",
-			err)
+			"Check is the Docker service installed and running on your computer by executing 'docker info' ",
+			err,
+		).WithExecutedCommand(strings.Join(append([]string{"docker"}, args...), " "))
 	}
-	defer logs.Close()
+	exited := make(chan struct{})
+	go func() {
+		writer.CloseWithError(cmd.Wait())
+		close(exited)
+	}()
+	// Stop the command once a marker is found, and return only after it exited so no process is left behind.
+	// Closing the reader first unblocks the copy to the pipe, so the cancelled command can exit.
+	defer func() {
+		logs.Close()
+		cancel()
+		<-exited
+	}()
 
 	// Use a buffered scanner to read the logs line by line
 	scanner := bufio.NewScanner(logs)
 	for scanner.Scan() {
 		line := scanner.Bytes()
-		if len(line) > dockerDaemonPrefixLen {
-			line = line[dockerDaemonPrefixLen:]
-		}
 
 		if ui.IsVerbose() {
 			fmt.Println(string(line)) // Optional: print logs to console
@@ -1576,6 +1642,15 @@ func StreamDockerLogs(dockerContainerName string) *CLIError {
 	}
 
 	if err := scanner.Err(); err != nil {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			return NewCLIError(
+				TKErrDockerLogStreamingFailed,
+				"Docker log streaming failed",
+				"Check that your Testkube Docker Runner container is up and runnning",
+				err,
+			).WithExecutedCommand(strings.Join(append([]string{"docker"}, args...), " "))
+		}
 		return NewCLIError(
 			TKErrDockerLogReadingFailed,
 			"Docker log reading failed",

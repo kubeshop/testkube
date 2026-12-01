@@ -51,12 +51,17 @@ type TestKubeCloudAPIClient interface {
 	SaveExecutionLogsPresigned(ctx context.Context, in *SaveExecutionLogsPresignedRequest, opts ...grpc.CallOption) (*SaveExecutionLogsPresignedResponse, error)
 	FinishExecution(ctx context.Context, in *FinishExecutionRequest, opts ...grpc.CallOption) (*FinishExecutionResponse, error)
 	GetGitHubToken(ctx context.Context, in *GetGitHubTokenRequest, opts ...grpc.CallOption) (*GetGitHubTokenResponse, error)
+	GetGitAccess(ctx context.Context, in *GetGitAccessRequest, opts ...grpc.CallOption) (*GetGitAccessResponse, error)
 	// Execution
 	SaveExecutionArtifactPresigned(ctx context.Context, in *SaveExecutionArtifactPresignedRequest, opts ...grpc.CallOption) (*SaveExecutionArtifactPresignedResponse, error)
 	ListExecutionArtifactsPresigned(ctx context.Context, in *ListExecutionArtifactsPresignedRequest, opts ...grpc.CallOption) (*ListExecutionArtifactsPresignedResponse, error)
 	AppendExecutionReport(ctx context.Context, in *AppendExecutionReportRequest, opts ...grpc.CallOption) (*AppendExecutionReportResponse, error)
 	GetExecutionCachePresigned(ctx context.Context, in *GetExecutionCachePresignedRequest, opts ...grpc.CallOption) (*GetExecutionCachePresignedResponse, error)
 	SaveExecutionCachePresigned(ctx context.Context, in *SaveExecutionCachePresignedRequest, opts ...grpc.CallOption) (*SaveExecutionCachePresignedResponse, error)
+	// AI Agent step
+	StartAgentTurn(ctx context.Context, in *StartAgentTurnRequest, opts ...grpc.CallOption) (*AgentTurn, error)
+	GetAgentTurn(ctx context.Context, in *GetAgentTurnRequest, opts ...grpc.CallOption) (*AgentTurn, error)
+	CancelAgentTurn(ctx context.Context, in *CancelAgentTurnRequest, opts ...grpc.CallOption) (*AgentTurn, error)
 	// CRD Synchronisation
 	// -- Test Workflows
 	GetTestWorkflow(ctx context.Context, in *GetTestWorkflowRequest, opts ...grpc.CallOption) (*GetTestWorkflowResponse, error)
@@ -590,6 +595,15 @@ func (c *testKubeCloudAPIClient) GetGitHubToken(ctx context.Context, in *GetGitH
 	return out, nil
 }
 
+func (c *testKubeCloudAPIClient) GetGitAccess(ctx context.Context, in *GetGitAccessRequest, opts ...grpc.CallOption) (*GetGitAccessResponse, error) {
+	out := new(GetGitAccessResponse)
+	err := c.cc.Invoke(ctx, "/cloud.TestKubeCloudAPI/GetGitAccess", in, out, opts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *testKubeCloudAPIClient) SaveExecutionArtifactPresigned(ctx context.Context, in *SaveExecutionArtifactPresignedRequest, opts ...grpc.CallOption) (*SaveExecutionArtifactPresignedResponse, error) {
 	out := new(SaveExecutionArtifactPresignedResponse)
 	err := c.cc.Invoke(ctx, "/cloud.TestKubeCloudAPI/SaveExecutionArtifactPresigned", in, out, opts...)
@@ -629,6 +643,33 @@ func (c *testKubeCloudAPIClient) GetExecutionCachePresigned(ctx context.Context,
 func (c *testKubeCloudAPIClient) SaveExecutionCachePresigned(ctx context.Context, in *SaveExecutionCachePresignedRequest, opts ...grpc.CallOption) (*SaveExecutionCachePresignedResponse, error) {
 	out := new(SaveExecutionCachePresignedResponse)
 	err := c.cc.Invoke(ctx, "/cloud.TestKubeCloudAPI/SaveExecutionCachePresigned", in, out, opts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *testKubeCloudAPIClient) StartAgentTurn(ctx context.Context, in *StartAgentTurnRequest, opts ...grpc.CallOption) (*AgentTurn, error) {
+	out := new(AgentTurn)
+	err := c.cc.Invoke(ctx, "/cloud.TestKubeCloudAPI/StartAgentTurn", in, out, opts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *testKubeCloudAPIClient) GetAgentTurn(ctx context.Context, in *GetAgentTurnRequest, opts ...grpc.CallOption) (*AgentTurn, error) {
+	out := new(AgentTurn)
+	err := c.cc.Invoke(ctx, "/cloud.TestKubeCloudAPI/GetAgentTurn", in, out, opts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *testKubeCloudAPIClient) CancelAgentTurn(ctx context.Context, in *CancelAgentTurnRequest, opts ...grpc.CallOption) (*AgentTurn, error) {
+	out := new(AgentTurn)
+	err := c.cc.Invoke(ctx, "/cloud.TestKubeCloudAPI/CancelAgentTurn", in, out, opts...)
 	if err != nil {
 		return nil, err
 	}
@@ -1273,12 +1314,17 @@ type TestKubeCloudAPIServer interface {
 	SaveExecutionLogsPresigned(context.Context, *SaveExecutionLogsPresignedRequest) (*SaveExecutionLogsPresignedResponse, error)
 	FinishExecution(context.Context, *FinishExecutionRequest) (*FinishExecutionResponse, error)
 	GetGitHubToken(context.Context, *GetGitHubTokenRequest) (*GetGitHubTokenResponse, error)
+	GetGitAccess(context.Context, *GetGitAccessRequest) (*GetGitAccessResponse, error)
 	// Execution
 	SaveExecutionArtifactPresigned(context.Context, *SaveExecutionArtifactPresignedRequest) (*SaveExecutionArtifactPresignedResponse, error)
 	ListExecutionArtifactsPresigned(context.Context, *ListExecutionArtifactsPresignedRequest) (*ListExecutionArtifactsPresignedResponse, error)
 	AppendExecutionReport(context.Context, *AppendExecutionReportRequest) (*AppendExecutionReportResponse, error)
 	GetExecutionCachePresigned(context.Context, *GetExecutionCachePresignedRequest) (*GetExecutionCachePresignedResponse, error)
 	SaveExecutionCachePresigned(context.Context, *SaveExecutionCachePresignedRequest) (*SaveExecutionCachePresignedResponse, error)
+	// AI Agent step
+	StartAgentTurn(context.Context, *StartAgentTurnRequest) (*AgentTurn, error)
+	GetAgentTurn(context.Context, *GetAgentTurnRequest) (*AgentTurn, error)
+	CancelAgentTurn(context.Context, *CancelAgentTurnRequest) (*AgentTurn, error)
 	// CRD Synchronisation
 	// -- Test Workflows
 	GetTestWorkflow(context.Context, *GetTestWorkflowRequest) (*GetTestWorkflowResponse, error)
@@ -1421,6 +1467,9 @@ func (UnimplementedTestKubeCloudAPIServer) FinishExecution(context.Context, *Fin
 func (UnimplementedTestKubeCloudAPIServer) GetGitHubToken(context.Context, *GetGitHubTokenRequest) (*GetGitHubTokenResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method GetGitHubToken not implemented")
 }
+func (UnimplementedTestKubeCloudAPIServer) GetGitAccess(context.Context, *GetGitAccessRequest) (*GetGitAccessResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method GetGitAccess not implemented")
+}
 func (UnimplementedTestKubeCloudAPIServer) SaveExecutionArtifactPresigned(context.Context, *SaveExecutionArtifactPresignedRequest) (*SaveExecutionArtifactPresignedResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method SaveExecutionArtifactPresigned not implemented")
 }
@@ -1435,6 +1484,15 @@ func (UnimplementedTestKubeCloudAPIServer) GetExecutionCachePresigned(context.Co
 }
 func (UnimplementedTestKubeCloudAPIServer) SaveExecutionCachePresigned(context.Context, *SaveExecutionCachePresignedRequest) (*SaveExecutionCachePresignedResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method SaveExecutionCachePresigned not implemented")
+}
+func (UnimplementedTestKubeCloudAPIServer) StartAgentTurn(context.Context, *StartAgentTurnRequest) (*AgentTurn, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method StartAgentTurn not implemented")
+}
+func (UnimplementedTestKubeCloudAPIServer) GetAgentTurn(context.Context, *GetAgentTurnRequest) (*AgentTurn, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method GetAgentTurn not implemented")
+}
+func (UnimplementedTestKubeCloudAPIServer) CancelAgentTurn(context.Context, *CancelAgentTurnRequest) (*AgentTurn, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method CancelAgentTurn not implemented")
 }
 func (UnimplementedTestKubeCloudAPIServer) GetTestWorkflow(context.Context, *GetTestWorkflowRequest) (*GetTestWorkflowResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method GetTestWorkflow not implemented")
@@ -2065,6 +2123,24 @@ func _TestKubeCloudAPI_GetGitHubToken_Handler(srv interface{}, ctx context.Conte
 	return interceptor(ctx, in, info, handler)
 }
 
+func _TestKubeCloudAPI_GetGitAccess_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetGitAccessRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(TestKubeCloudAPIServer).GetGitAccess(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: "/cloud.TestKubeCloudAPI/GetGitAccess",
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(TestKubeCloudAPIServer).GetGitAccess(ctx, req.(*GetGitAccessRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _TestKubeCloudAPI_SaveExecutionArtifactPresigned_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(SaveExecutionArtifactPresignedRequest)
 	if err := dec(in); err != nil {
@@ -2151,6 +2227,60 @@ func _TestKubeCloudAPI_SaveExecutionCachePresigned_Handler(srv interface{}, ctx 
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(TestKubeCloudAPIServer).SaveExecutionCachePresigned(ctx, req.(*SaveExecutionCachePresignedRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _TestKubeCloudAPI_StartAgentTurn_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(StartAgentTurnRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(TestKubeCloudAPIServer).StartAgentTurn(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: "/cloud.TestKubeCloudAPI/StartAgentTurn",
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(TestKubeCloudAPIServer).StartAgentTurn(ctx, req.(*StartAgentTurnRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _TestKubeCloudAPI_GetAgentTurn_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetAgentTurnRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(TestKubeCloudAPIServer).GetAgentTurn(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: "/cloud.TestKubeCloudAPI/GetAgentTurn",
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(TestKubeCloudAPIServer).GetAgentTurn(ctx, req.(*GetAgentTurnRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _TestKubeCloudAPI_CancelAgentTurn_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CancelAgentTurnRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(TestKubeCloudAPIServer).CancelAgentTurn(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: "/cloud.TestKubeCloudAPI/CancelAgentTurn",
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(TestKubeCloudAPIServer).CancelAgentTurn(ctx, req.(*CancelAgentTurnRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -3012,6 +3142,10 @@ var TestKubeCloudAPI_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _TestKubeCloudAPI_GetGitHubToken_Handler,
 		},
 		{
+			MethodName: "GetGitAccess",
+			Handler:    _TestKubeCloudAPI_GetGitAccess_Handler,
+		},
+		{
 			MethodName: "SaveExecutionArtifactPresigned",
 			Handler:    _TestKubeCloudAPI_SaveExecutionArtifactPresigned_Handler,
 		},
@@ -3030,6 +3164,18 @@ var TestKubeCloudAPI_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "SaveExecutionCachePresigned",
 			Handler:    _TestKubeCloudAPI_SaveExecutionCachePresigned_Handler,
+		},
+		{
+			MethodName: "StartAgentTurn",
+			Handler:    _TestKubeCloudAPI_StartAgentTurn_Handler,
+		},
+		{
+			MethodName: "GetAgentTurn",
+			Handler:    _TestKubeCloudAPI_GetAgentTurn_Handler,
+		},
+		{
+			MethodName: "CancelAgentTurn",
+			Handler:    _TestKubeCloudAPI_CancelAgentTurn_Handler,
 		},
 		{
 			MethodName: "GetTestWorkflow",

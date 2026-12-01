@@ -15,6 +15,7 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/kubeshop/testkube/pkg/api/v1/testkube"
 	executionv1 "github.com/kubeshop/testkube/pkg/proto/testkube/testworkflow/execution/v1"
 )
 
@@ -98,10 +99,11 @@ func pollUntilWaits(t *testing.T, count int) (asked []time.Duration, logged []ti
 	t.Cleanup(cancel)
 
 	c := Client{
-		client:       alwaysFailingExecutionService{},
-		logger:       zap.New(core).Sugar(),
-		callTimeout:  defaultCallTimeout,
-		pollInterval: time.Millisecond,
+		client:         alwaysFailingExecutionService{},
+		logger:         zap.New(core).Sugar(),
+		callTimeout:    defaultCallTimeout,
+		pollInterval:   time.Millisecond,
+		maxPollBackoff: defaultMaxPollBackoff,
 	}
 	c.sleep = func(_ context.Context, d time.Duration) error {
 		asked = append(asked, d)
@@ -127,7 +129,7 @@ func TestClient_Start_CapsTheWaitAfterConsecutiveFailures(t *testing.T) {
 	asked, _ := pollUntilWaits(t, 25)
 
 	for i, d := range asked {
-		assert.LessOrEqual(t, d, maxPollBackoff, "wait %d of a run of failures exceeded the cap", i+1)
+		assert.LessOrEqual(t, d, defaultMaxPollBackoff, "wait %d of a run of failures exceeded the cap", i+1)
 	}
 	assert.Greater(t, asked[len(asked)-1], time.Duration(0), "the wait must still grow with failures")
 }
@@ -144,8 +146,21 @@ func TestClient_waitBackoff_ReturnsWhenTheContextEnds(t *testing.T) {
 	cancel()
 
 	start := time.Now()
-	err := Client{}.waitBackoff(ctx, time.Hour)
+	err := (&Client{}).waitBackoff(ctx, time.Hour)
 
 	require.ErrorIs(t, err, context.Canceled)
 	assert.Less(t, time.Since(start), time.Second, "a shutdown must not sit out the remaining wait")
+}
+
+func TestTranslateSignature(t *testing.T) {
+	sigs := translateSignature([]testkube.TestWorkflowSignature{{
+		Ref: "rgroup", Id: "build", Name: "Build",
+		Children: []testkube.TestWorkflowSignature{{Ref: "rshell", Id: "build_run_shell_command", Category: "Run shell command"}},
+	}})
+
+	require.Len(t, sigs, 1)
+	assert.Equal(t, "build", sigs[0].GetId())
+	require.Len(t, sigs[0].GetChildren(), 1)
+	child := sigs[0].GetChildren()[0]
+	assert.Equal(t, []string{"rshell", "build_run_shell_command", "Run shell command"}, []string{child.GetRef(), child.GetId(), child.GetCategory()})
 }

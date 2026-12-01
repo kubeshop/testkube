@@ -283,7 +283,7 @@ func (n *notifier) pendingCause(state watchers2.ExecutionState) (*testkube.Cause
 	if cause != nil {
 		message = cause.String()
 	}
-	if message == n.written() {
+	if message == n.written() || n.keepsCause(cause, ref) {
 		return nil, "", "", false
 	}
 	// Kubernetes deletes the pod of an ended execution, so the cause goes away with the pod. Keep the last cause.
@@ -294,6 +294,15 @@ func (n *notifier) pendingCause(state watchers2.ExecutionState) (*testkube.Cause
 		return nil, "", "", false
 	}
 	return cause, message, ref, true
+}
+
+// keepsCause reports whether the step keeps the cause that the notifier wrote. While Kubernetes
+// only waits to try again, its message does not say why the action failed, so the earlier
+// message of the same code stays.
+func (n *notifier) keepsCause(cause *testkube.Cause, ref string) bool {
+	isRetryCause := cause != nil && cause.Retry
+	isWrittenForStep := n.causeValue != nil && ref == n.causeRef
+	return isRetryCause && isWrittenForStep && n.stepResult(ref).ErrorReason == cause.Reason
 }
 
 // Instruction applies the precise hint information about the action that took place
@@ -416,6 +425,8 @@ func (n *notifier) End() {
 	// Mark as finished
 	n.ended = true
 
+	n.alignFinalCause()
+
 	// Ensure that the steps without the information are fulfilled and marked as aborted
 	n.fillGaps(true)
 
@@ -442,6 +453,31 @@ func (n *notifier) End() {
 
 	// The classifier reads the final result, so it runs after the reconcile settles the statuses.
 	n.result.StatusDetails = n.result.ClassifyStatus(n.sigSequence, stop)
+}
+
+// alignFinalCause writes the waiting cause that only the final list of events reports. A deleted
+// pod is finished, so CurrentCause reads no cause from it, but its events still hold the cause.
+// Only the initialization step gets it, because a pod that never started holds no other step, and
+// a cause that the step already holds stays.
+func (n *notifier) alignFinalCause() {
+	if n.state == nil || n.waitingStep() != constants.InitStepName {
+		return
+	}
+	step := n.stepResult(constants.InitStepName)
+	if step.ErrorMessage != "" || step.ErrorReason != "" {
+		return
+	}
+	cause := n.state.PodEvents().WaitingCause()
+	if cause == nil && n.state.Pod() == nil {
+		cause = n.state.JobEvents().WaitingCause()
+	}
+	if cause == nil {
+		return
+	}
+	step.ErrorMessage, step.ErrorReason = cause.String(), cause.Reason
+	n.setStepResult(constants.InitStepName, step)
+	// End reads this cause as it reads a cause of alignCause, so the classifier gets its plain text.
+	n.causeRef, n.causeValue = constants.InitStepName, cause
 }
 
 // writtenCauses returns the cause that alignCause wrote, by the reference that the heal and the
@@ -549,6 +585,23 @@ func (n *notifier) fillGaps(force bool) {
 			step.ExitCode = float64(container.Statuses[refIndexes[ref]].ExitCode)
 			n.result.Steps[ref] = step
 		}
+	}
+
+	// The initialization is not part of the signature, so the loop above never reaches it and its
+	// status would rest on a log hint alone. The termination message carries the same result and
+	// outlives the hint, so the finalisation falls back to it. A missing key reads as index 0,
+	// which is in range, so the refs resolve with comma-ok rather than a length check alone.
+	if !force || n.result.Initialization.Status.Finished() {
+		return
+	}
+	containerIndex, okContainer := containerIndexes[constants.InitStepName]
+	refIndex, okRef := refIndexes[constants.InitStepName]
+	if !okContainer || !okRef || containerIndex >= len(containerResults) {
+		return
+	}
+	if statuses := containerResults[containerIndex].Statuses; refIndex < len(statuses) {
+		n.result.Initialization.Status = common.Ptr(statuses[refIndex].Status)
+		n.result.Initialization.ExitCode = float64(statuses[refIndex].ExitCode)
 	}
 }
 
