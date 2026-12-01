@@ -24,10 +24,10 @@ spec:
     # swallowed by activeDeadlineSeconds, which budgets 90s for it.
     initialization: 90s
   job:
-    # 30s telemetry, 2x1m set context and 2x3m on the remote run is 8m30s (a retry still
-    # follows a non-zero exit just under the timeout), 90s for initialization, and a minute
-    # of slack for teardown.
-    activeDeadlineSeconds: 660
+    # Measured over 40 runs these finish in 20s at p50 and 27s at worst, so every budget
+    # below is a backstop, not an expected duration. Worst case is 30s telemetry, 2x30s set
+    # context and 2x60s on the remote run, 90s for initialization, 30s of teardown slack.
+    activeDeadlineSeconds: 330
   container:
     image: kubeshop/testkube-cli:latest
     resources:
@@ -64,7 +64,7 @@ spec:
   - name: Set context
     retry:
       count: 1
-    timeout: 1m
+    timeout: 30s
     shell: |
       testkube set context \
         --api-key {{ shellquote(env.apiToken) }} \
@@ -77,5 +77,5 @@ spec:
       # only kills the local CLI: the remote execution it was following keeps running, so a
       # retry would add a second one in the target environment on every cron tick.
       until: 'passed || status == "timeout"'
-    timeout: 3m
+    timeout: 60s
     shell: testkube run tw postman-workflow-smoke -f

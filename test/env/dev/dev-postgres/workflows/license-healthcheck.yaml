@@ -21,12 +21,13 @@ spec:
   timeouts:
     # Bound the gap between job start and the first step container, so a scheduling or
     # image-pull problem aborts with the cause Kubernetes reported instead of being
-    # swallowed by activeDeadlineSeconds, which budgets 120s for it.
-    initialization: 120s
+    # swallowed by activeDeadlineSeconds, which budgets 90s for it.
+    initialization: 90s
   job:
-    # 2x2m installing dependencies plus 2x1m on the check is 6m, 120s for initialization,
-    # and a minute of slack for teardown.
-    activeDeadlineSeconds: 540
+    # Measured over 40 runs this finishes in 7s at p50 and 11s at worst, so every budget
+    # below is a backstop, not an expected duration. Worst case is 2x60s installing
+    # dependencies and 2x30s on the check, 90s for initialization, 30s of teardown slack.
+    activeDeadlineSeconds: 300
   container:
     image: alpine:3.22.2
     resources:
@@ -42,13 +43,13 @@ spec:
   - name: Install dependencies
     retry:
       count: 1
-    timeout: 2m
+    timeout: 60s
     shell: |
       apk add --no-cache curl jq
   - name: License endpoint healthcheck
     retry:
       count: 1
-    timeout: 1m
+    timeout: 30s
     run:
       env:
       - name: LICENSE_KEY
