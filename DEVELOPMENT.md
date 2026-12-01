@@ -1,6 +1,6 @@
 # Local Development Guide
 
-This guide explains how to set up and use a local development environment for the Testkube Open Source Agent using [Tilt](https://tilt.dev).
+This guide explains how to set up and use a local development environment for the Testkube Open Source Runner using [Tilt](https://tilt.dev).
 
 The Tilt-driven development environment automatically builds and deploys:
 
@@ -10,7 +10,7 @@ The Tilt-driven development environment automatically builds and deploys:
 
 Check out the [Architecture](ARCHITECTURE.md) document for details on these components.
 
-> **Note**: This guide applies to developing the **standalone/open-source Testkube agent**. It does not cover development with the agent connected to the Testkube Control Plane.
+> **Note**: This guide applies to developing the **standalone/open-source Testkube runner**. It does not cover development with the runner connected to the Testkube Control Plane.
 
 ## Table of Contents
 

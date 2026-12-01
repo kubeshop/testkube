@@ -4,7 +4,7 @@ Thanks for reaching out - lovely to have you here!
 
 Testkube consists of two major components:
 
-1. The Testkube Agent (this repo), which is 100% Open Source and can be used to leverage core Testkube functionality for free.
+1. The Testkube Runner (this repo), which is 100% Open Source and can be used to leverage core Testkube functionality for free.
 2. The Testkube Control Plane (commercial), which adds a management layer and user-friendly dashboard to the Testkube experience.
 
 Read more about Testkube and its components/functionality in our [Documentation](https://docs.testkube.io).
@@ -26,7 +26,7 @@ Read more about Testkube and its components/functionality in our [Documentation]
 
 ## Where Can I Help?
 
-If you have a specific idea on how to improve Testkube, please share in our [Slack Channel](https://bit.ly/testkube-slack) or open a corresponding issue here on GitHub. 
+If you have a specific idea on how to improve Testkube, please share in our [Slack Channel](https://hubs.ly/Q04gqKkB0) or open a corresponding issue here on GitHub. 
 
 If not, there are [many Issues](https://github.com/kubeshop/testkube/issues) to dig into. Simply fork our repo and create a new Pull Request with your code changes. Look for issues labeled `good first issue` or `help wanted` if you're not sure where to start.
 
@@ -35,10 +35,10 @@ If not, there are [many Issues](https://github.com/kubeshop/testkube/issues) to 
 ## Before you Get Started
 
 - Make sure you've read our [Code of Conduct](CODE_OF_CONDUCT.md)
-- Sign up for our [Slack Channel](https://bit.ly/testkube-slack) where you can ask questions, share ideas, and get help.
+- Sign up for our [Slack Channel](https://hubs.ly/Q04gqKkB0) where you can ask questions, share ideas, and get help.
 - Start with the [README](README.md) for project context and onboarding links.
 - Read the high-level [Open Source Documentation](https://docs.testkube.io/articles/open-source) to make sure you have an understanding of what Testkube Open Source is capable of.
-- Read the [Architecture](ARCHITECTURE.md) guide for the Testkube Agent (this repo).
+- Read the [Architecture](ARCHITECTURE.md) guide for the Testkube Runner (this repo).
 - Read the [Development Guide](DEVELOPMENT.md) to help you set up a local development environment using Tilt.
 - Check out the sections below to help you navigate the codebase and understand our development workflow.
 
@@ -411,7 +411,7 @@ This section highlights the most important files to familiarize yourself with wh
 
 | File | Purpose |
 |------|---------|
-| [`cmd/api-server/main.go`](cmd/api-server/main.go) | Main API server entry point - start here to understand how the agent boots up |
+| [`cmd/api-server/main.go`](cmd/api-server/main.go) | Main API server entry point - start here to understand how the runner boots up |
 | [`cmd/kubectl-testkube/main.go`](cmd/kubectl-testkube/main.go) | CLI entry point - the `testkube` command users interact with |
 | [`cmd/testworkflow-init/main.go`](cmd/testworkflow-init/main.go) | Init container that orchestrates TestWorkflow step execution |
 | [`cmd/testworkflow-toolkit/main.go`](cmd/testworkflow-toolkit/main.go) | Runtime utilities available inside TestWorkflow containers |
@@ -525,7 +525,7 @@ By contributing to Testkube, you agree that your contributions will be licensed 
 
 If you need help or have questions:
 
-- **Slack**: Join our [Slack community](https://bit.ly/testkube-slack) for real-time discussions
+- **Slack**: Join our [Slack community](https://hubs.ly/Q04gqKkB0) for real-time discussions
 - **GitHub Issues**: Search existing [issues](https://github.com/kubeshop/testkube/issues) or create a new one
 - **Documentation**: Check our [official documentation](https://docs.testkube.io)
 
