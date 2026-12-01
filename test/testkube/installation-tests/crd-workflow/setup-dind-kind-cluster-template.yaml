@@ -46,18 +46,26 @@ spec:
         image: docker:27.4.1-cli
         shell: |
           # kind.sigs.k8s.io redirects to a GitHub release asset whose signed URL can come
-          # back already expired (HTTP 618 jwt:expired), which failed the whole installation
-          # suite on 2026-12-01 before anything had been installed. Retry the download.
+          # back already expired (HTTP 618 jwt:expired), failing this step before anything
+          # is installed. Retry, and cap each attempt: busybox wget has no timeout unless
+          # -T is given, so a stalled connection would otherwise hang for 900s.
+          attempts=3
           i=1
-          while [ "$i" -le 5 ]; do
-            wget -O ./kind https://kind.sigs.k8s.io/dl/v0.26.0/kind-linux-amd64 && break
-            echo "kind download attempt $i failed, retrying"
+          ok=0
+          while [ "$i" -le "$attempts" ]; do
+            if wget -T 30 -O ./kind https://kind.sigs.k8s.io/dl/v0.26.0/kind-linux-amd64; then
+              ok=1
+              break
+            fi
+            echo "kind download attempt $i of $attempts failed"
             rm -f ./kind
-            sleep $((i * 5))
+            if [ "$i" -lt "$attempts" ]; then
+              sleep $((i * 5))
+            fi
             i=$((i + 1))
           done
-          if [ ! -s ./kind ]; then
-            echo "could not download kind after 5 attempts"
+          if [ "$ok" -ne 1 ]; then
+            echo "could not download kind after $attempts attempts"
             exit 1
           fi
           chmod +x ./kind
