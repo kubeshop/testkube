@@ -56,7 +56,7 @@ To verify your Go installation:
 
 ```bash
 go version
-# Should output: go version go1.26.x ...
+# Should output: go version go1.26.x or later
 ```
 
 ## Building the Code
@@ -75,6 +75,7 @@ This builds:
 - `bin/app/testkube` - The Testkube CLI
 - `bin/app/testworkflow-init` - Init container for Test Workflow execution
 - `bin/app/testworkflow-toolkit` - Runtime utilities for Test Workflow containers
+- `bin/app/convert` - One-shot tool that migrates data from MongoDB to PostgreSQL
 
 ### Build Individual Components
 
@@ -91,6 +92,9 @@ make build-kubectl-testkube-cli
 # Build Test Workflow components
 make build-toolkit
 make build-init
+
+# Build the MongoDB to PostgreSQL convert tool
+make build-convert
 ```
 
 ### Cross-Platform Builds
@@ -105,14 +109,20 @@ make build-all-platforms
 
 ### Docker Images
 
+These targets run a GoReleaser snapshot build:
+
 ```bash
-# Build all Docker images
+# Run both targets below
 make docker-build
 
-# Build specific images
+# Build the API server images for linux/amd64 and linux/arm64 (needs Docker BuildX)
 make docker-build-api
+
+# Build the Linux CLI binaries into linux/ - no image is built (needs KEYGEN_PUBLIC_KEY set)
 make docker-build-cli
 ```
+
+For day-to-day development you do not need them: the Tilt setup in [DEVELOPMENT.md](DEVELOPMENT.md) builds the images it deploys.
 
 ## Running Tests
 
@@ -127,13 +137,13 @@ make unit-tests
 
 ### Integration Tests
 
-Integration tests require the Test Workflow components to be built first:
+Integration tests are identified by the `_Integration` suffix in test function names. The target builds the Test Workflow components it needs first:
 
 ```bash
 make integration-tests
 ```
 
-Integration tests are identified by the `_Integration` suffix in test function names.
+They run against real services on their default local ports: MongoDB (`:27017`), NATS (`:4222`), MinIO (`:9000`) and PostgreSQL (`:5432`). `make run-mongo run-nats` starts the first two in Docker. The toolkit tests under `test/integration/components/toolkit` also create namespaces and pods in the current kube context, so point it at a disposable cluster such as the Tilt one from [DEVELOPMENT.md](DEVELOPMENT.md), never a shared one. See [AGENTS.md](AGENTS.md#1-verifying-a-change) for the credentials and connection strings.
 
 ### View Coverage Report
 
@@ -175,6 +185,7 @@ This runs the following linters:
 - `staticcheck` - State-of-the-art static analysis
 - `unused` - Checks for unused code
 - `ineffassign` - Detects ineffectual assignments
+- `noctx` - Reports HTTP requests sent without a context
 
 ### Auto-fix Issues
 
@@ -224,6 +235,8 @@ Several parts of the codebase are generated. After making changes to source defi
 make generate
 ```
 
+This needs Docker and Node.js in addition to the prerequisites above.
+
 ### Individual Generation Targets
 
 ```bash
@@ -243,7 +256,7 @@ make generate-crds
 make generate-protobuf
 ```
 
-**Important**: Always commit generated files alongside your source changes. Reviewers will verify that generated code is up to date.
+**Important**: Always commit generated files alongside your source changes, and never edit them by hand. The pull request checks fail when the CRDs or protobuf code differ from what the generators produce; `make verify-crds-generated` and `make verify-protobuf-generated` run the same comparison locally.
 
 ## Commit Guidelines
 
@@ -327,7 +340,7 @@ refactor(executor): simplify step processing logic
    ```
 
 7. **Open a Pull Request**: 
-   - Use a clear, descriptive title
+   - Use a clear, descriptive title in the [Conventional Commits format](#commit-message-format), for example `fix(cli): correct output format for JSON responses`
    - Fill out the [PR template](.github/pull_request_template.md)
    - Link any related issues
    - Request review from maintainers
@@ -340,14 +353,14 @@ Before submitting your PR, ensure:
 - [ ] All tests pass (`make test`)
 - [ ] Linter passes (`make lint`)
 - [ ] Generated code is up to date (`make generate`)
-- [ ] Documentation PR is created if needed in the https://github.com/testkube-docs repo)
+- [ ] Documentation PR is created if needed (in the https://github.com/kubeshop/testkube-docs repo)
 - [ ] Breaking changes are clearly documented
 - [ ] New features include tests
 
 ### Review Process
 
 - At least one maintainer approval is required
-- CI checks must pass
+- The pull request checks must pass. They are Testkube TestWorkflows rather than GitHub Actions: lint, unit and integration tests, generated-code verification, the pull request title and a security scan
 - Address all review comments before merging
 - Maintainers may request changes or ask questions
 
@@ -385,7 +398,7 @@ For feature requests, please describe:
 
 Use the [feature request template](.github/ISSUE_TEMPLATE/feature_request.md) when creating issues.
 
-## Using AI to contribute code
+## Using AI to Contribute Code
 
 Feel free to use AI to generate new code/features, just make sure to use our [AGENTS.md](AGENTS.md) file
 with your IDE/Agents to ensure that generated code is in line with our guidelines and best practices.
@@ -456,7 +469,8 @@ This section highlights the most important files to familiarize yourself with wh
 | File | Purpose |
 |------|---------|
 | [`pkg/repository/testworkflow/`](pkg/repository/testworkflow/) | TestWorkflow result/output repository interfaces |
-| [`pkg/repository/postgres/`](pkg/repository/postgres/) | PostgreSQL implementation |
+| [`pkg/repository/testworkflow/postgres/`](pkg/repository/testworkflow/postgres/) | PostgreSQL implementation |
+| [`pkg/repository/testworkflow/mongo/`](pkg/repository/testworkflow/mongo/) | MongoDB implementation |
 | [`pkg/storage/`](pkg/storage/) | Artifact storage interface |
 | [`pkg/storage/minio/`](pkg/storage/minio/) | MinIO artifact storage implementation |
 
@@ -504,7 +518,7 @@ For new contributors, we recommend exploring the codebase in this order:
 
 ## License
 
-By contributing to Testkube, you agree that your contributions will be licensed under the [MIT License](LICENSE).
+By contributing to Testkube, you agree that your contributions will be licensed under the license that applies to the files you change. Most of the repository is under the [MIT License](licenses/MIT.txt); code in the `tcl` directories (such as `pkg/tcl/` and `cmd/tcl/`) is under the [Testkube Community License](licenses/TCL.txt). See [LICENSE](LICENSE) for how the two apply.
 
 ## Getting Help
 
