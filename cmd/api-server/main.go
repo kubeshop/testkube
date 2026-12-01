@@ -383,6 +383,9 @@ func main() {
 	// This setup can be moved back down to just before the controller initialisation
 	// when the SuperAgent migration has been removed.
 	syncStore := syncgrpc.NewClient(grpcConn, log.DefaultLogger, proContext.APIKey, proContext.OrgID, proContext.TokenEnvID, grpcTLSEnabled)
+	// A Control Plane that reads the environment-id header gets it on every call, so that an agent
+	// of several Environments (GITOPS_NAMESPACES mappings) names the one of each call.
+	syncStore.SendTokenEnvironment = proContext.MultiNamespaceSyncSupportedInControlPlane
 	inventoryClient := inventorygrpc.NewClient(grpcConn, log.DefaultLogger, proContext.APIKey, proContext.OrgID, grpcTLSEnabled)
 	// SUPER AGENT DEPRECATION MIGRATION
 	// Run the migration function blocking further processing. We want the migration to run and succeed or to fail and

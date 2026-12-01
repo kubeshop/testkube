@@ -148,9 +148,12 @@
 //
 // A store call takes a Target (target.go): the namespace of the resource and the Environment that
 // config.GitOpsNamespaces.EnvironmentID maps it to, empty for the Environment of the agent token.
-// The grpc client puts the namespace on every update and delete. It sends the environment-id
-// header only for an Environment other than the one of the agent token, because a Control Plane
-// without sync-multi-namespace refuses the header. It adds the label SourceNamespaceLabel
+// The grpc client puts the namespace on every update and delete. With sync-multi-namespace it sends
+// the environment-id header on every call, the token Environment included
+// (Client.SendTokenEnvironment), because the Control Plane refuses a call without it from an agent
+// of several Environments as ambiguous. Without the capability it sends the header only for another
+// Environment, which the start-up check then refuses, because such a Control Plane refuses the
+// header. It adds the label SourceNamespaceLabel
 // (testkube.io/source-namespace) to a copy of each resource it sends, so the Kubernetes object in
 // the cache stays unchanged. The Control Plane keys a resource by its name in an Environment, so
 // the controller package refuses a second resource with the same name from another namespace of

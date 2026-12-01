@@ -15,10 +15,12 @@
 // A delete must not remove the record of another namespace. When another watched namespace of the
 // same Environment still holds a resource of the same name, syncDelete sends the winning one of
 // them instead of the delete. The delete of a refused resource so keeps the winner, and the delete
-// of the winner hands the record to the next one. With gitOpsOwnership on, the Control Plane refuses
-// that update with an ownership conflict when the record belongs to the deleted resource. On such a
-// conflict, or on any other rejection of that update, such as an invalid resource, syncDelete
-// deletes the record, and the next resource syncs after its next change.
+// of the winner hands the record to the next one. The Control Plane refuses that update with an
+// ownership conflict while the record belongs to the deleted resource, as it keys the owner by
+// agent and namespace even with gitOpsOwnership off. On such a conflict syncDelete deletes the
+// record and sends the next resource again, which then claims it. On any other rejection of that
+// update, such as an invalid resource, syncDelete deletes the record, and the next resource syncs
+// after its next change.
 //
 // The Control Plane resource kinds (controlPlaneResourceSync) apply the same rule per kind. A kind
 // shared by every Environment of the Organization (declarative.ScopeOrganization, a Board) is one
