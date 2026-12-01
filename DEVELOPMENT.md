@@ -33,7 +33,8 @@ Before you begin, ensure you have the following installed:
 - **[k3d](https://k3d.io/)**  — the setup script creates a k3d cluster with a local registry
 - **[Tilt](https://docs.tilt.dev/install.html)** v0.30.0 or later
 - **[Helm](https://helm.sh/docs/intro/install/)** v3.x
-- **Go** 1.26+ (enables live reload — optional but recommended)
+- **[kubectl](https://kubernetes.io/docs/tasks/tools/)** and **curl** — the Tiltfile calls both for setup and health checks
+- **Go** 1.26+ (enables live reload and the local CLI build — optional but recommended)
 
 ## Quick Start
 
@@ -177,9 +178,9 @@ After installing, run a workflow using the **run-cli-command** resource or from 
 
 ### Running Tests and Linting
 
-From the Tilt UI, trigger these manual resources:
+From the Tilt UI, trigger these manual resources (`make test` and `make lint` are under the **dev** label, `recreate-database` under **setup**):
 
-- **make test** — Runs the full test suite
+- **make test** — Runs the unit tests (integration tests are separate, see [CONTRIBUTING.md](CONTRIBUTING.md#running-tests))
 - **make lint** — Runs golangci-lint
 - **recreate-database** — Recreates the `backend` database for the enabled backend (`--db=postgres`, `--db=mongo`, or both) and restarts `testkube-api-server`
 
@@ -271,14 +272,14 @@ All images use Dockerfiles in `build/_local/` and use production image names so 
 
 ### Dockerfile Targets
 
-Each Dockerfile provides multiple build targets:
+Each Dockerfile provides a `dist` and a `debug` target; only `agent-server.Dockerfile` also has `live`:
 
 
-| Target  | Used When                | Description                                               |
-| ------- | ------------------------ | --------------------------------------------------------- |
-| `dist`  | Default (no --debug)     | Distroless/minimal image, no debugger                     |
-| `live`  | Live reload (no --debug) | BusyBox-based image with shell (required for binary sync) |
-| `debug` | `--debug` flag           | Includes Delve debugger, Go runtime                       |
+| Target  | Used When                                 | Description                                                                                          |
+| ------- | ----------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `dist`  | Default (no --debug)                      | Minimal image, no debugger: distroless for the API server, BusyBox for init, Alpine for the toolkit |
+| `live`  | API server with live reload (no --debug)  | BusyBox-based image with shell (required for binary sync)                                            |
+| `debug` | `--debug` flag                            | Includes the Delve debugger                                                                          |
 
 
 ## Port Forwards
@@ -428,7 +429,7 @@ It also creates a K8s Service/Endpoints to make the registry resolvable from pod
 # Find the process using the port
 lsof -i :8088
 
-# Kill it or change the port forward in tilt-values.local.yaml
+# Kill it or change the port_forward(...) entry for that service in the Tiltfile
 ```
 
 ### Database Connection Issues
