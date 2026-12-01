@@ -45,8 +45,23 @@ spec:
         # Kind needs the Docker CLI; the daemon runs in the dind service.
         image: docker:27.4.1-cli
         shell: |
-          wget -O ./kind https://kind.sigs.k8s.io/dl/v0.26.0/kind-linux-amd64
+          # kind.sigs.k8s.io redirects to a GitHub release asset whose signed URL can come
+          # back already expired (HTTP 618 jwt:expired), which failed the whole installation
+          # suite on 2026-12-01 before anything had been installed. Retry the download.
+          i=1
+          while [ "$i" -le 5 ]; do
+            wget -O ./kind https://kind.sigs.k8s.io/dl/v0.26.0/kind-linux-amd64 && break
+            echo "kind download attempt $i failed, retrying"
+            rm -f ./kind
+            sleep $((i * 5))
+            i=$((i + 1))
+          done
+          if [ ! -s ./kind ]; then
+            echo "could not download kind after 5 attempts"
+            exit 1
+          fi
           chmod +x ./kind
+          ./kind version
 
           cat > ./kind-config.yaml <<EOL
           kind: Cluster
