@@ -37,7 +37,7 @@ The API server is the main service that:
 
 - Exposes REST (HTTP) and gRPC APIs for managing tests, workflows, and executions
 - Handles TestWorkflow execution requests
-- Manages storage connections (MongoDB/PostgreSQL, MinIO, NATS)
+- Manages storage connections (PostgreSQL or the deprecated MongoDB, MinIO, NATS)
 - Runs Kubernetes controllers for watching CRDs
 - Processes events and webhooks
 
@@ -112,19 +112,23 @@ The same path exists in the connected-mode scheduler in `testkube-cloud-api`, wh
 
 ### 5. Storage Layer
 
-**PostgreSQL** (Future Primary Database, currently in Preview)
+**PostgreSQL** (Primary Database)
 
-- Stores TestWorkflow definitions, executions, webhooks, and metadata
+- Stores TestWorkflow executions, results, and metadata. Use it for every new installation, and build new storage features against it first.
+- Selected by setting `API_POSTGRES_DSN`
 - Repository layer: [`pkg/repository/testworkflow/postgres/`](pkg/repository/testworkflow/postgres/), [`pkg/repository/leasebackend/postgres/`](pkg/repository/leasebackend/postgres/), [`pkg/repository/sequence/postgres/`](pkg/repository/sequence/postgres/)
 - Factory: [`pkg/repository/postgres_factory.go`](pkg/repository/postgres_factory.go)
-- Migration: [`pkg/dbmigrator/`](pkg/dbmigrator/)
+- Queries: generated with sqlc into [`pkg/database/postgres/sqlc/`](pkg/database/postgres/sqlc/) (`make generate-sqlc`)
+- Migrations: SQL files in [`pkg/database/postgres/migrations/`](pkg/database/postgres/migrations/), applied with [goose](https://github.com/pressly/goose) at startup unless `DISABLE_POSTGRES_MIGRATIONS` is set
 
-**MongoDB** (Current Primary Database)
+**MongoDB** (Deprecated)
 
-- Alternative to PostgreSQL for storing TestWorkflow definitions, executions, webhooks, and metadata
+- The original database, kept so existing installations keep working. Do not build new features on it; move installations to PostgreSQL with the conversion tool below.
+- Selected by setting `API_MONGO_DSN`
 - Repository layer: [`pkg/repository/testworkflow/mongo/`](pkg/repository/testworkflow/mongo/)
 - Lease backend: [`pkg/repository/leasebackend/mongo/`](pkg/repository/leasebackend/mongo/)
 - Factory: [`pkg/repository/mongo_factory.go`](pkg/repository/mongo_factory.go)
+- Migrations: [`pkg/dbmigrator/`](pkg/dbmigrator/)
 
 **MongoDB to PostgreSQL conversion**
 
@@ -221,7 +225,8 @@ The API server exposes Prometheus metrics at `/metrics` for monitoring and obser
 
 - **Log Level**: Controlled via `DEBUG` environment variable
   - Default: `InfoLevel`
-  - Set `DEBUG=true` for `DebugLevel`
+  - Set `LOG_LEVEL` to a zap level name (`debug`, `info`, `warn`, `error`) to change it
+  - Set `DEBUG=true` for `DebugLevel`, whatever `LOG_LEVEL` says
 - **Output Format**: Controlled via `LOGGER_JSON` environment variable
   - Default: Production format (JSON)
   - Set `LOGGER_JSON=true` for Development format (human-readable)
@@ -312,6 +317,11 @@ Testkube extends Kubernetes with Custom Resource Definitions to enable declarati
   - **Leader behavior**: Git informer reconciliation is registered as a leader-coordinated task in `cmd/api-server/main.go`, so only the elected leader performs git polling/pulls
   - **HTTP content triggers**: the `trigger-http-watcher` leader task (`pkg/triggers/http_trigger.go`) polls the endpoint of each TestTrigger with `contentSelector.http` and fires its `http-changed` event when the selected value (a JSON field, a response header, or the body digest) changes
 
+- **`WorkflowTrigger`** (`testworkflows.testkube.io/v1`)
+  - **Definition**: [`api/workflowtriggers/v1/workflowtrigger_types.go`](api/workflowtriggers/v1/workflowtrigger_types.go)
+  - **Purpose**: Runs a TestWorkflow when a watched Kubernetes resource is created, modified or deleted
+  - **Features**: Watches any resource kind (including custom resources) by group/version/kind, with name, namespace and label selectors; `match` conditions on fields of the object; `wait` gates that must pass before the run starts
+
 #### Control Plane resource CRDs
 
 - **`Board`** (`insights.testkube.io/v1alpha1`)
@@ -351,7 +361,7 @@ Testkube extends Kubernetes with Custom Resource Definitions to enable declarati
 The Helm chart deploys:
 
 - API server deployment
-- MongoDB or PostgreSQL (via subchart) - MongoDB is default but will be deprecated.
+- PostgreSQL or MongoDB (via subchart). PostgreSQL is the primary database: enable it with `postgresql.enabled=true` and `testkube-api.postgresql.enabled=true`, and turn off `mongodb.enabled` and `testkube-api.mongodb.enabled`. MongoDB is deprecated, but the chart still enables it by default so that existing installations keep working on upgrade.
 - MinIO (via subchart)
 - NATS (via subchart)
 - Kubernetes RBAC and service accounts
@@ -367,7 +377,7 @@ The Testkube CLI (`kubectl-testkube`, typically invoked as `testkube`) is a kube
 
 ### Architecture
 
-**Completion Command**: [`cmd/kubectl-testkube/commands/completion.go`] (custom implementation that generates zsh completion under the actual binary name `kubectl-testkube` instead of `testkube` to ensure proper shell integration)
+**Completion Command**: [`cmd/kubectl-testkube/commands/completion.go`](cmd/kubectl-testkube/commands/completion.go) (custom implementation that generates zsh completion under the actual binary name `kubectl-testkube` instead of `testkube` to ensure proper shell integration)
 
 
 **Command Structure**: [`cmd/kubectl-testkube/commands/`](cmd/kubectl-testkube/commands/)
@@ -376,7 +386,7 @@ The Testkube CLI (`kubectl-testkube`, typically invoked as `testkube`) is a kube
 - Common utilities: [`cmd/kubectl-testkube/commands/common/`](cmd/kubectl-testkube/commands/common/)
 - Client abstraction: Works with both standalone API and control plane APIs
 
-**Context Resolution**: Commands that act on a Control Plane environment resolve their target through [`cmd/kubectl-testkube/commands/common/orgenv.go`](cmd/kubectl-testkube/commands/common/orgenv.go). The precedence is an explicit `--org-id`/`--env-id`, then `--org-name`/`--env-name` resolved against the Control Plane's organization and environment listings, then an interactive selector when the terminal allows one. Name matching is exact, with a slug fallback for environments, and an ambiguous name is an error rather than an arbitrary pick. The resolved ids are persisted to `~/.testkube/config.json`, which is the context every later command reads.
+**Context Resolution**: Commands that act on a Control Plane environment resolve their target through [`organizations.go`](cmd/kubectl-testkube/commands/common/organizations.go) and [`environments.go`](cmd/kubectl-testkube/commands/common/environments.go) in `cmd/kubectl-testkube/commands/common/`. The precedence is an explicit `--org-id`/`--env-id`, then `--org-name`/`--env-name` resolved against the Control Plane's organization and environment listings, then an interactive selector when the terminal allows one. Name matching is exact, with a slug fallback for environments, and an ambiguous name is an error rather than an arbitrary pick. The resolved ids are persisted to `~/.testkube/config.json`, which is the context every later command reads.
 
 **Prompts**: Interactive prompts live in [`pkg/ui`](pkg/ui/) and all pass through the terminal check in [`pkg/ui/interactive.go`](pkg/ui/interactive.go). When stdin is not a terminal the prompt is refused with an actionable message instead of being drawn, which keeps unattended runs (CI, coding agents, containers without a TTY) from blocking on input nobody can supply. `ui.StdinIsInteractive()` exposes the same check so a command can choose a non-interactive path; `GetClient` uses it to refuse an automatic login when a token refresh fails without a terminal.
 
@@ -384,7 +394,7 @@ The Testkube CLI (`kubectl-testkube`, typically invoked as `testkube`) is a kube
 
 **Client Layer**:
 
-- [`pkg/newclients/`](pkg/newclients/) - API clients for tests, testworkflows, webhooks
+- [`pkg/newclients/`](pkg/newclients/) - API clients for TestWorkflows, TestWorkflowTemplates, TestTriggers, WorkflowTriggers and Webhooks
 - [`pkg/controlplaneclient/`](pkg/controlplaneclient/) - Control plane client
 - [`cmd/kubectl-testkube/config/`](cmd/kubectl-testkube/config/) - Configuration management (API server URIs, contexts)
 

@@ -71,10 +71,10 @@ tilt up
 # Enable Delve debugger (attach on :56268)
 tilt up -- --debug
 
-# Use MongoDB instead of PostgreSQL
+# Use MongoDB (deprecated) instead of PostgreSQL
 tilt up -- --db=mongo
 
-# Use both MongoDB and PostgreSQL
+# Use both PostgreSQL and MongoDB
 tilt up -- --db=both
 
 # Disable live reload (force full Docker rebuilds)
@@ -89,7 +89,9 @@ tilt ci
 | ------------------------------------ | -------------- | --------------------------------------------------------------------------------------------------------- |
 | `--live-reload` / `--no-live-reload` | Auto-detect Go | Live reload compiles Go locally and syncs the binary into the container (~2s vs ~30s full Docker rebuild) |
 | `--debug`                            | Off            | Builds with Delve debugger, disables Go optimizations, exposes debug port :56268                          |
-| `--db=<backend>`                     | `postgres`     | Database backend: `mongo`, `postgres`, or `both`                                                          |
+| `--db=<backend>`                     | `postgres`     | Database backend: `postgres`, `mongo` (deprecated), or `both`                                             |
+
+> **Note**: PostgreSQL is the primary database and the default here. MongoDB is deprecated; use `--db=mongo` or `--db=both` only to work on MongoDB compatibility or the MongoDB to PostgreSQL conversion.
 
 
 ## Development Workflow
@@ -291,7 +293,7 @@ Each Dockerfile provides a `dist` and a `debug` target; only `agent-server.Docke
 | testkube-api-server | 8089       | 8089     | gRPC API                       | Always                    |
 | testkube-api-server | 56268      | 56268    | Delve debugger                 | `--debug` only            |
 | PostgreSQL          | 5432       | 5432     | Database                       | `--db=postgres` or `both` |
-| MongoDB             | 27017      | 27017    | Database                       | `--db=mongo` or `both`    |
+| MongoDB             | 27017      | 27017    | Database (deprecated)          | `--db=mongo` or `both`    |
 | MinIO               | 9000       | 9000     | S3-compatible artifact storage | Always                    |
 | MinIO               | 9001       | 9090     | MinIO web console              | Always                    |
 | NATS                | 4222       | 4222     | Message queue                  | Always                    |

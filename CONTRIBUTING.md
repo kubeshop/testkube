@@ -143,7 +143,7 @@ Integration tests are identified by the `_Integration` suffix in test function n
 make integration-tests
 ```
 
-They run against real services on their default local ports: MongoDB (`:27017`), NATS (`:4222`), MinIO (`:9000`) and PostgreSQL (`:5432`). `make run-mongo run-nats` starts the first two in Docker. The toolkit tests under `test/integration/components/toolkit` also create namespaces and pods in the current kube context, so point it at a disposable cluster such as the Tilt one from [DEVELOPMENT.md](DEVELOPMENT.md), never a shared one. See [AGENTS.md](AGENTS.md#1-verifying-a-change) for the credentials and connection strings.
+They run against real services on their default local ports: PostgreSQL (`:5432`), NATS (`:4222`), MinIO (`:9000`) and MongoDB (`:27017`). PostgreSQL is the primary database; MongoDB is deprecated, but its tests still run. `make run-mongo run-nats` starts MongoDB and NATS in Docker. The toolkit tests under `test/integration/components/toolkit` also create namespaces and pods in the current kube context, so point it at a disposable cluster such as the Tilt one from [DEVELOPMENT.md](DEVELOPMENT.md), never a shared one. See [AGENTS.md](AGENTS.md#1-verifying-a-change) for the credentials and connection strings.
 
 ### View Coverage Report
 
@@ -469,8 +469,9 @@ This section highlights the most important files to familiarize yourself with wh
 | File | Purpose |
 |------|---------|
 | [`pkg/repository/testworkflow/`](pkg/repository/testworkflow/) | TestWorkflow result/output repository interfaces |
-| [`pkg/repository/testworkflow/postgres/`](pkg/repository/testworkflow/postgres/) | PostgreSQL implementation |
-| [`pkg/repository/testworkflow/mongo/`](pkg/repository/testworkflow/mongo/) | MongoDB implementation |
+| [`pkg/repository/testworkflow/postgres/`](pkg/repository/testworkflow/postgres/) | PostgreSQL implementation - the primary database; build new storage features here |
+| [`pkg/database/postgres/migrations/`](pkg/database/postgres/migrations/) | PostgreSQL schema migrations |
+| [`pkg/repository/testworkflow/mongo/`](pkg/repository/testworkflow/mongo/) | MongoDB implementation (deprecated) |
 | [`pkg/storage/`](pkg/storage/) | Artifact storage interface |
 | [`pkg/storage/minio/`](pkg/storage/minio/) | MinIO artifact storage implementation |
 
