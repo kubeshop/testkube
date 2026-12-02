@@ -30,8 +30,17 @@ func Names(schemas map[string]testworkflowsv1.ParameterSchema) []string {
 	return names
 }
 
-// CheckSchemas returns an error for a declaration that an agent step cannot keep.
+// MaxOutputs limits the number of outputs of an agent step. Each schema goes into the definition
+// of a tool, so each call of the model reads all of them. The control plane has the same limit.
+const MaxOutputs = 32
+
+// CheckSchemas returns an error for a declaration that an agent step cannot keep. It refuses a
+// setting that has no effect on an output, so an author does not trust it: sensitive does not
+// hide a value, and format does not check one.
 func CheckSchemas(schemas map[string]testworkflowsv1.ParameterSchema) error {
+	if len(schemas) > MaxOutputs {
+		return fmt.Errorf("the step declares %d outputs, and the maximum is %d", len(schemas), MaxOutputs)
+	}
 	for _, n := range Names(schemas) {
 		schema := schemas[n]
 		if !name.MatchString(n) {
@@ -42,6 +51,12 @@ func CheckSchemas(schemas map[string]testworkflowsv1.ParameterSchema) error {
 			testworkflowsv1.ParameterTypeNumber, testworkflowsv1.ParameterTypeBoolean:
 		default:
 			return fmt.Errorf("the output %q has the type %q: use string, integer, number or boolean", n, schema.Type)
+		}
+		if schema.Sensitive {
+			return fmt.Errorf("the output %q is sensitive, and an output cannot be: its value is plain text that each later step and the execution show", n)
+		}
+		if schema.Format != "" {
+			return fmt.Errorf("the output %q has a format, and the step does not check one: use a pattern", n)
 		}
 		if schema.Pattern != "" {
 			if _, err := regexp.Compile(schema.Pattern); err != nil {

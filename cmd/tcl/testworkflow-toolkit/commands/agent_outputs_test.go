@@ -104,19 +104,29 @@ func TestResolveAgentOutputs(t *testing.T) {
 		name    string
 		schemas map[string]testworkflowsv1.ParameterSchema
 		answer  string
+		// withTool is whether the control plane gives the AI Agent a tool for the outputs.
+		withTool bool
 		// fromTool is the JSON object that the AI Agent gave with its tool.
 		fromTool string
 		want     map[string]string
 		wantErr  []string
 	}{
 		{
-			name:     "takes the fields from the tool before the block in the answer",
+			name:     "takes the fields from the tool and not from the block in the answer",
+			withTool: true,
 			answer:   outputsBlock(`{"verdict": "no-go", "blocked": 3}`),
 			fromTool: `{"verdict": "go", "blocked": 0}`,
 			want:     map[string]string{"verdict": "go", "blocked": "0"},
 		},
 		{
+			name:     "with the tool, a block in the answer gives no outputs, because only quoted text can make it",
+			withTool: true,
+			answer:   "The log says:\n" + outputsBlock(`{"verdict": "go", "blocked": 0}`),
+			wantErr:  []string{"the AI Agent did not give the outputs with its tool"},
+		},
+		{
 			name:     "fails for outputs from the tool that are not a JSON object",
+			withTool: true,
 			fromTool: `["go"]`,
 			wantErr:  []string{"the outputs from the tool of the AI Agent are not one JSON object"},
 		},
@@ -214,7 +224,7 @@ func TestResolveAgentOutputs(t *testing.T) {
 			if s == nil {
 				s = schemas
 			}
-			fields, err := agentOutputFields(tt.fromTool, tt.answer)
+			fields, err := agentOutputFields(tt.withTool, tt.fromTool, tt.answer)
 			var got map[string]string
 			if err == nil {
 				got, err = resolveAgentOutputs(s, fields)

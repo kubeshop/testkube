@@ -9,6 +9,7 @@
 package agentoutputs
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -66,6 +67,25 @@ func TestCheckSchemas(t *testing.T) {
 			wantErr: `the output "list" has the type "array"`,
 		},
 		{
+			name:    "refuses a sensitive output, because the step does not hide its value",
+			schemas: map[string]testworkflowsv1.ParameterSchema{"token": {Sensitive: true}},
+			wantErr: `the output "token" is sensitive, and an output cannot be`,
+		},
+		{
+			name:    "refuses a format, because the step does not check it",
+			schemas: map[string]testworkflowsv1.ParameterSchema{"mail": {ParameterStringSchema: testworkflowsv1.ParameterStringSchema{Format: "email"}}},
+			wantErr: `the output "mail" has a format, and the step does not check one`,
+		},
+		{
+			name:    "refuses more outputs than the limit",
+			schemas: manySchemas(MaxOutputs + 1),
+			wantErr: "the step declares 33 outputs, and the maximum is 32",
+		},
+		{
+			name:    "accepts the limit",
+			schemas: manySchemas(MaxOutputs),
+		},
+		{
 			name:    "refuses a pattern that does not compile",
 			schemas: map[string]testworkflowsv1.ParameterSchema{"id": {ParameterStringSchema: testworkflowsv1.ParameterStringSchema{Pattern: "("}}},
 			wantErr: `the output "id" has a pattern that is not a regular expression`,
@@ -81,4 +101,12 @@ func TestCheckSchemas(t *testing.T) {
 			require.ErrorContains(t, err, tt.wantErr)
 		})
 	}
+}
+
+func manySchemas(n int) map[string]testworkflowsv1.ParameterSchema {
+	schemas := make(map[string]testworkflowsv1.ParameterSchema, n)
+	for i := range n {
+		schemas[fmt.Sprintf("out%d", i)] = testworkflowsv1.ParameterSchema{}
+	}
+	return schemas
 }
