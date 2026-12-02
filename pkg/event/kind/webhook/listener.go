@@ -23,6 +23,7 @@ import (
 	"github.com/kubeshop/testkube/pkg/event/kind/common"
 	thttp "github.com/kubeshop/testkube/pkg/http"
 	"github.com/kubeshop/testkube/pkg/log"
+	"github.com/kubeshop/testkube/pkg/maintenance"
 	"github.com/kubeshop/testkube/pkg/repository/testworkflow"
 	"github.com/kubeshop/testkube/pkg/secret"
 	"github.com/kubeshop/testkube/pkg/utils"
@@ -88,6 +89,8 @@ type WebhookListener struct {
 	grpcClient cloud.TestKubeCloudAPIClient
 	apiKey     string
 	agentID    string
+	// maintenance, when it does not allow new work, stops every delivery.
+	maintenance maintenance.State
 
 	sendRetryCount     int
 	sendRetryBaseDelay time.Duration
@@ -187,6 +190,14 @@ func ListenerWithAgentID(agentID string) WebhookListenerOption {
 	}
 }
 
+// ListenerWithMaintenance stops deliveries while state is in drain or read-only. Events that
+// arrive meanwhile are not delivered later.
+func ListenerWithMaintenance(state maintenance.State) WebhookListenerOption {
+	return func(wl *WebhookListener) {
+		wl.maintenance = state
+	}
+}
+
 func (l *WebhookListener) Name() string {
 	return common.ListenerName(l.name)
 }
@@ -234,6 +245,9 @@ func (l *WebhookListener) Match(event testkube.Event) bool {
 	switch {
 	case l.disabled:
 		l.Log.With(event.Log()...).Debug("webhook listener is disabled")
+		return false
+	case !maintenance.AllowsNewWork(l.maintenance):
+		l.Log.With(event.Log()...).Debugw("webhook listener is paused by maintenance mode", "mode", maintenance.Current(l.maintenance).String())
 		return false
 	case event.TestExecution != nil && event.TestExecution.DisableWebhooks:
 		l.Log.With(event.Log()...).Debug("webhook listener is disabled for test execution")

@@ -10,6 +10,7 @@ import (
 	"github.com/kubeshop/testkube/internal/app/api/apiutils"
 	"github.com/kubeshop/testkube/pkg/api/v1/testkube"
 	"github.com/kubeshop/testkube/pkg/k8sclient"
+	"github.com/kubeshop/testkube/pkg/maintenance"
 	"github.com/kubeshop/testkube/pkg/version"
 )
 
@@ -121,6 +122,15 @@ func (s *TestkubeAPI) BadGateway(c *fiber.Ctx, prefix, description string, err e
 
 func (s *TestkubeAPI) InternalError(c *fiber.Ctx, prefix, description string, err error) error {
 	return s.Error(c, http.StatusInternalServerError, fmt.Errorf("%s: %s: %w", prefix, description, err))
+}
+
+// ExecutionError answers a failed schedule: 503 when a maintenance mode refused it, here or in the
+// Control Plane, and 500 otherwise.
+func (s *TestkubeAPI) ExecutionError(c *fiber.Ctx, prefix string, err error) error {
+	if maintenance.IsError(err) {
+		return s.Error(c, http.StatusServiceUnavailable, fmt.Errorf("%s: %w", prefix, err))
+	}
+	return s.InternalError(c, prefix, "execution error", err)
 }
 
 func (s *TestkubeAPI) BadRequest(c *fiber.Ctx, prefix, description string, err error) error {

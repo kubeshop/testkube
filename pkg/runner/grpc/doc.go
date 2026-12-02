@@ -15,6 +15,13 @@
 // Keep RUNNER_POLL_STALE_AFTER above RUNNER_CALL_TIMEOUT + RUNNER_POLL_MAX_BACKOFF, so one slow
 // poll cannot flap readiness.
 //
+// # Maintenance mode
+//
+// With WithMaintenance, the client declines every start while the runner is in drain or read-only
+// (pkg/maintenance), with reason "maintenance". The Control Plane hands no starts to such a runner,
+// so this only catches one dispatched just before the mode changed. Pause, resume, cancel and abort
+// of running executions still apply.
+//
 // # Health and readiness
 //
 // /health answers unconditionally and is what the startup and liveness probes use. /ready

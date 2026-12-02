@@ -376,6 +376,12 @@ func main() {
 		}
 	}
 
+	// The maintenance mode (drain, read-only) gates every place that starts new work or writes.
+	maintenanceState := commons.NewMaintenanceWatcher(cfg, proContext, grpcClient)
+	g.Go(func() error {
+		return maintenanceState.Run(ctx)
+	})
+
 	gitopsNamespaces, err := intconfig.ParseGitOpsNamespaces(cfg.GitOpsNamespaces, cfg.TestkubeNamespace)
 	commons.ExitOnError("parsing GITOPS_NAMESPACES", err)
 	if cfg.GitOpsSyncKubernetesToCloudEnabled {
@@ -646,6 +652,7 @@ func main() {
 		runnergrpc.WithCallTimeout(cfg.RunnerCallTimeout),
 		runnergrpc.WithMaxPollBackoff(cfg.RunnerPollMaxBackoff),
 		runnergrpc.WithStartConcurrency(cfg.RunnerStartConcurrency),
+		runnergrpc.WithMaintenance(maintenanceState),
 	)
 
 	if !cfg.DisableRunner {
@@ -671,6 +678,7 @@ func main() {
 		proContext.OrgID,
 		proContext.EnvID,
 		proContext.Agent.ID,
+		testworkflowexecutor.WithMaintenance(maintenanceState),
 	)
 
 	// Initialize event handlers
@@ -704,7 +712,8 @@ func main() {
 			webhook.WithEnvID(proContext.EnvID),
 			webhook.WithGRPCClient(grpcClient),
 			webhook.WithAPIKey(proContext.APIKey),
-			webhook.WithAgentID(proContext.Agent.ID))
+			webhook.WithAgentID(proContext.Agent.ID),
+			webhook.WithMaintenance(maintenanceState))
 		eventsEmitter.RegisterLoader(webhookLoader)
 		log.DefaultLogger.Infow("webhook loader registered")
 	} else {
@@ -810,17 +819,19 @@ func main() {
 			syncTarget := syncagent.TargetFunc(func(ns string) syncagent.Target {
 				return syncagent.Target{Namespace: ns, EnvironmentID: gitopsNamespaces.EnvironmentID(ns, proContext.TokenEnvID)}
 			})
-			err = synccontroller.NewTestTriggerSyncController(mgr, syncStore, syncTarget)
+			// A read-only runner holds its sync writes back; the controllers retry them afterwards.
+			gitopsStore := syncagent.NewMaintenanceStore(syncStore, maintenanceState)
+			err = synccontroller.NewTestTriggerSyncController(mgr, gitopsStore, syncTarget)
 			commons.ExitOnError("creating TestTrigger sync controller", err)
-			err = synccontroller.NewWorkflowTriggerSyncController(mgr, syncStore, syncTarget)
+			err = synccontroller.NewWorkflowTriggerSyncController(mgr, gitopsStore, syncTarget)
 			commons.ExitOnError("creating WorkflowTrigger sync controller", err)
-			err = synccontroller.NewTestWorkflowSyncController(mgr, syncStore, syncTarget)
+			err = synccontroller.NewTestWorkflowSyncController(mgr, gitopsStore, syncTarget)
 			commons.ExitOnError("creating TestWorkflow sync controller", err)
-			err = synccontroller.NewTestWorkflowTemplateSyncController(mgr, syncStore, syncTarget)
+			err = synccontroller.NewTestWorkflowTemplateSyncController(mgr, gitopsStore, syncTarget)
 			commons.ExitOnError("creating TestWorkflowTemplate sync controller", err)
-			err = synccontroller.NewWebhookSyncController(mgr, syncStore, syncTarget)
+			err = synccontroller.NewWebhookSyncController(mgr, gitopsStore, syncTarget)
 			commons.ExitOnError("creating Webhook sync controller", err)
-			err = synccontroller.NewWebhookTemplateSyncController(mgr, syncStore, syncTarget)
+			err = synccontroller.NewWebhookTemplateSyncController(mgr, gitopsStore, syncTarget)
 			commons.ExitOnError("creating WebhookTemplate sync controller", err)
 			// Control Plane resources, such as Insights boards, are synced only when the runner is
 			// told to, and then only to a Control Plane that takes their kind, and only the kinds
@@ -830,7 +841,7 @@ func main() {
 			case len(proContext.ControlPlaneResourceCapabilities) == 0:
 				log.DefaultLogger.Infow("not syncing Control Plane resources: the Control Plane does not take them")
 			default:
-				err = synccontroller.NewControlPlaneResourceSyncControllers(ctx, mgr, syncStore, cfg.TestkubeNamespace, proContext.ControlPlaneResourceCapabilities, gitOpsSynced, log.DefaultLogger)
+				err = synccontroller.NewControlPlaneResourceSyncControllers(ctx, mgr, gitopsStore, cfg.TestkubeNamespace, proContext.ControlPlaneResourceCapabilities, gitOpsSynced, log.DefaultLogger)
 				commons.ExitOnError("creating Control Plane resource sync controllers", err)
 			}
 		}
@@ -898,6 +909,7 @@ func main() {
 		testWorkflowExecutor,
 		cfg.ExportArchiveMaxSize,
 	)
+	api.Maintenance = maintenanceState
 	api.ClusterDiscoverer = clusterdiscovery.New(clientset, cfg.TestkubeNamespace).WithSchemas(apiextClient)
 	api.Init(httpServer)
 
@@ -907,10 +919,11 @@ func main() {
 	if intconfig.ShouldPushClusterInventory(proContext, cfg.DisableTestTriggers) {
 		crdNotifier := inventorycontroller.StartCRDChangeNotifier(ctx, apiextClient, log.DefaultLogger)
 		clusterResourcesController := &inventorycontroller.ClusterResourcesController{
-			Discoverer: api.ClusterDiscoverer,
-			Pusher:     inventoryClient,
-			Notifier:   crdNotifier,
-			Log:        log.DefaultLogger,
+			Discoverer:  api.ClusterDiscoverer,
+			Pusher:      inventoryClient,
+			Notifier:    crdNotifier,
+			Log:         log.DefaultLogger,
+			Maintenance: maintenanceState,
 		}
 		g.Go(func() error { return clusterResourcesController.Run(ctx) })
 	}
@@ -1025,6 +1038,7 @@ func main() {
 			triggers.WithDynamicClient(dynamicClient),
 			triggers.WithLeaseCheckInterval(leaseCheckInterval),
 			triggers.WithLeaderElectionDisabled(cfg.LeaderElectionDisabled),
+			triggers.WithMaintenance(maintenanceState),
 		)
 
 		// Start git content informer when enabled for trigger source-of-truth (cloud or OSS).
@@ -1118,6 +1132,7 @@ func main() {
 			log.DefaultLogger,
 			testWorkflowExecutor,
 			proContext.APIKey != "",
+			robfig.WithMaintenance(maintenanceState),
 		)
 		cronService := cronjob.NewService(
 			log.DefaultLogger,

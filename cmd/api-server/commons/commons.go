@@ -38,6 +38,7 @@ import (
 	"github.com/kubeshop/testkube/pkg/executioncache"
 	"github.com/kubeshop/testkube/pkg/imageinspector"
 	"github.com/kubeshop/testkube/pkg/log"
+	"github.com/kubeshop/testkube/pkg/maintenance"
 	configRepo "github.com/kubeshop/testkube/pkg/repository/config"
 	"github.com/kubeshop/testkube/pkg/repository/storage"
 	"github.com/kubeshop/testkube/pkg/secret"
@@ -378,6 +379,8 @@ func ReadProContext(ctx context.Context, cfg *config.Config, grpcClient cloud.Te
 		proContext.OrgSlug = foundProContext.OrgSlug
 	}
 
+	proContext.MaintenanceMode = foundProContext.MaintenanceMode
+
 	foundDashboardUrl := strings.TrimRight(foundProContext.PublicDashboardUrl, "/")
 	if foundDashboardUrl != "" {
 		proContext.DashboardURI = foundDashboardUrl
@@ -389,6 +392,7 @@ func ReadProContext(ctx context.Context, cfg *config.Config, grpcClient cloud.Te
 		proContext.Agent.Labels = foundProContext.Agent.Labels
 		proContext.Agent.Disabled = foundProContext.Agent.Disabled
 		proContext.Agent.IsSuperAgent = foundProContext.Agent.IsSuperAgent
+		proContext.Agent.MaintenanceMode = foundProContext.Agent.MaintenanceMode
 		proContext.Agent.Environments = common.MapSlice(foundProContext.Agent.Environments, func(env *cloud.ProContextEnvironment) config.ProContextAgentEnvironment {
 			return config.ProContextAgentEnvironment{
 				ID:   env.Id,
@@ -431,6 +435,33 @@ func ReadProContext(ctx context.Context, cfg *config.Config, grpcClient cloud.Te
 	}
 
 	return proContext, nil
+}
+
+// NewMaintenanceWatcher returns the maintenance State of the agent. It starts in the modes read at
+// startup and, once run, refreshes them from GetProContext every MAINTENANCE_POLL_INTERVAL.
+// See pkg/maintenance.
+func NewMaintenanceWatcher(cfg *config.Config, proContext config.ProContext, grpcClient cloud.TestKubeCloudAPIClient) *maintenance.Watcher {
+	var md metadata.MD
+	if proContext.APIKey != "" {
+		md = metadata.New(map[string]string{
+			"api-key":         proContext.APIKey,
+			"organization-id": proContext.OrgID,
+			"agent-id":        proContext.Agent.ID,
+		})
+	}
+	initial := maintenance.Max(
+		maintenance.FromProto(proContext.MaintenanceMode),
+		maintenance.FromProto(proContext.Agent.MaintenanceMode),
+	)
+	if initial != maintenance.None {
+		log.DefaultLogger.Warnw("starting in maintenance mode", "mode", initial.String())
+	}
+	return maintenance.NewWatcher(
+		maintenance.NewProContextSource(grpcClient, md),
+		initial,
+		cfg.MaintenancePollInterval,
+		log.DefaultLogger,
+	)
 }
 
 // MustCreateNATSConnection returns both the encoded connection and the

@@ -18,6 +18,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	testworkflowsv1 "github.com/kubeshop/testkube/api/testworkflows/v1"
+	"github.com/kubeshop/testkube/pkg/maintenance"
 	executionv1 "github.com/kubeshop/testkube/pkg/proto/testkube/testworkflow/execution/v1"
 	testworkflowv1 "github.com/kubeshop/testkube/pkg/proto/testkube/testworkflow/v1"
 	"github.com/kubeshop/testkube/pkg/testworkflows/executionworker/executionworkertypes"
@@ -351,4 +352,35 @@ func TestExecuteResponse_DoesNotAbortOnATransientAcceptFailure(t *testing.T) {
 
 	assert.Empty(t, runner.abortedIds(),
 		"a transient acceptance failure must not destroy a running execution")
+}
+
+// A start dispatched just before the runner went into maintenance must not run: the runner is
+// being drained. It is declined so the execution fails with a cause the user can see.
+func TestExecuteResponse_DeclinesStartsInMaintenance(t *testing.T) {
+	for _, mode := range []maintenance.Mode{maintenance.Drain, maintenance.ReadOnly} {
+		t.Run(mode.String(), func(t *testing.T) {
+			stub := newStubStartsClient()
+			runner := &countingRunner{}
+			c := newStartsClient(stub, runner, 4)
+			WithMaintenance(maintenance.Static(mode))(c)
+
+			c.executeResponse(context.Background(), startsResponse(2))
+
+			assert.Empty(t, runner.startedIds(), "a runner in maintenance starts nothing")
+			assert.Empty(t, stub.acceptedIds())
+			assert.Equal(t, map[string]string{"exec-0": "maintenance", "exec-1": "maintenance"}, stub.declines())
+		})
+	}
+}
+
+func TestExecuteResponse_StartsWhenMaintenanceIsNone(t *testing.T) {
+	stub := newStubStartsClient()
+	runner := &countingRunner{}
+	c := newStartsClient(stub, runner, 4)
+	WithMaintenance(maintenance.Static(maintenance.None))(c)
+
+	c.executeResponse(context.Background(), startsResponse(2))
+
+	assert.Len(t, runner.startedIds(), 2)
+	assert.Empty(t, stub.declines())
 }

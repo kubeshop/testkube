@@ -9,14 +9,16 @@ import (
 	common2 "github.com/kubeshop/testkube/cmd/kubectl-testkube/commands/common"
 	"github.com/kubeshop/testkube/internal/common"
 	"github.com/kubeshop/testkube/pkg/cloud/client"
+	"github.com/kubeshop/testkube/pkg/maintenance"
 )
 
 func NewUpdateAgentCommand() *cobra.Command {
 	var (
-		setLabels    []string
-		deleteLabels []string
-		runnerMode   string
-		groupName    string
+		setLabels       []string
+		deleteLabels    []string
+		runnerMode      string
+		groupName       string
+		maintenanceMode string
 	)
 
 	cmd := &cobra.Command{
@@ -24,7 +26,7 @@ func NewUpdateAgentCommand() *cobra.Command {
 		Aliases: []string{"agent"},
 		Args:    cobra.ExactArgs(1),
 		Run: func(cmd *cobra.Command, args []string) {
-			UiUpdateAgent(cmd, strings.Join(args, ""), setLabels, deleteLabels, runnerMode, groupName)
+			UiUpdateAgent(cmd, strings.Join(args, ""), setLabels, deleteLabels, runnerMode, groupName, maintenanceMode)
 		},
 	}
 
@@ -32,11 +34,23 @@ func NewUpdateAgentCommand() *cobra.Command {
 	cmd.Flags().StringSliceVarP(&deleteLabels, "delete-label", "L", nil, "labels to delete")
 	cmd.Flags().StringVarP(&runnerMode, "runner-mode", "m", "", "runner mode, allowed values: independent, group, global")
 	cmd.Flags().StringVarP(&groupName, "group-name", "g", "", "group name used to target executions")
+	cmd.Flags().StringVar(&maintenanceMode, "maintenance-mode", "", "maintenance mode of the runner, allowed values: "+strings.Join(maintenance.Names, ", ")+
+		"; drain starts no new executions, crons, triggers or webhooks and lets running ones finish, read-only also stops the runner's own writes")
 
 	return cmd
 }
 
-func UiUpdateAgent(cmd *cobra.Command, name string, setLabels, deleteLabels []string, runnerMode string, groupName string) {
+func UiUpdateAgent(cmd *cobra.Command, name string, setLabels, deleteLabels []string, runnerMode string, groupName string, maintenanceMode string) {
+	mode, err := parseMaintenanceModeFlag(cmd, maintenanceMode)
+	if err != nil {
+		common2.HandleCLIError(common2.NewCLIError(
+			common2.TKErrInvalidRuntimeParameter,
+			"Invalid maintenance mode",
+			"Use one of: "+strings.Join(maintenance.Names, ", "),
+			err,
+		))
+	}
+
 	agent, err := GetControlPlaneAgent(cmd, name)
 	if err != nil {
 		common2.HandleCLIError(common2.NewCLIError(
@@ -56,6 +70,7 @@ func UiUpdateAgent(cmd *cobra.Command, name string, setLabels, deleteLabels []st
 			err,
 		))
 	}
+	input.MaintenanceMode = mode
 
 	agent, err = UpdateAgent(cmd, agent.ID, input)
 	if err != nil {
@@ -122,6 +137,18 @@ func buildUpdateAgentInput(agent *client.Agent, setLabels, deleteLabels []string
 	}
 
 	return input, nil
+}
+
+// parseMaintenanceModeFlag returns the --maintenance-mode value to send, or nil when the flag was not given.
+func parseMaintenanceModeFlag(cmd *cobra.Command, value string) (*string, error) {
+	if !cmd.Flags().Changed("maintenance-mode") {
+		return nil, nil
+	}
+	mode, err := maintenance.Parse(value)
+	if err != nil {
+		return nil, err
+	}
+	return common.Ptr(mode.String()), nil
 }
 
 func isAgentGroupRunner(agent *client.Agent) bool {

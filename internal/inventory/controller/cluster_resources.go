@@ -16,6 +16,7 @@ import (
 
 	"github.com/kubeshop/testkube/pkg/api/v1/testkube"
 	"github.com/kubeshop/testkube/pkg/clusterdiscovery"
+	"github.com/kubeshop/testkube/pkg/maintenance"
 )
 
 // ClusterResourcesPusher is the subset of the inventory gRPC client we need.
@@ -45,6 +46,8 @@ type ClusterResourcesController struct {
 	// a single-CRD update too noticeably in the UI.
 	Debounce time.Duration
 	Log      *zap.SugaredLogger
+	// Maintenance, when read-only, skips the push. The next tick or CRD event pushes again.
+	Maintenance maintenance.State
 }
 
 // Run blocks until ctx is canceled. Errors are logged but not returned - a
@@ -99,6 +102,10 @@ func (c *ClusterResourcesController) Run(ctx context.Context) error {
 }
 
 func (c *ClusterResourcesController) pushOnce(ctx context.Context) {
+	if mode := maintenance.Current(c.Maintenance); !mode.AllowsWrites() {
+		c.Log.Infow("inventory: skipping push: maintenance mode", "mode", mode.String())
+		return
+	}
 	resources, err := c.Discoverer.List(ctx)
 	if err != nil {
 		c.Log.Warnw("inventory: cluster discovery failed; skipping push", "error", err)

@@ -13,6 +13,7 @@ import (
 	"github.com/kubeshop/testkube/pkg/api/v1/testkube"
 	"github.com/kubeshop/testkube/pkg/cloud"
 	"github.com/kubeshop/testkube/pkg/cronjob"
+	"github.com/kubeshop/testkube/pkg/maintenance"
 	commonmapper "github.com/kubeshop/testkube/pkg/mapper/common"
 	cronjobtcl "github.com/kubeshop/testkube/pkg/tcl/testworkflowstcl/cronjob"
 	"github.com/kubeshop/testkube/pkg/testworkflows/testworkflowexecutor"
@@ -30,11 +31,24 @@ type Manager struct {
 	executor       Executor
 	execCtx        context.Context
 	execCancel     context.CancelFunc
+	// maintenance, when it does not allow new work, makes every scheduled run a no-op.
+	maintenance maintenance.State
 }
 
-func New(logger *zap.SugaredLogger, executor Executor, proModeEnabled bool) *Manager {
+// Option configures a Manager.
+type Option func(*Manager)
+
+// WithMaintenance skips scheduled runs while state is in drain or read-only. The schedules stay
+// registered, so the runs resume on the next tick after the mode returns to none.
+func WithMaintenance(state maintenance.State) Option {
+	return func(m *Manager) {
+		m.maintenance = state
+	}
+}
+
+func New(logger *zap.SugaredLogger, executor Executor, proModeEnabled bool, opts ...Option) *Manager {
 	ctx, cancel := context.WithCancel(context.Background())
-	return &Manager{
+	m := &Manager{
 		proModeEnabled: proModeEnabled,
 		logger:         logger,
 		cron:           cron.New(),
@@ -43,6 +57,10 @@ func New(logger *zap.SugaredLogger, executor Executor, proModeEnabled bool) *Man
 		execCtx:        ctx,
 		execCancel:     cancel,
 	}
+	for _, opt := range opts {
+		opt(m)
+	}
+	return m
 }
 
 // Start the cron manager in its own goroutine, or no-op if already started.
@@ -148,6 +166,11 @@ func (m *Manager) testWorkflowExecuteJob(workflow, cronSpec string, config testk
 			"workflow", workflow,
 			"schedule", cronSpec,
 		)
+		if mode := maintenance.Current(m.maintenance); !mode.AllowsNewWork() {
+			log.Infow("skipping scheduled workflow: maintenance mode", "mode", mode.String())
+			return
+		}
+
 		log.Info("executing scheduled workflow")
 
 		results, err := m.executor.Execute(execCtx, request)

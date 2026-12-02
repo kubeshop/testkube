@@ -24,6 +24,7 @@ import (
 	testworkflowsv1 "github.com/kubeshop/testkube/api/testworkflows/v1"
 	"github.com/kubeshop/testkube/pkg/api/v1/testkube"
 	"github.com/kubeshop/testkube/pkg/grpcutils"
+	"github.com/kubeshop/testkube/pkg/maintenance"
 	executionv1 "github.com/kubeshop/testkube/pkg/proto/testkube/testworkflow/execution/v1"
 	signaturev1 "github.com/kubeshop/testkube/pkg/proto/testkube/testworkflow/signature/v1"
 	"github.com/kubeshop/testkube/pkg/testworkflows/executionworker/executionworkertypes"
@@ -86,6 +87,8 @@ type Client struct {
 	pollInterval     time.Duration
 	maxPollBackoff   time.Duration
 	startConcurrency int
+	// maintenance, when it does not allow new work, makes the client decline every start.
+	maintenance maintenance.State
 
 	// lastPollOK is the unix nano timestamp of the last successful poll. Read by
 	// the readiness check from another goroutine, so it is atomic.
@@ -132,6 +135,14 @@ func WithStartConcurrency(n int) Option {
 		if n > 0 {
 			c.startConcurrency = n
 		}
+	}
+}
+
+// WithMaintenance makes the client decline new executions while state is in drain or read-only.
+// Updates to running executions (pause, resume, cancel, abort) still apply.
+func WithMaintenance(state maintenance.State) Option {
+	return func(c *Client) {
+		c.maintenance = state
 	}
 }
 
@@ -410,6 +421,17 @@ func (c *Client) executeResponse(ctx context.Context, response *executionv1.GetE
 // startExecution fetches the workflow for one dispatched execution and hands it
 // to the runner, reporting the outcome back to the control plane.
 func (c *Client) startExecution(ctx context.Context, start *executionv1.ExecutionStart) {
+	// The Control Plane hands no starts to a runner in maintenance, but one dispatched just before
+	// the mode changed can still arrive. Decline it so it fails with a visible cause instead of
+	// being started on a runner that is being drained.
+	if err := maintenance.CheckNewWork(c.maintenance); err != nil {
+		c.logger.Warnw("Declining an execution because the runner is in maintenance mode.",
+			"executionId", start.GetExecutionId(),
+			"workflowName", start.GetWorkflowName(),
+			"mode", maintenance.Current(c.maintenance).String())
+		c.declineExecution(ctx, start, testkube.StartReasonMaintenance, err)
+		return
+	}
 	// Execute with our own call timeout context to prevent stalling out.
 	callCtx, cancel := context.WithTimeout(ctx, c.callTimeout)
 	// Add required metadata to the call.
