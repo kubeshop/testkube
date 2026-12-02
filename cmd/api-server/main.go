@@ -425,84 +425,85 @@ func main() {
 	// Keep startup-time capabilities in sync with runtime flags.
 	// The control plane enforces that the execution entitlement (runner/execution)
 	// cannot be changed via this path. A read-only runner skips it (pkg/maintenance).
-	if proContext.APIKey != "" && commons.StartupCapabilityRefreshAllowed(maintenanceState) {
+	if proContext.APIKey != "" {
 		startupCapabilities := buildStartupCapabilities(cfg)
 		// The agent's own flags decide every capability except execution, which
 		// the Control Plane owns. Start from that list so the gates below have
-		// an answer even when the Control Plane cannot be asked, and replace it
-		// with the stored set once the update succeeds.
-		proContext.Agent.Capabilities = startupCapabilities
-		updateCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		updateCtx = metadata.NewOutgoingContext(updateCtx, metadata.New(map[string]string{
-			controlplaneclient.AgentSecretKeyMetadataName: proContext.APIKey,
-			controlplaneclient.OrganizationIdMetadataName: proContext.OrgID,
-			controlplaneclient.AgentIdMetadataName:        proContext.Agent.ID,
-			controlplaneclient.EnvironmentIdMetadataName:  proContext.EnvID,
-		}))
-		// Read labels under the same 5s budget as the RPC so a stalled K8s lookup cannot
-		// block startup. Label collection failure only suppresses the label refresh; the
-		// runner-policy fields (runner_group, is_global) come from cfg and propagate
-		// regardless so cluster-scope/routing changes still reach the control plane.
-		//
-		// We also suppress the label refresh when the Deployment exposes no user-configured
-		// labels (only the synthetic "registration" marker would survive). Without this guard,
-		// upgrading a runner whose labels were managed via `testkube update agent -l ...` and
-		// never copied into Helm would silently overwrite those labels with an empty set on
-		// the first reconnect. To opt back in, set runner.register.labels in the Helm values
-		// (or annotate the Deployment with cfg.RunnerLabelsPrefix-prefixed keys).
-		//
-		// Likewise, we only refresh runner policy (runner_group / is_global) when the runner
-		// has an explicit policy configured. An all-zero policy snapshot is indistinguishable
-		// from "Independent" mode and from "unset", so without this guard we would silently
-		// downgrade a Global or Grouped agent whose policy was set via the CLI but not in
-		// Helm. Mode changes through Helm therefore require setting at least one of
-		// runner.register.global / runner.register.groupName; demoting to Independent must be
-		// done explicitly via `testkube update agent`.
-		runnerLabels, hasUserLabels, labelsErr := collectRunnerRegistrationLabels(updateCtx, clientset, cfg)
-		updateLabels := labelsErr == nil && hasUserLabels
-		if labelsErr != nil {
-			log.DefaultLogger.Warnw("skipping label refresh; cannot read deployment labels",
-				"error", labelsErr.Error(),
-			)
-		} else if !hasUserLabels {
-			log.DefaultLogger.Infow("skipping label refresh; runner deployment has no user-configured labels under prefix",
-				"labelPrefix", cfg.RunnerLabelsPrefix,
-			)
-		}
-		updateRunnerPolicy := cfg.RunnerGroup != "" || cfg.IsGlobal
-		if !updateRunnerPolicy {
-			log.DefaultLogger.Infow("skipping runner policy refresh; runner has no explicit policy configured",
-				"runnerGroup", cfg.RunnerGroup,
-				"isGlobal", cfg.IsGlobal,
-			)
-		}
-		resp, err := grpcClient.UpdateAgentCapabilitiesOnStartup(updateCtx, &cloud.UpdateAgentCapabilitiesOnStartupRequest{
-			Capabilities:       startupCapabilities,
-			Labels:             runnerLabels,
-			RunnerGroup:        cfg.RunnerGroup,
-			IsGlobal:           cfg.IsGlobal,
-			UpdateLabels:       updateLabels,
-			UpdateRunnerPolicy: updateRunnerPolicy,
-		})
-		cancel()
-		if err != nil {
-			if status.Code(err) == codes.Unimplemented {
-				log.DefaultLogger.Warnw("control plane does not support startup capability update endpoint",
-					"capabilities", stringifyCapabilities(startupCapabilities),
-					"error", err.Error(),
+		// an answer even when the Control Plane cannot be asked (or the runner is
+		// read-only), and replace it with the stored set once the update succeeds.
+		commons.ApplyStartupCapabilities(&proContext.Agent, startupCapabilities, maintenanceState, func() ([]cloud.AgentCapability, error) {
+			updateCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			updateCtx = metadata.NewOutgoingContext(updateCtx, metadata.New(map[string]string{
+				controlplaneclient.AgentSecretKeyMetadataName: proContext.APIKey,
+				controlplaneclient.OrganizationIdMetadataName: proContext.OrgID,
+				controlplaneclient.AgentIdMetadataName:        proContext.Agent.ID,
+				controlplaneclient.EnvironmentIdMetadataName:  proContext.EnvID,
+			}))
+			// Read labels under the same 5s budget as the RPC so a stalled K8s lookup cannot
+			// block startup. Label collection failure only suppresses the label refresh; the
+			// runner-policy fields (runner_group, is_global) come from cfg and propagate
+			// regardless so cluster-scope/routing changes still reach the control plane.
+			//
+			// We also suppress the label refresh when the Deployment exposes no user-configured
+			// labels (only the synthetic "registration" marker would survive). Without this guard,
+			// upgrading a runner whose labels were managed via `testkube update agent -l ...` and
+			// never copied into Helm would silently overwrite those labels with an empty set on
+			// the first reconnect. To opt back in, set runner.register.labels in the Helm values
+			// (or annotate the Deployment with cfg.RunnerLabelsPrefix-prefixed keys).
+			//
+			// Likewise, we only refresh runner policy (runner_group / is_global) when the runner
+			// has an explicit policy configured. An all-zero policy snapshot is indistinguishable
+			// from "Independent" mode and from "unset", so without this guard we would silently
+			// downgrade a Global or Grouped agent whose policy was set via the CLI but not in
+			// Helm. Mode changes through Helm therefore require setting at least one of
+			// runner.register.global / runner.register.groupName; demoting to Independent must be
+			// done explicitly via `testkube update agent`.
+			runnerLabels, hasUserLabels, labelsErr := collectRunnerRegistrationLabels(updateCtx, clientset, cfg)
+			updateLabels := labelsErr == nil && hasUserLabels
+			if labelsErr != nil {
+				log.DefaultLogger.Warnw("skipping label refresh; cannot read deployment labels",
+					"error", labelsErr.Error(),
 				)
-			} else {
-				log.DefaultLogger.Errorw("failed to update startup capabilities in control plane",
-					"capabilities", stringifyCapabilities(startupCapabilities),
-					"error", err.Error(),
+			} else if !hasUserLabels {
+				log.DefaultLogger.Infow("skipping label refresh; runner deployment has no user-configured labels under prefix",
+					"labelPrefix", cfg.RunnerLabelsPrefix,
 				)
 			}
-		} else {
-			proContext.Agent.Capabilities = resp.Capabilities
+			updateRunnerPolicy := cfg.RunnerGroup != "" || cfg.IsGlobal
+			if !updateRunnerPolicy {
+				log.DefaultLogger.Infow("skipping runner policy refresh; runner has no explicit policy configured",
+					"runnerGroup", cfg.RunnerGroup,
+					"isGlobal", cfg.IsGlobal,
+				)
+			}
+			resp, err := grpcClient.UpdateAgentCapabilitiesOnStartup(updateCtx, &cloud.UpdateAgentCapabilitiesOnStartupRequest{
+				Capabilities:       startupCapabilities,
+				Labels:             runnerLabels,
+				RunnerGroup:        cfg.RunnerGroup,
+				IsGlobal:           cfg.IsGlobal,
+				UpdateLabels:       updateLabels,
+				UpdateRunnerPolicy: updateRunnerPolicy,
+			})
+			cancel()
+			if err != nil {
+				if status.Code(err) == codes.Unimplemented {
+					log.DefaultLogger.Warnw("control plane does not support startup capability update endpoint",
+						"capabilities", stringifyCapabilities(startupCapabilities),
+						"error", err.Error(),
+					)
+				} else {
+					log.DefaultLogger.Errorw("failed to update startup capabilities in control plane",
+						"capabilities", stringifyCapabilities(startupCapabilities),
+						"error", err.Error(),
+					)
+				}
+				return nil, err
+			}
 			log.DefaultLogger.Infow("updated startup capabilities in control plane",
 				"capabilities", stringifyCapabilities(resp.Capabilities),
 			)
-		}
+			return resp.Capabilities, nil
+		})
 	}
 
 	testWorkflowResultsRepository := cloudtestworkflow.NewCloudRepository(grpcClient, &proContext)

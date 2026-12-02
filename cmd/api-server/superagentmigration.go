@@ -314,6 +314,16 @@ func migrateSuperAgent(ctx context.Context, log superAgentMigrationLogger, cfg s
 		// As with forward migration, we need this migration to go through before anything else can
 		// start up, so keep retrying until the migration is accepted.
 		for {
+			// The rollback changes the agent's identity in the Control Plane, so a read-only runner
+			// waits for maintenance to end, as forward migration does.
+			if err := syncagent.CheckMaintenanceWrites(state); err != nil {
+				retryAfter := b.Duration()
+				log.Errorw("Not rolling back Agent to SuperAgent in maintenance mode, will retry after backoff.",
+					"backoff", retryAfter,
+					"error", err)
+				time.Sleep(retryAfter)
+				continue
+			}
 			if _, err := grpcClient.MigrateSuperAgent(ctx, &cloud.MigrateSuperAgentRequest{Rollback: true}); err != nil { //nolint:staticcheck // Marked as deprecated so nobody else is tempted to use it.
 				// On a failure log and retry with a backoff just in case.
 				retryAfter := b.Duration()

@@ -437,17 +437,22 @@ func ReadProContext(ctx context.Context, cfg *config.Config, grpcClient cloud.Te
 	return proContext, nil
 }
 
-// StartupCapabilityRefreshAllowed reports whether the agent may send its startup capabilities,
-// labels and runner policy to the Control Plane (UpdateAgentCapabilitiesOnStartup). A read-only
-// runner writes nothing, so it skips the refresh and keeps the capabilities the Control Plane
-// stored, which GetProContext returned.
-func StartupCapabilityRefreshAllowed(state maintenance.State) bool {
+// ApplyStartupCapabilities sets the capabilities of the agent at startup. It first sets fallback,
+// the set the agent's own flags give, so the capability gates (the inventory push among them) have
+// an answer even when the Control Plane cannot be asked; GetProContext does not return the stored
+// set. Then, unless the runner is read-only, it calls refresh (UpdateAgentCapabilitiesOnStartup,
+// which also writes labels and runner policy) and takes the set it returns. A read-only runner
+// writes nothing, so it keeps fallback; refresh logs its own errors.
+func ApplyStartupCapabilities(agent *config.ProContextAgent, fallback []cloud.AgentCapability, state maintenance.State, refresh func() ([]cloud.AgentCapability, error)) {
+	agent.Capabilities = fallback
 	if mode := maintenance.Current(state); !mode.AllowsWrites() {
-		log.DefaultLogger.Infow("skipping the startup capability refresh: maintenance mode; keeping the capabilities the Control Plane stored",
+		log.DefaultLogger.Infow("skipping the startup capability refresh: maintenance mode; using the agent's own capabilities",
 			"mode", mode.String())
-		return false
+		return
 	}
-	return true
+	if stored, err := refresh(); err == nil {
+		agent.Capabilities = stored
+	}
 }
 
 // NewMaintenanceWatcher returns the maintenance State of the agent. It starts in the modes read at
