@@ -113,16 +113,17 @@
 // per Environment.
 //
 // GITOPS_NAMESPACES sets the namespaces that the controller manager watches, comma separated. An
-// entry is ns, ns=<envId> or * (every namespace); empty means TESTKUBE_NAMESPACE.
-// config.ParseGitOpsNamespaces parses it. Every namespace syncs into the Environment the Control
-// Plane reports for the agent token, whatever TESTKUBE_PRO_ENV_ID says: the sync client sends no
-// Environment with an update or a delete, so with GitOps sync on the agent exits at startup when an
-// envId names any other Environment, whatever the Control Plane advertises. Without
-// sync-multi-namespace it also exits for any namespace other than TESTKUBE_NAMESPACE, and so for
-// several namespaces or *: such a Control Plane deletes in the agent namespace but updates in the
-// namespace of the payload, so its ownership check could refuse the delete of a resource synced
-// from another namespace (config.ValidateGitOpsNamespaces). The sync controllers send the
-// namespace of the resource on every delete. The manager runs with leader election unless
+// entry is ns, ns=<envId> (sync ns into that Environment) or * (every namespace); empty means
+// TESTKUBE_NAMESPACE. config.ParseGitOpsNamespaces parses it. A namespace without an envId syncs
+// into the Environment the Control Plane reports for the agent token (ProContext.TokenEnvID),
+// whatever TESTKUBE_PRO_ENV_ID says. With GitOps sync on, the agent exits at startup when an envId
+// is not an Environment of the agent. Without sync-multi-namespace it also exits when a namespace
+// maps to an Environment other than the one of the agent token, and for any namespace other than
+// TESTKUBE_NAMESPACE, so for several namespaces or *: such a Control Plane reads neither the
+// environment-id header nor the namespace of a request, and deletes in the agent namespace while
+// an update takes the namespace of its payload, so its ownership check could refuse the delete of
+// a resource synced from another namespace (config.ValidateGitOpsNamespaces). The sync
+// controllers send the namespace of the resource on every delete. The manager runs with leader election unless
 // LEADER_ELECTION_DISABLED is set, so one replica syncs; the lease is
 // testkube-controllers-<APIServerFullname> in TESTKUBE_NAMESPACE.
 //
