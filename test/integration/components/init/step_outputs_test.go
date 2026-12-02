@@ -98,8 +98,8 @@ func TestStepOutputsAndResults_Integration(t *testing.T) {
 
 		// Verify outputs persisted to state file
 		state := loadStateFromPath(t, statePath)
-		assert.Equal(t, "secret_token_123", state.Output["step.generate.token"], "token output should be in state")
-		assert.Equal(t, "42", state.Output["step.generate.count"], "count output should be in state")
+		assert.Equal(t, "secret_token_123", state.StepOutputs["generate"]["token"], "token output should be in state")
+		assert.Equal(t, "42", state.StepOutputs["generate"]["count"], "count output should be in state")
 
 		// Verify step ID was stored
 		if step1, ok := state.Steps["step1"].(map[string]any); ok {
@@ -118,8 +118,8 @@ func TestStepOutputsAndResults_Integration(t *testing.T) {
 
 		// Verify step 1 outputs still in state after group 2
 		state := loadStateFromPath(t, statePath)
-		assert.Equal(t, "secret_token_123", state.Output["step.generate.token"], "step 1 outputs should persist across groups")
-		assert.Equal(t, "42", state.Output["step.generate.count"])
+		assert.Equal(t, "secret_token_123", state.StepOutputs["generate"]["token"], "step 1 outputs should persist across groups")
+		assert.Equal(t, "42", state.StepOutputs["generate"]["count"])
 	})
 }
 
