@@ -111,6 +111,12 @@ func (c *ClusterResourcesController) pushOnce(ctx context.Context) {
 		c.Log.Warnw("inventory: cluster discovery failed; skipping push", "error", err)
 		return
 	}
+	// Discovery makes several Kubernetes requests, during which the mode can change: check again
+	// right before writing.
+	if mode := maintenance.Current(c.Maintenance); !mode.AllowsWrites() {
+		c.Log.Infow("inventory: skipping push: maintenance mode", "mode", mode.String())
+		return
+	}
 	watchable := clusterdiscovery.Watchable(resources)
 	if err := c.Pusher.PutClusterResources(ctx, watchable); err != nil {
 		c.Log.Warnw("inventory: push cluster resources to CP failed", "error", err, "count", len(watchable))

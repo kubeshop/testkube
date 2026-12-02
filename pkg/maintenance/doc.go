@@ -35,7 +35,8 @@
 // (internal/cronjob/robfig), the trigger executor (pkg/triggers), the webhook listener
 // (pkg/event/kind/webhook), the workflow executor used by the API and the TestWorkflowExecution
 // controller (pkg/testworkflows/testworkflowexecutor, which returns ErrMaintenance), the GitOps
-// sync, the SuperAgent migration (internal/sync.NewMaintenanceUpsertStore) and the inventory push.
+// sync, the SuperAgent migration (internal/sync.NewMaintenanceUpsertStore), the startup capability
+// refresh (skipped while read-only, keeping the stored capabilities) and the inventory push.
 // A nil State means none, so code built without one behaves as before.
 //
 // A gate asks at every step that can outlive a mode change, not only once: the webhook listener

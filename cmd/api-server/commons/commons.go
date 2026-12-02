@@ -437,6 +437,19 @@ func ReadProContext(ctx context.Context, cfg *config.Config, grpcClient cloud.Te
 	return proContext, nil
 }
 
+// StartupCapabilityRefreshAllowed reports whether the agent may send its startup capabilities,
+// labels and runner policy to the Control Plane (UpdateAgentCapabilitiesOnStartup). A read-only
+// runner writes nothing, so it skips the refresh and keeps the capabilities the Control Plane
+// stored, which GetProContext returned.
+func StartupCapabilityRefreshAllowed(state maintenance.State) bool {
+	if mode := maintenance.Current(state); !mode.AllowsWrites() {
+		log.DefaultLogger.Infow("skipping the startup capability refresh: maintenance mode; keeping the capabilities the Control Plane stored",
+			"mode", mode.String())
+		return false
+	}
+	return true
+}
+
 // NewMaintenanceWatcher returns the maintenance State of the agent. It starts in the modes read at
 // startup and, once run, refreshes them from GetProContext every MAINTENANCE_POLL_INTERVAL.
 // See pkg/maintenance.

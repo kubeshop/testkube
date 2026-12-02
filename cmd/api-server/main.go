@@ -424,8 +424,8 @@ func main() {
 
 	// Keep startup-time capabilities in sync with runtime flags.
 	// The control plane enforces that the execution entitlement (runner/execution)
-	// cannot be changed via this path.
-	if proContext.APIKey != "" {
+	// cannot be changed via this path. A read-only runner skips it (pkg/maintenance).
+	if proContext.APIKey != "" && commons.StartupCapabilityRefreshAllowed(maintenanceState) {
 		startupCapabilities := buildStartupCapabilities(cfg)
 		// The agent's own flags decide every capability except execution, which
 		// the Control Plane owns. Start from that list so the gates below have
