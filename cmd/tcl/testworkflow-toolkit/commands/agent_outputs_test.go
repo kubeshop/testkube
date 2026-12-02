@@ -87,6 +87,19 @@ func TestAgentOutputsContract(t *testing.T) {
 				"- \"id\": string, matches the regular expression ^shop-[a-z]+$\n" +
 				"- \"verdict\": string, one of go, no-go, optional. go only when each suite passed\n",
 		},
+		{
+			name: "names each length and number limit, because the step refuses a value that breaks one",
+			schemas: map[string]testworkflowsv1.ParameterSchema{
+				"note": {ParameterStringSchema: testworkflowsv1.ParameterStringSchema{MinLength: int64Ptr(2), MaxLength: int64Ptr(3)}},
+				"score": {Type: testworkflowsv1.ParameterTypeInteger, ParameterNumberSchema: testworkflowsv1.ParameterNumberSchema{
+					Minimum: int64Ptr(0), Maximum: int64Ptr(100), ExclusiveMinimum: int64Ptr(-1), ExclusiveMaximum: int64Ptr(101), MultipleOf: int64Ptr(5),
+				}},
+			},
+			want: "\n\nEnd your answer with one fenced code block that has the language `testkube-outputs`. " +
+				"The block holds one JSON object with these fields, and nothing else:\n" +
+				"- \"note\": string, at least 2 characters, at most 3 characters\n" +
+				"- \"score\": integer, at least 0, at most 100, above -1, below 101, a multiple of 5\n",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -71,6 +71,9 @@ func agentOutputsContract(schemas map[string]testworkflowsv1.ParameterSchema) st
 		if schema.Pattern != "" {
 			fmt.Fprintf(&b, ", matches the regular expression %s", schema.Pattern)
 		}
+		for _, limit := range agentOutputLimits(schema) {
+			fmt.Fprintf(&b, ", %s", limit)
+		}
 		if schema.Default != nil {
 			b.WriteString(", optional")
 		}
@@ -80,6 +83,25 @@ func agentOutputsContract(schemas map[string]testworkflowsv1.ParameterSchema) st
 		b.WriteString("\n")
 	}
 	return b.String()
+}
+
+// agentOutputLimits describes the length and number limits of a schema. The step refuses a value
+// that breaks one, so the AI Agent must know each limit before it answers.
+func agentOutputLimits(schema testworkflowsv1.ParameterSchema) []string {
+	var limits []string
+	add := func(value *int64, format string) {
+		if value != nil {
+			limits = append(limits, fmt.Sprintf(format, *value))
+		}
+	}
+	add(schema.MinLength, "at least %d characters")
+	add(schema.MaxLength, "at most %d characters")
+	add(schema.Minimum, "at least %d")
+	add(schema.Maximum, "at most %d")
+	add(schema.ExclusiveMinimum, "above %d")
+	add(schema.ExclusiveMaximum, "below %d")
+	add(schema.MultipleOf, "a multiple of %d")
+	return limits
 }
 
 // parseAgentOutputs reads the fields of the outputs block that ends the answer. The answer can
