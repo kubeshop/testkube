@@ -790,7 +790,7 @@ func CastToFloat(v Expression) Expression {
 	if v.Type() == TypeFloat64 {
 		return v
 	}
-	return newCall(intCastStdFn, []CallArgument{{Expression: v}})
+	return newCall(floatCastStdFn, []CallArgument{{Expression: v}})
 }
 
 func IsStdFunction(name string) bool {

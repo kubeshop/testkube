@@ -291,3 +291,22 @@ func TestApplyConfigTestWorkflowTemplateIntegerSecurityContext(t *testing.T) {
 	assert.NoError(t, err)
 	assert.Equal(t, int64(65532), *fsGroup)
 }
+
+func TestApplyConfigNumberKeepsFraction(t *testing.T) {
+	got, err := ApplyWorkflowConfig(&testworkflowsv1.TestWorkflow{
+		Spec: testworkflowsv1.TestWorkflowSpec{
+			TestWorkflowSpecBase: testworkflowsv1.TestWorkflowSpecBase{
+				Config: map[string]testworkflowsv1.ParameterSchema{
+					"ratio":   {Type: testworkflowsv1.ParameterTypeNumber},
+					"timeout": {Type: testworkflowsv1.ParameterTypeNumber, Default: common.Ptr(testworkflowsv1.ConfigValue("2.75"))},
+				},
+				Pod: &testworkflowsv1.PodConfig{
+					ServiceAccountName: "{{config.ratio}} {{config.timeout}} {{config.ratio * 2}}",
+				},
+			},
+		},
+	}, map[string]testworkflowsv1.ConfigValue{"ratio": "1.5"}, nil)
+
+	assert.NoError(t, err)
+	assert.Equal(t, "1.5 2.75 3", got.Spec.Pod.ServiceAccountName)
+}
