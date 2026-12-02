@@ -783,6 +783,9 @@ func stringifyYAMLKeys(v interface{}) (interface{}, error) {
 			if err != nil {
 				return nil, err
 			}
+			if _, ok := res[key]; ok {
+				return nil, fmt.Errorf("duplicate key %q after converting the keys to strings", key)
+			}
 			item, err := stringifyYAMLKeys(t[k])
 			if err != nil {
 				return nil, err
