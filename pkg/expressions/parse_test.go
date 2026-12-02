@@ -427,6 +427,11 @@ func TestCompileStandardLib(t *testing.T) {
 	assert.Equal(t, `500`, MustCompile(`int(500)`).String())
 	assert.Equal(t, `500`, MustCompile(`int(500.888)`).String())
 	assert.Equal(t, `500`, MustCompile(`int("500")`).String())
+	// Integers above 2^53 keep every digit instead of rounding through a float.
+	assert.Equal(t, `9007199254740993`, MustCompile(`int("9007199254740993")`).String())
+	assert.Equal(t, `-1700000000123456789`, MustCompile(`int("-1700000000123456789")`).String())
+	assert.Equal(t, `"1700000000123456789"`, MustCompile(`string(int("1700000000123456789"))`).String())
+	assert.Equal(t, `500`, MustCompile(`int("500.888")`).String())
 	assert.Equal(t, `500.44`, MustCompile(`float("500.44")`).String())
 	assert.Equal(t, `500`, MustCompile(`json("500")`).String())
 	assert.Equal(t, `{"a":500}`, MustCompile(`json("{\"a\": 500}")`).String())

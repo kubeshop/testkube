@@ -310,3 +310,22 @@ func TestApplyConfigNumberKeepsFraction(t *testing.T) {
 	assert.NoError(t, err)
 	assert.Equal(t, "1.5 2.75 3", got.Spec.Pod.ServiceAccountName)
 }
+
+func TestApplyConfigIntegerKeepsEveryDigit(t *testing.T) {
+	got, err := ApplyWorkflowConfig(&testworkflowsv1.TestWorkflow{
+		Spec: testworkflowsv1.TestWorkflowSpec{
+			TestWorkflowSpecBase: testworkflowsv1.TestWorkflowSpecBase{
+				Config: map[string]testworkflowsv1.ParameterSchema{
+					"since": {Type: testworkflowsv1.ParameterTypeInteger},
+					"seed":  {Type: testworkflowsv1.ParameterTypeInteger, Default: common.Ptr(testworkflowsv1.ConfigValue("9007199254740993"))},
+				},
+				Pod: &testworkflowsv1.PodConfig{
+					ServiceAccountName: "{{config.since}} {{config.seed}}",
+				},
+			},
+		},
+	}, map[string]testworkflowsv1.ConfigValue{"since": "1700000000123456789"}, nil)
+
+	assert.NoError(t, err)
+	assert.Equal(t, "1700000000123456789 9007199254740993", got.Spec.Pod.ServiceAccountName)
+}
