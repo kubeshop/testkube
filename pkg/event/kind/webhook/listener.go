@@ -331,8 +331,11 @@ func (l *WebhookListener) Notify(event testkube.Event) (result testkube.EventRes
 		if err != nil {
 			errorMessage = err.Error()
 		}
-		// Only collect telemetry if webhook actually executed
-		if !skippedBecomeEvent {
+		// Only collect telemetry if webhook actually executed. A read-only runner writes nothing to
+		// the Control Plane, even for a delivery that started before the mode changed.
+		if !skippedBecomeEvent && !maintenance.AllowsWrites(l.maintenance) {
+			log.Infow("webhook execution result not collected: maintenance mode", "mode", maintenance.Current(l.maintenance).String())
+		} else if !skippedBecomeEvent {
 			if err = l.webhookResultsRepository.CollectExecutionResult(context.Background(), event, l.name, errorMessage, statusCode); err != nil {
 				log.Errorw("webhook collecting execution result error", "error", err)
 			}
@@ -429,6 +432,12 @@ func (l *WebhookListener) Notify(event testkube.Event) (result testkube.EventRes
 
 		if attempt > 0 {
 			time.Sleep(time.Duration(attempt) * l.sendRetryBaseDelay)
+			// Drain and read-only send no webhooks; Match only stops deliveries that have not started.
+			if mode := maintenance.Current(l.maintenance); !mode.AllowsNewWork() {
+				sendErr = fmt.Errorf("%w: the runner is in %s mode and sends no more webhook retries", maintenance.ErrMaintenance, mode)
+				log.Infow("webhook retries stopped: maintenance mode", "attempt", attempt, "mode", mode.String())
+				break
+			}
 		}
 
 		var req *http.Request

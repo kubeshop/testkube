@@ -3,19 +3,28 @@ package v1
 import (
 	"fmt"
 	"net/http"
-	"strings"
+	"regexp"
 
 	"github.com/gofiber/fiber/v2"
 
 	"github.com/kubeshop/testkube/pkg/maintenance"
 )
 
-// readOnlyAllowedSuffixes are the routes, by method, that are not GET but still allowed when the
+// readOnlyAllowedRoutes are the routes, by method, that are not GET but still allowed when the
 // runner is read-only: validation and preview, which only read, and the actions on executions that
-// are already running, which a drained runner must still be able to stop.
-var readOnlyAllowedSuffixes = map[string][]string{
-	http.MethodPut:  {"/test-workflows", "/test-workflow-templates"},
-	http.MethodPost: {"/preview-test-workflow", "/abort", "/pause", "/resume"},
+// are already running, which a drained runner must still be able to stop. Each pattern matches one
+// route exactly: a resource name must never turn a named update into an allowed route.
+var readOnlyAllowedRoutes = map[string][]*regexp.Regexp{
+	http.MethodPut: {
+		regexp.MustCompile(`^/v1/test-workflows/?$`),
+		regexp.MustCompile(`^/v1/test-workflow-templates/?$`),
+	},
+	http.MethodPost: {
+		regexp.MustCompile(`^/v1/preview-test-workflow/?$`),
+		regexp.MustCompile(`^/v1/test-workflows/[^/]+/abort/?$`),
+		regexp.MustCompile(`^/v1/test-workflows/[^/]+/executions/[^/]+/(abort|pause|resume)/?$`),
+		regexp.MustCompile(`^/v1/test-workflow-executions/[^/]+/(abort|pause|resume)/?$`),
+	},
 }
 
 func readOnlyAllowed(method, path string) bool {
@@ -23,9 +32,8 @@ func readOnlyAllowed(method, path string) bool {
 	case http.MethodGet, http.MethodHead, http.MethodOptions:
 		return true
 	}
-	path = strings.TrimSuffix(path, "/")
-	for _, suffix := range readOnlyAllowedSuffixes[method] {
-		if strings.HasSuffix(path, suffix) {
+	for _, route := range readOnlyAllowedRoutes[method] {
+		if route.MatchString(path) {
 			return true
 		}
 	}
