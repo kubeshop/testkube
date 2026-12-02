@@ -1,6 +1,6 @@
 # Local Development Guide
 
-This guide explains how to set up and use a local development environment for the Testkube Open Source Agent using [Tilt](https://tilt.dev).
+This guide explains how to set up and use a local development environment for the Testkube Open Source Runner using [Tilt](https://tilt.dev).
 
 The Tilt-driven development environment automatically builds and deploys:
 
@@ -10,7 +10,7 @@ The Tilt-driven development environment automatically builds and deploys:
 
 Check out the [Architecture](ARCHITECTURE.md) document for details on these components.
 
-> **Note**: This guide applies to developing the **standalone/open-source Testkube agent**. It does not cover development with the agent connected to the Testkube Control Plane.
+> **Note**: This guide applies to developing the **standalone/open-source Testkube runner**. It does not cover development with the runner connected to the Testkube Control Plane.
 
 ## Table of Contents
 
@@ -33,7 +33,8 @@ Before you begin, ensure you have the following installed:
 - **[k3d](https://k3d.io/)**  — the setup script creates a k3d cluster with a local registry
 - **[Tilt](https://docs.tilt.dev/install.html)** v0.30.0 or later
 - **[Helm](https://helm.sh/docs/intro/install/)** v3.x
-- **Go** 1.26+ (enables live reload — optional but recommended)
+- **[kubectl](https://kubernetes.io/docs/tasks/tools/)** and **curl** — the Tiltfile calls both for setup and health checks
+- **Go** 1.26+ (enables live reload and the local CLI build — optional but recommended)
 
 ## Quick Start
 
@@ -70,10 +71,10 @@ tilt up
 # Enable Delve debugger (attach on :56268)
 tilt up -- --debug
 
-# Use MongoDB instead of PostgreSQL
+# Use MongoDB (deprecated) instead of PostgreSQL
 tilt up -- --db=mongo
 
-# Use both MongoDB and PostgreSQL
+# Use both PostgreSQL and MongoDB
 tilt up -- --db=both
 
 # Disable live reload (force full Docker rebuilds)
@@ -88,7 +89,9 @@ tilt ci
 | ------------------------------------ | -------------- | --------------------------------------------------------------------------------------------------------- |
 | `--live-reload` / `--no-live-reload` | Auto-detect Go | Live reload compiles Go locally and syncs the binary into the container (~2s vs ~30s full Docker rebuild) |
 | `--debug`                            | Off            | Builds with Delve debugger, disables Go optimizations, exposes debug port :56268                          |
-| `--db=<backend>`                     | `postgres`     | Database backend: `mongo`, `postgres`, or `both`                                                          |
+| `--db=<backend>`                     | `postgres`     | Database backend: `postgres`, `mongo` (deprecated), or `both`                                             |
+
+> **Note**: PostgreSQL is the primary database and the default here. MongoDB is deprecated; use `--db=mongo` or `--db=both` only to work on MongoDB compatibility or the MongoDB to PostgreSQL conversion.
 
 
 ## Development Workflow
@@ -177,9 +180,9 @@ After installing, run a workflow using the **run-cli-command** resource or from 
 
 ### Running Tests and Linting
 
-From the Tilt UI, trigger these manual resources:
+From the Tilt UI, trigger these manual resources (`make test` and `make lint` are under the **dev** label, `recreate-database` under **setup**):
 
-- **make test** — Runs the full test suite
+- **make test** — Runs the unit tests (integration tests are separate, see [CONTRIBUTING.md](CONTRIBUTING.md#running-tests))
 - **make lint** — Runs golangci-lint
 - **recreate-database** — Recreates the `backend` database for the enabled backend (`--db=postgres`, `--db=mongo`, or both) and restarts `testkube-api-server`
 
@@ -271,14 +274,14 @@ All images use Dockerfiles in `build/_local/` and use production image names so 
 
 ### Dockerfile Targets
 
-Each Dockerfile provides multiple build targets:
+Each Dockerfile provides a `dist` and a `debug` target; only `agent-server.Dockerfile` also has `live`:
 
 
-| Target  | Used When                | Description                                               |
-| ------- | ------------------------ | --------------------------------------------------------- |
-| `dist`  | Default (no --debug)     | Distroless/minimal image, no debugger                     |
-| `live`  | Live reload (no --debug) | BusyBox-based image with shell (required for binary sync) |
-| `debug` | `--debug` flag           | Includes Delve debugger, Go runtime                       |
+| Target  | Used When                                 | Description                                                                                          |
+| ------- | ----------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `dist`  | Default (no --debug)                      | Minimal image, no debugger: distroless for the API server, BusyBox for init, Alpine for the toolkit |
+| `live`  | API server with live reload (no --debug)  | BusyBox-based image with shell (required for binary sync)                                            |
+| `debug` | `--debug` flag                            | Includes the Delve debugger                                                                          |
 
 
 ## Port Forwards
@@ -290,7 +293,7 @@ Each Dockerfile provides multiple build targets:
 | testkube-api-server | 8089       | 8089     | gRPC API                       | Always                    |
 | testkube-api-server | 56268      | 56268    | Delve debugger                 | `--debug` only            |
 | PostgreSQL          | 5432       | 5432     | Database                       | `--db=postgres` or `both` |
-| MongoDB             | 27017      | 27017    | Database                       | `--db=mongo` or `both`    |
+| MongoDB             | 27017      | 27017    | Database (deprecated)          | `--db=mongo` or `both`    |
 | MinIO               | 9000       | 9000     | S3-compatible artifact storage | Always                    |
 | MinIO               | 9001       | 9090     | MinIO web console              | Always                    |
 | NATS                | 4222       | 4222     | Message queue                  | Always                    |
@@ -428,7 +431,7 @@ It also creates a K8s Service/Endpoints to make the registry resolvable from pod
 # Find the process using the port
 lsof -i :8088
 
-# Kill it or change the port forward in tilt-values.local.yaml
+# Kill it or change the port_forward(...) entry for that service in the Tiltfile
 ```
 
 ### Database Connection Issues

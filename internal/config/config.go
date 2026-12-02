@@ -18,6 +18,15 @@ type OSSControlPlaneConfig struct {
 	// Server
 	GRPCServerPort int `envconfig:"GRPCSERVER_PORT" default:"8089"`
 
+	// GRPCMaxConnectionAge recycles long-lived agent streams with GOAWAY so the
+	// load balancer can pick a different replica. Agent connections are HTTP/2, so
+	// kube-proxy and Ingress only choose a backend when a new TCP connection is made;
+	// without this, agents stay pinned to whichever replica they first reached.
+	// Recycling breaks live notification streams, which then resume from the agent's
+	// seqNo replay buffer, so keep this long. Zero disables it.
+	GRPCMaxConnectionAge      time.Duration `envconfig:"GRPC_MAX_CONNECTION_AGE" default:"30m"`
+	GRPCMaxConnectionAgeGrace time.Duration `envconfig:"GRPC_MAX_CONNECTION_AGE_GRACE" default:"30s"`
+
 	// Mongo
 	APIMongoDSN               string `envconfig:"API_MONGO_DSN" default:""`
 	APIMongoAllowTLS          bool   `envconfig:"API_MONGO_ALLOW_TLS" default:"false"`

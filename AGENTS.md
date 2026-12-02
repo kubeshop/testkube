@@ -1,6 +1,6 @@
 # Working with Testkube Core (testkube)
 
-Testkube Core: the agent services that run in a cluster, the `kubectl-testkube` CLI, and the shared Go packages and API contract the Control Plane builds on.
+Testkube Core: the runner services that run in a cluster, the `kubectl-testkube` CLI, and the shared Go packages and API contract the Control Plane builds on.
 
 Owner: `.github/CODEOWNERS` names the owning team of each path; ask the owner of the path you change.
 
@@ -22,7 +22,7 @@ Verification has two loops: the local commands below before every commit, and th
 
 **Developer host only** (needs Docker or a local cluster):
 
-- `make integration-tests` runs the tests ending in `_Integration` against MongoDB on `:27017`, NATS on `:4222`, MinIO on `:9000` (`minio99`/`minio123`) and Postgres on `:5432` (`API_POSTGRES_URL=postgres://postgres:postgres@127.0.0.1:5432/postgres?sslmode=disable`); `make run-mongo run-nats` starts the first two in Docker. It passes with the same `DONE` line as `make unit-tests`.
+- `make integration-tests` runs the tests ending in `_Integration` against Postgres on `:5432` (`API_POSTGRES_URL=postgres://postgres:postgres@127.0.0.1:5432/postgres?sslmode=disable`), NATS on `:4222`, MinIO on `:9000` (`minio99`/`minio123`) and MongoDB on `:27017`; `make run-mongo run-nats` starts MongoDB and NATS in Docker. It passes with the same `DONE` line as `make unit-tests`.
 - It also runs the toolkit tests (`test/integration/components/toolkit`), which `oss-integration-tests` skips, so no pull request check covers them. They need a disposable cluster in the current kube context, such as the Tilt `k3d-testkube-dev` ("Running locally", section 7), never a shared one: each test creates and deletes a `testkube-test-<n>` namespace with `busybox`, `python` and `golang` pods. Run only them with `make integration-tests PKG=./test/integration/components/toolkit/ GOFLAGS=-count=1`.
 - `make security-scan` runs the `security-pr-scan` checks (Semgrep, Gitleaks, Trivy) on your changes in Docker; with `ENFORCE=1` it exits non-zero on findings.
 
@@ -39,12 +39,13 @@ Verification has two loops: the local commands below before every commit, and th
   - The `sqlc/` packages (`pkg/database/postgres/sqlc/`, `pkg/controlplane/scheduling/sqlc/`), from the queries (`make generate-sqlc`).
   - `mock_*.go`, from the `//go:generate mockgen` lines (`make generate-mocks`).
 - **Do not edit `.golangci.yml` to silence a finding.** Fix the code; the file belongs to devops.
-- **Do not run** `make dev`/`make run-api` expecting a working agent (see "Running locally"), `testkube install local` to test this checkout (it installs published images), or anything that publishes a release (`goreleaser`, the version and release tooling in `cmd/tools`).
+- **Do not run** `make dev`/`make run-api` expecting a working runner (see "Running locally"), `testkube install local` to test this checkout (it installs published images), or anything that publishes a release (`goreleaser`, the version and release tooling in `cmd/tools`).
 - **Do not run the `oss-*` workflows against a revision that is not pushed to `kubeshop/testkube`.** They check the revision out from GitHub, so a local-only commit fails to resolve.
 
 ### Deprecated components — DO NOT reference
 
 - **testkube-operator** (`k8s/helm/testkube-operator/`, `testkube-operator` Helm values): The Kubernetes operator is deprecated and disabled by default. Do not suggest enabling it, reference it in documentation, or add new code that depends on it. The Helm chart still carries it as a dependency for backwards compatibility only.
+- **MongoDB storage** (`pkg/repository/*/mongo/`, `pkg/dbmigrator`, the `mongodb` Helm values): PostgreSQL is the primary database and MongoDB is deprecated. Build new storage features against PostgreSQL, and do not recommend MongoDB for a new installation. The MongoDB code and its tests stay until it is removed, so keep them passing, and the Helm chart still enables MongoDB by default for existing installations.
 
 ## 3. Reproducing a bug
 
@@ -56,21 +57,21 @@ Unless the bug is cosmetic or static copy, keep a test that fails on the old cod
 - **Fixtures** live in a `testdata/` folder beside the test (for example `pkg/mcp/boards/testdata/`, `cmd/testworkflow-init/orchestration/testdata/`). Test Workflow specs for smoke tests are under `test/*/crd-workflow/`.
 - **Tests against a real service** end in `_Integration` and start with `test.IntegrationTest(t)` (`pkg/utils/test/integration.go`), which skips unless `INTEGRATION` is set. For Postgres, `testpostgres.PreparePostgresTestDatabase(t, "<name>")` (`pkg/test/postgres/helpers.go`) creates a database per test from `API_POSTGRES_URL` and drops it on cleanup. The Mongo tests connect to `mongodb://localhost:27017`. Start the services as "Verifying a change" describes, then run `make integration-tests PKG=./pkg/<pkg>/ RUN='^TestName_Integration$' GOFLAGS=-count=1`.
 - **`testworkflow-init` and `testworkflow-toolkit` behaviour** is tested in `test/integration/components/`; `make integration-tests PKG=./test/integration/components/...` builds both binaries before running them.
-- **A bug that needs a cluster** (pod scheduling, a workflow that runs wrong): start the Tilt agent and point its CLI at it, as [`DEVELOPMENT.md`](DEVELOPMENT.md#testkube-cli) describes (`run-cli-command` → Configure). Starting Tilt does not switch the CLI's saved context, so skip that step and the run goes to whatever Control Plane the CLI was last on. With the kube context on `k3d-testkube-dev`, run `kubectl apply -n testkube-dev -f <workflow>.yaml` and `./build/_local/kubectl-testkube run testworkflow <name> --watch`; `testkube pro login` switches back. Turn the result into a unit test on the processor (`pkg/testworkflows/testworkflowprocessor`) or the runner where you can, so the fix stays covered without a cluster.
+- **A bug that needs a cluster** (pod scheduling, a workflow that runs wrong): start the Tilt runner and point its CLI at it, as [`DEVELOPMENT.md`](DEVELOPMENT.md#testkube-cli) describes (`run-cli-command` → Configure). Starting Tilt does not switch the CLI's saved context, so skip that step and the run goes to whatever Control Plane the CLI was last on. With the kube context on `k3d-testkube-dev`, run `kubectl apply -n testkube-dev -f <workflow>.yaml` and `./build/_local/kubectl-testkube run testworkflow <name> --watch`; `testkube pro login` switches back. Turn the result into a unit test on the processor (`pkg/testworkflows/testworkflowprocessor`) or the runner where you can, so the fix stays covered without a cluster.
 - **A bug that needs the Control Plane** reproduces only on the full stack in testkube-workspace.
 
 ## 4. Repository map
 
 ### Purpose
 
-- Implements the Testkube agent services that run inside clusters.
+- Implements the Testkube runner services that run inside clusters.
 - Provides the Testkube CLI (`kubectl-testkube`) for interacting with Testkube.
 - Exposes shared primitives and client structs for downstream tooling.
-- Defines the agent OpenAPI contract in `api/v1/testkube.yaml`.
+- Defines the runner OpenAPI contract in `api/v1/testkube.yaml`.
 
 ### Entry points
 
-- `cmd/api-server` is the main agent API server; agent personas (superagent, runner, listener, GitOps, etc.) are enabled through Helm values and env configuration.
+- `cmd/api-server` is the main runner API server; its personas (superagent, runner, listener, GitOps, etc.) are enabled through Helm values and env configuration.
 - `cmd/kubectl-testkube` is the Testkube CLI for managing tests, workflows, and interacting with Testkube installations.
 - `cmd/testworkflow-init` initializes TestWorkflow execution containers and orchestrates workflow step groups.
 - `cmd/kubectl-testkube/commands/completion.go` implements custom completion generation that ensures zsh completion works with the actual binary name (`kubectl-testkube`)
@@ -83,9 +84,9 @@ Unless the bug is cosmetic or static copy, keep a test that fails on the old cod
 - `cmd/choco-stub` displays a deprecation message for the old Chocolatey package location.
 - `cmd/tools` contains internal tooling for release management and version bumping.
 
-## Regenerating artifacts
+### Regenerating artifacts
 
-- Update the agent OpenAPI files with `make generate-openapi` after schema edits.
+- Update the runner OpenAPI files with `make generate-openapi` after schema edits.
 - Regenerate Kubernetes CRDs after editing type definitions in `api/` via `make generate-crds`.
 - Regenerate SQL code when query files change via `make generate-sqlc`.
 - Refresh mocks for new or updated interfaces using `make generate-mocks`.
@@ -93,7 +94,9 @@ Unless the bug is cosmetic or static copy, keep a test that fails on the old cod
 
 ### Configuration references
 
-- Agent behavior is driven by env vars defined in `internal/config/config.go`, defaults included (scan for `envconfig:"..."` tags when researching a toggle).
+- Runner behavior is driven by env vars defined in `internal/config/config.go`, defaults included (scan for `envconfig:"..."` tags when researching a toggle).
+- `GRPC_MAX_CONNECTION_AGE` / `GRPC_MAX_CONNECTION_AGE_GRACE` on the standalone Control Plane recycle long-lived agent streams (default 30m / 30s, zero disables) so kube-proxy or Ingress can pick a different replica. See `ARCHITECTURE.md` ("Control Plane Connection").
+- An unreachable Control Plane at startup no longer exits: `connectToRemoteControlPlane` and `ReadProContext` retry, and `internal/startuphealth` answers `/health` so the startup probe does not restart the container while they wait.
 - Helm chart values are the source of deployment defaults. For concrete local overrides, see `tilt-values.yaml` (repo root), which the Tilt setup uses; personal overrides go in the gitignored `tilt-values.local.yaml`. `build/_local/values.dev.tpl.yaml` is the template that Skaffold and `tk-dev` (in testkube-cloud-api, `js/scripts/tk-dev`) copy to the gitignored `build/_local/values.dev.yaml`.
 - The convert tool reads its own env vars, not `internal/config`; `pkg/convert/doc.go` lists them.
 - Standalone MCP HTTP requires `TK_MCP_SHTTP_AUTH_TOKEN`, distinct from the outbound API token. CLI transport/host/port use flags; loopback is the default even in Docker. Authentication wraps all HTTP requests before MCP dispatch. Stdio and the Control Plane integration are unchanged.
@@ -106,13 +109,13 @@ Unless the bug is cosmetic or static copy, keep a test that fails on the old cod
 - Standalone execution dispatch (`EXECUTION_*`): `pkg/controlplane/doc.go`.
 - Runner polling (`RUNNER_*`), and health versus readiness: `pkg/runner/grpc/doc.go`.
 - `testkube-api` chart values `jobTolerations`/`jobAffinity`/`jobNodeSelector` schedule the pods of each execution; `k8s/helm/testkube-api/values.yaml` explains why they do not fall back to the `global.*` values.
-- Telemetry opt-out: `DO_NOT_TRACK=1` (any value except empty, `0` or `false`) skips every telemetry send in the CLI and the agent (`pkg/telemetry`).
+- Telemetry opt-out: `DO_NOT_TRACK=1` (any value except empty, `0` or `false`) skips every telemetry send in the CLI and the runner (`pkg/telemetry`).
 - `TESTKUBE_DISABLE_UPDATE_CHECK=1` turns off the CLI update check (`cmd/kubectl-testkube/commands/common/doc.go`).
 - Object retention: `STORAGE_EXPIRATION` (whole bucket, opt-in) and `STORAGE_CACHE_EXPIRATION` (step dependency caches, on by default); `pkg/storage/minio/doc.go` explains the defaults and the permission the lifecycle read needs.
 
 ### Architecture reference
 
-- See [`ARCHITECTURE.md`](ARCHITECTURE.md) for a detailed description of the agent's components, storage layer, event system, CRDs, CLI, and Kubernetes deployment.
+- See [`ARCHITECTURE.md`](ARCHITECTURE.md) for a detailed description of the runner's components, storage layer, event system, CRDs, CLI, and Kubernetes deployment.
 - When making changes that affect the architecture (new entry points, storage backends, event listeners, CRDs, API routes, etc.), update `ARCHITECTURE.md` to keep it in sync.
 
 ### Package documentation
@@ -126,7 +129,7 @@ Each area below documents itself in the `doc.go` of its package; read that befor
 - **Mongo to Postgres conversion** (`cmd/convert`): `pkg/convert/doc.go`. A schema migration touching `test_workflow_executions` or its child tables is a change there too.
 - **Execution lineage and reruns:** `pkg/api/v1/testkube/doc.go`. Every path that builds an `ExecutionStart`, here and in testkube-cloud-api, sets the lineage from the execution record.
 - **Parallelism of a parallel step** (`parallel.parallelism` as a `BoxedString`): `pkg/api/v1/testkube/doc.go`. The dashboard type `TestWorkflowStepParallelBase` in testkube-cloud-api's `js/packages/shared-types/src/workflows.ts` reads the boxed form.
-- **CLI requests through the Control Plane** (`--client=cloud`): `pkg/api/v1/client/doc.go`. The CLI states the agent API version in the path, and testkube-cloud-api's `stripAgentAPIVersion` in `internal/server/http.go` accepts it; the CLI needs a Control Plane on 2.14.0 or later.
+- **CLI requests through the Control Plane** (`--client=cloud`): `pkg/api/v1/client/doc.go`. The CLI states the runner API version in the path, and testkube-cloud-api's `stripAgentAPIVersion` in `internal/server/http.go` accepts it; the CLI needs a Control Plane on 2.14.0 or later.
 - **Step dependency cache:** `pkg/executioncache/doc.go`. The Control Plane imports `pkg/executioncache` rather than reimplementing it.
 - **Object retention** (`STORAGE_EXPIRATION`, `STORAGE_CACHE_EXPIRATION`): `pkg/storage/minio/doc.go`.
 - **Transient-failure retries:** `pkg/runner/doc.go` (resource cleanup), `pkg/event/kind/webhook/doc.go` (webhook delivery), `cmd/tcl/testworkflow-toolkit/commands/doc.go` (services cleanup in the kill step) and `cmd/api-server/commons/doc.go` (self-registration secret write).
@@ -153,7 +156,7 @@ A package documents its own behaviour in its `doc.go`. Reviewers ask for that in
 - **Changed detection or identification logic** (cluster type, CLI run context, Docker context, AI tool) → update the package's `doc.go` (`pkg/telemetry`, `pkg/cliruntime`, `cmd/kubectl-testkube/commands/common`) and anything `ARCHITECTURE.md` says about it.
 - **A contract with another repository or component changes** (a proto, the OpenAPI schema, something the Control Plane imports) → update both packages' `doc.go` and the line that names both ends under "Package documentation".
 - **New storage backends, event listeners, CRDs, or external integrations** → update `ARCHITECTURE.md`.
-- **New configuration knobs or environment variables** → mention them in `AGENTS.md` under "Configuration references" if they affect agent behavior.
+- **New configuration knobs or environment variables** → mention them in `AGENTS.md` under "Configuration references" if they affect runner behavior.
 - **New code-generation or build steps** → add them under "Regenerating artifacts" in `AGENTS.md`.
 - **A new package an agent would not find by its name** → one line in `AGENTS.md` pointing to its `doc.go`, as the `pkg/localinstall` line under "Running locally" does.
 
@@ -177,15 +180,15 @@ Pull request checks are not GitHub Actions. They are Testkube TestWorkflows in `
 | `oss-lint-proto` | `buf lint`, `buf format --diff`, and `buf breaking` against `main` |
 | `oss-lint-shell` | `shellcheck --shell=dash` on `install-trial.sh` |
 | `oss-unit-tests` | `make unit-tests` |
-| `oss-integration-tests` | the `_Integration` tests with MongoDB, NATS, MinIO and Postgres |
+| `oss-integration-tests` | the `_Integration` tests with Postgres, NATS, MinIO and MongoDB |
 | `oss-verify-crds` | `make verify-crds-generated` |
 | `oss-verify-protobuf` | `make verify-protobuf-generated` |
 | `oss-lint-pr` | the pull request title (see "PR title format"); also needs `PR_NUMBER`, so it only runs once the pull request exists |
 | `security-pr-scan` | Semgrep, Gitleaks and Trivy on the changed files; `make security-scan` runs the same locally (needs Docker). Its definition is not in this repository, and it reports as the `testkube-dev` GitHub App rather than `testkubebot` |
 
-The same file also holds `docs-prettier`, which checks testkube-docs, not this repo.
+The same file also holds `docs-prettier`, `docs-typos` and `docs-vale`, which check testkube-docs, not this repo.
 
-To run them yourself, use the Testkube MCP server (see "Package documentation") connected to the environment that runs these checks: the "GitHub Advanced Integration" environment of the Testkube OSS organization on Prod US (`app.testkube.io`). Either run `testkube mcp serve` from a CLI logged in to that environment, or use its remote endpoint, `https://api.testkube.io/organizations/<organization ID>/environments/<environment ID>/mcp`, taking the IDs from the environment's dashboard URL (`/organization/<organization ID>/environment/<environment ID>/`). Both need a member of that organization. Argo CD syncs `test/testkube/oss-tests/gh-quality-loop.yaml` there from `main` (testkube-deployment `envs/prd-agents/apps/testkube-runner-github-advanced-integration.yaml`), so a merged change to it applies to every pull request at once; the checks report as `testkubebot`. The dev Control Plane's agent syncs a copy of the same file, and `security-pr-scan` runs from there, reporting as `testkube-dev`.
+To run them yourself, use the Testkube MCP server (see "Package documentation") connected to the environment that runs these checks: the "GitHub Advanced Integration" environment of the Testkube OSS organization on Prod US (`app.testkube.io`). Either run `testkube mcp serve` from a CLI logged in to that environment, or use its remote endpoint, `https://api.testkube.io/organizations/<organization ID>/environments/<environment ID>/mcp`, taking the IDs from the environment's dashboard URL (`/organization/<organization ID>/environment/<environment ID>/`). Both need a member of that organization. Argo CD syncs `test/testkube/oss-tests/gh-quality-loop.yaml` there from `main` (testkube-deployment `envs/prd-agents/apps/testkube-runner-github-advanced-integration.yaml`), so a merged change to it applies to every pull request at once; the checks report as `testkubebot`. The dev Control Plane's runner syncs a copy of the same file, and `security-pr-scan` runs from there, reporting as `testkube-dev`.
 
 Then:
 
@@ -201,17 +204,17 @@ Without MCP, `testkube run testworkflow <name> --config revision=<branch> --watc
 
 Two short paths to a running Testkube; the skills hold the steps:
 
-- **On a developer host:** the `start-component` skill starts the agent from this checkout against a sandbox Control Plane, checks it connected, runs one workflow on it and tears it down.
+- **On a developer host:** the `start-component` skill starts the runner from this checkout against a sandbox Control Plane, checks it connected, runs one workflow on it and tears it down.
 - **In a `tk-sbx` sandbox:** Testkube already runs and there is no Docker. Build with `make build`, then deploy with the `testkube-hot-reload` skill.
 
 Other setups, smallest first:
 
 - **CLI:** `make build-kubectl-testkube-cli` builds `bin/app/kubectl-testkube`. `make build` builds every binary into `bin/app/`.
-- **Agent alone (OSS, no Control Plane, developer host):** the Tilt setup in [`DEVELOPMENT.md`](DEVELOPMENT.md): `./scripts/tilt-cluster.sh`, then `tilt up`, or `tilt ci` to run it headless with the smoke test. The API is on `localhost:8088`, in namespace `testkube-dev`.
+- **Runner alone (OSS, no Control Plane, developer host):** the Tilt setup in [`DEVELOPMENT.md`](DEVELOPMENT.md): `./scripts/tilt-cluster.sh`, then `tilt up`, or `tilt ci` to run it headless with the smoke test. The API is on `localhost:8088`, in namespace `testkube-dev`.
 - **`testworkflow-init` and `testworkflow-toolkit`** only run inside a TestWorkflow pod. Exercise them through the Tilt setup by running a workflow; its `install-sample-workflows` resource applies the smoke workflows from `test/*/crd-workflow/smoke.yaml`.
 - **Skills:** for writing or running the TestWorkflows under `test/`, the `testworkflow-author` and `testworkflow-runner` skills know the schema and the CLI.
-- **Agent with a Control Plane (full stack, developer host):** this repo cannot start a Control Plane. testkube-workspace builds this checkout and a `testkube-cloud-api` checkout side by side; its `tilt-local-dev` and `local-e2e-verify` skills cover the bring-up and how to verify a change against it.
-- **MCP server:** `kubectl-testkube mcp serve` needs a CLI context logged in to a Control Plane (organization, environment and a token), or `TK_MCP_ENV_MODE=true` with `TK_ACCESS_TOKEN`, `TK_ORG_ID`, `TK_ENV_ID`, `TK_CONTROL_PLANE_URL` and `TK_DASHBOARD_URL`. It cannot drive the OSS Tilt agent, whose context uses `--client direct`.
+- **Runner with a Control Plane (full stack, developer host):** this repo cannot start a Control Plane. testkube-workspace builds this checkout and a `testkube-cloud-api` checkout side by side; its `tilt-local-dev` and `local-e2e-verify` skills cover the bring-up and how to verify a change against it.
+- **MCP server:** `kubectl-testkube mcp serve` needs a CLI context logged in to a Control Plane (organization, environment and a token), or `TK_MCP_ENV_MODE=true` with `TK_ACCESS_TOKEN`, `TK_ORG_ID`, `TK_ENV_ID`, `TK_CONTROL_PLANE_URL` and `TK_DASHBOARD_URL`. It cannot drive the OSS Tilt runner, whose context uses `--client direct`.
 - **Not a dev loop:**
   - `make dev` and `make run-api` start the API server outside a cluster with no database DSN and no MinIO, so it does not come up usable.
   - `testkube install local` (`pkg/localinstall`, see its `doc.go`) installs pinned, published charts and images for trial users, so it never runs the code in this checkout. `testkube status local` and `testkube uninstall local` sit beside it, and pointing the CLI at that install (after install, `testkube set context local`, and on uninstall) lives in `cmd/kubectl-testkube/commands/common/localcontext.go`.
