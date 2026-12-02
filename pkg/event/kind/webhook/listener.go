@@ -425,20 +425,23 @@ func (l *WebhookListener) Notify(event testkube.Event) (result testkube.EventRes
 	var respBody []byte
 	var sendErr error
 	for attempt := 0; attempt < l.sendRetryCount; attempt++ {
+		if attempt > 0 {
+			time.Sleep(time.Duration(attempt) * l.sendRetryBaseDelay)
+		}
+		// Drain and read-only send no webhooks. Match only stops deliveries that have not started,
+		// and the mode can change after it or during a retry delay, so check before every attempt.
+		// The check comes before the reset below, so a stopped retry keeps the subscriber's last
+		// response for the logs and the delivery result.
+		if mode := maintenance.Current(l.maintenance); !mode.AllowsNewWork() {
+			sendErr = fmt.Errorf("%w: the runner is in %s mode and sends no webhook", maintenance.ErrMaintenance, mode)
+			log.Infow("webhook delivery stopped: maintenance mode", "attempt", attempt, "mode", mode.String())
+			break
+		}
+
 		// Reset per-attempt state so a later transport failure does not pair with
 		// the previous attempt's response body or status code in logs and telemetry.
 		respBody = nil
 		statusCode = 0
-
-		if attempt > 0 {
-			time.Sleep(time.Duration(attempt) * l.sendRetryBaseDelay)
-			// Drain and read-only send no webhooks; Match only stops deliveries that have not started.
-			if mode := maintenance.Current(l.maintenance); !mode.AllowsNewWork() {
-				sendErr = fmt.Errorf("%w: the runner is in %s mode and sends no more webhook retries", maintenance.ErrMaintenance, mode)
-				log.Infow("webhook retries stopped: maintenance mode", "attempt", attempt, "mode", mode.String())
-				break
-			}
-		}
 
 		var req *http.Request
 		req, err = http.NewRequestWithContext(context.Background(), http.MethodPost, string(uri), bytes.NewReader(bodyBytes))

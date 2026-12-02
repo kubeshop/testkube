@@ -72,6 +72,9 @@ type Runner interface {
 	// Cancel stops the execution and records the actor and the cause the control plane
 	// sent. Both can be empty. An empty actor names the user.
 	Cancel(id string, actor string, reason string) error
+	// Exists reports whether the execution already has its resources on this runner. A start
+	// that the Control Plane sends again after a failed AcceptExecution finds them.
+	Exists(ctx context.Context, id string) (bool, error)
 }
 
 type runner struct {
@@ -668,6 +671,19 @@ func (r *runner) Abort(id string, actor string, reason string) error {
 
 // Cancel stops the execution on a request that the control plane relays, from a user
 // or from one of its own components.
+// Exists reports whether the execution already has its resources on this runner. An execution
+// this runner does not know reports registry.ErrResourceNotFound, which is false, not an error.
+func (r *runner) Exists(ctx context.Context, id string) (bool, error) {
+	_, err := r.worker.Summary(ctx, id, executionworkertypes.GetOptions{})
+	if errors2.Is(err, registry.ErrResourceNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
 func (r *runner) Cancel(id string, actor string, reason string) error {
 	return r.worker.Cancel(context.Background(), id, executionworkertypes.DestroyOptions{
 		Actor:  stopActor(actor, testkube.StopActorUser),

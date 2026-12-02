@@ -64,8 +64,18 @@ type Watcher struct {
 	current  atomic.Int32
 }
 
-// NewWatcher returns a Watcher that starts in initial and polls source every interval once Run is called.
+// DefaultPollInterval is how often a Watcher reads the modes when no positive interval is given.
+const DefaultPollInterval = 15 * time.Second
+
+// NewWatcher returns a Watcher that starts in initial and polls source every interval once Run is
+// called. An interval that is not positive (MAINTENANCE_POLL_INTERVAL=0s) would make Run panic and
+// stop the whole agent, so it falls back to DefaultPollInterval.
 func NewWatcher(source Source, initial Mode, interval time.Duration, log *zap.SugaredLogger) *Watcher {
+	if interval <= 0 {
+		log.Warnw("the maintenance poll interval must be positive, using the default",
+			"interval", interval.String(), "default", DefaultPollInterval.String())
+		interval = DefaultPollInterval
+	}
 	w := &Watcher{source: source, interval: interval, log: log}
 	w.current.Store(int32(initial))
 	return w

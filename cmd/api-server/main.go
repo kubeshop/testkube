@@ -419,6 +419,7 @@ func main() {
 		grpcClient,
 		kubeClient,
 		syncStore,
+		maintenanceState,
 	)
 
 	// Keep startup-time capabilities in sync with runtime flags.

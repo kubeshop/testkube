@@ -3,6 +3,7 @@ package grpc
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sync"
 	"sync/atomic"
@@ -36,6 +37,8 @@ type stubStartsClient struct {
 	acceptErr error
 	// fetchDelay is applied inside GetExecutionWorkflow.
 	fetchDelay time.Duration
+	// onFetch, when set, runs inside GetExecutionWorkflow.
+	onFetch func()
 
 	mu        sync.Mutex
 	declined  map[string]string
@@ -60,6 +63,9 @@ func (s *stubStartsClient) GetExecutionWorkflow(_ context.Context, req *executio
 
 	if s.fetchDelay > 0 {
 		time.Sleep(s.fetchDelay)
+	}
+	if s.onFetch != nil {
+		s.onFetch()
 	}
 	if s.workflowErr != nil {
 		return nil, s.workflowErr
@@ -113,6 +119,16 @@ type countingRunner struct {
 	mu      sync.Mutex
 	started []string
 	err     error
+	// existing are the executions that already run here; existsErr fails Exists.
+	existing  map[string]bool
+	existsErr error
+}
+
+func (r *countingRunner) Exists(_ context.Context, id string) (bool, error) {
+	if r.existsErr != nil {
+		return false, r.existsErr
+	}
+	return r.existing[id], nil
 }
 
 func (r *countingRunner) Execute(req executionworkertypes.ExecuteRequest) (*executionworkertypes.ExecuteResult, error) {
@@ -371,6 +387,53 @@ func TestExecuteResponse_DeclinesStartsInMaintenance(t *testing.T) {
 			assert.Equal(t, map[string]string{"exec-0": "maintenance", "exec-1": "maintenance"}, stub.declines())
 		})
 	}
+}
+
+// Requirement: a start the Control Plane sends again for an execution that already runs here (its
+// AcceptExecution failed) is not declined in maintenance: declining would fail a running execution.
+func TestExecuteResponse_LeavesRunningExecutionsInMaintenance(t *testing.T) {
+	stub := newStubStartsClient()
+	runner := &countingRunner{existing: map[string]bool{"exec-0": true}}
+	c := newStartsClient(stub, runner, 4)
+	WithMaintenance(maintenance.Static(maintenance.Drain))(c)
+
+	c.executeResponse(context.Background(), startsResponse(2))
+
+	assert.Empty(t, runner.startedIds())
+	assert.Equal(t, map[string]string{"exec-1": "maintenance"}, stub.declines(), "only the new execution is declined")
+}
+
+// Requirement: when the runner cannot tell whether the execution runs here, it declines nothing.
+func TestExecuteResponse_DeclinesNothingWhenExistenceIsUnknown(t *testing.T) {
+	stub := newStubStartsClient()
+	runner := &countingRunner{existsErr: errors.New("kubernetes unavailable")}
+	c := newStartsClient(stub, runner, 4)
+	WithMaintenance(maintenance.Static(maintenance.ReadOnly))(c)
+
+	c.executeResponse(context.Background(), startsResponse(1))
+
+	assert.Empty(t, runner.startedIds())
+	assert.Empty(t, stub.declines())
+}
+
+// switchingMode is a maintenance.State that the test changes during the workflow fetch.
+type switchingMode struct{ mode atomic.Int32 }
+
+func (s *switchingMode) Mode() maintenance.Mode { return maintenance.Mode(s.mode.Load()) }
+
+// Requirement: a runner that enters maintenance while the workflow is fetched starts nothing.
+func TestExecuteResponse_RechecksMaintenanceAfterTheWorkflowFetch(t *testing.T) {
+	state := &switchingMode{}
+	stub := newStubStartsClient()
+	stub.onFetch = func() { state.mode.Store(int32(maintenance.Drain)) }
+	runner := &countingRunner{}
+	c := newStartsClient(stub, runner, 4)
+	WithMaintenance(state)(c)
+
+	c.executeResponse(context.Background(), startsResponse(1))
+
+	assert.Empty(t, runner.startedIds(), "nothing starts after the mode changed")
+	assert.Equal(t, map[string]string{"exec-0": "maintenance"}, stub.declines())
 }
 
 func TestExecuteResponse_StartsWhenMaintenanceIsNone(t *testing.T) {

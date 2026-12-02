@@ -28,8 +28,9 @@ type stop struct {
 func (r *stopRecorder) Execute(executionworkertypes.ExecuteRequest) (*executionworkertypes.ExecuteResult, error) {
 	return nil, nil
 }
-func (r *stopRecorder) Pause(string) error  { return nil }
-func (r *stopRecorder) Resume(string) error { return nil }
+func (r *stopRecorder) Exists(context.Context, string) (bool, error) { return false, nil }
+func (r *stopRecorder) Pause(string) error                           { return nil }
+func (r *stopRecorder) Resume(string) error                          { return nil }
 func (r *stopRecorder) Abort(id, actor, reason string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()

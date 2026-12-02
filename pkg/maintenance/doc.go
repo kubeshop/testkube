@@ -24,7 +24,8 @@
 // # Propagation
 //
 // The agent reads the modes once at startup, then Watcher asks GetProContext again every
-// MAINTENANCE_POLL_INTERVAL (internal/config, default 15s). A failed refresh keeps the last known
+// MAINTENANCE_POLL_INTERVAL (internal/config, default 15s). An interval that is not positive falls
+// back to DefaultPollInterval rather than stopping the agent. A failed refresh keeps the last known
 // mode. A standalone agent, with no Control Plane, is always in none (Static).
 //
 // # Gates
@@ -34,8 +35,14 @@
 // (internal/cronjob/robfig), the trigger executor (pkg/triggers), the webhook listener
 // (pkg/event/kind/webhook), the workflow executor used by the API and the TestWorkflowExecution
 // controller (pkg/testworkflows/testworkflowexecutor, which returns ErrMaintenance), the GitOps
-// sync and the inventory push. A nil State means none, so code built without one behaves as
-// before.
+// sync, the SuperAgent migration (internal/sync.NewMaintenanceUpsertStore) and the inventory push.
+// A nil State means none, so code built without one behaves as before.
+//
+// A gate asks at every step that can outlive a mode change, not only once: the webhook listener
+// before each delivery attempt and before saving its result, the runner both before and after it
+// fetches the workflow of a start. The runner declines only a start it does not already run
+// (Runner.Exists), so a start the Control Plane sends again for a running execution is left to
+// finish.
 //
 // The CLI switches the modes: testkube update runner <name> --maintenance-mode <mode> for a
 // runner, and testkube set maintenance-mode <mode> for the Control Plane.

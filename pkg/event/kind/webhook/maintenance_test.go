@@ -95,3 +95,44 @@ func TestWebhookListener_NotifyCollectsInDrain(t *testing.T) {
 	r := l.Notify(testkube.Event{Type_: testkube.EventStartTestWorkflow, TestWorkflowExecution: exampleExecution()})
 	assert.Equal(t, "", r.Error())
 }
+
+// Requirement: the mode can change after Match; the first attempt is not sent in maintenance.
+func TestWebhookListener_NotifySendsNothingInMaintenance(t *testing.T) {
+	var calls atomic.Int32
+	svr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer svr.Close()
+
+	l := NewWebhookListener("l1", svr.URL, "", testEventTypes, "", "", nil, false, nil, nil,
+		listenerWithMetrics(v1.NewMetrics()),
+		ListenerWithMaintenance(maintenance.Static(maintenance.Drain)))
+
+	r := l.Notify(testkube.Event{Type_: testkube.EventStartTestWorkflow, TestWorkflowExecution: exampleExecution()})
+	assert.Equal(t, int32(0), calls.Load())
+	assert.Contains(t, r.Error(), "maintenance mode")
+}
+
+// Requirement: a retry stopped in drain records the subscriber's last response, not status 0.
+func TestWebhookListener_StoppedRetryKeepsTheLastStatus(t *testing.T) {
+	state := &switchingState{}
+	svr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		state.mode.Store(int32(maintenance.Drain))
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	defer svr.Close()
+
+	ctrl := gomock.NewController(t)
+	repo := cloudwebhook.NewMockWebhookRepository(ctrl)
+	repo.EXPECT().CollectExecutionResult(gomock.Any(), gomock.Any(), "l1", gomock.Any(), http.StatusBadGateway).Times(1)
+
+	l := NewWebhookListener("l1", svr.URL, "", testEventTypes, "", "", nil, false, nil, nil,
+		listenerWithMetrics(v1.NewMetrics()),
+		listenerWithWebhookResultsRepository(repo),
+		ListenerWithMaintenance(state))
+	l.sendRetryBaseDelay = time.Millisecond
+
+	r := l.Notify(testkube.Event{Type_: testkube.EventStartTestWorkflow, TestWorkflowExecution: exampleExecution()})
+	assert.Contains(t, r.Error(), "maintenance mode")
+}

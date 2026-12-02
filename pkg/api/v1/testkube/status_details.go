@@ -48,6 +48,7 @@ var statusDetailsTypes = map[string]StatusDetailsType{
 	string(StartReasonJobCreateFailed):   StatusDetailsTypeInitFailure,
 	string(StartReasonResourceFailed):    StatusDetailsTypeInitFailure,
 	string(StartReasonUnknown):           StatusDetailsTypeInitFailure,
+	string(StartReasonMaintenance):       StatusDetailsTypeInitFailure,
 	string(StopReasonAdmissionDenied):    StatusDetailsTypeInitFailure,
 	string(StopReasonConfigMissing):      StatusDetailsTypeInitFailure,
 	string(StopReasonUnschedulable):      StatusDetailsTypeInitFailure,

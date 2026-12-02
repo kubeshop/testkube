@@ -68,6 +68,7 @@ type runner interface {
 	Resume(executionId string) error
 	Abort(executionId string, actor string, reason string) error
 	Cancel(executionId string, actor string, reason string) error
+	Exists(ctx context.Context, executionId string) (bool, error)
 }
 
 type workflowStore interface {
@@ -422,14 +423,8 @@ func (c *Client) executeResponse(ctx context.Context, response *executionv1.GetE
 // to the runner, reporting the outcome back to the control plane.
 func (c *Client) startExecution(ctx context.Context, start *executionv1.ExecutionStart) {
 	// The Control Plane hands no starts to a runner in maintenance, but one dispatched just before
-	// the mode changed can still arrive. Decline it so it fails with a visible cause instead of
-	// being started on a runner that is being drained.
-	if err := maintenance.CheckNewWork(c.maintenance); err != nil {
-		c.logger.Warnw("Declining an execution because the runner is in maintenance mode.",
-			"executionId", start.GetExecutionId(),
-			"workflowName", start.GetWorkflowName(),
-			"mode", maintenance.Current(c.maintenance).String())
-		c.declineExecution(ctx, start, testkube.StartReasonMaintenance, err)
+	// the mode changed can still arrive.
+	if c.holdForMaintenance(ctx, start) {
 		return
 	}
 	// Execute with our own call timeout context to prevent stalling out.
@@ -468,6 +463,11 @@ func (c *Client) startExecution(ctx context.Context, start *executionv1.Executio
 			"error", err)
 		// Permanent by construction: the next poll would fail to parse it too.
 		c.declineExecution(ctx, start, testkube.StartReasonDefinitionInvalid, err)
+		return
+	}
+
+	// The mode can change while the workflow is fetched: check again right before starting.
+	if c.holdForMaintenance(ctx, start) {
 		return
 	}
 
@@ -533,6 +533,39 @@ func (c *Client) startExecution(ctx context.Context, start *executionv1.Executio
 			"executionId", start.GetExecutionId(),
 			"error", err)
 	}
+}
+
+// holdForMaintenance reports whether a start must not run because the runner is in maintenance.
+// A start can be the Control Plane sending again an execution that already runs here: runner.Execute
+// creates the Job before AcceptExecution, and a transient AcceptExecution failure leaves the Job
+// running. That execution is left alone to finish. Only a start this runner does not know is
+// declined, so it fails with a visible cause instead of starting on a runner that is being drained.
+func (c *Client) holdForMaintenance(ctx context.Context, start *executionv1.ExecutionStart) bool {
+	err := maintenance.CheckNewWork(c.maintenance)
+	if err == nil {
+		return false
+	}
+	log := c.logger.With(
+		"executionId", start.GetExecutionId(),
+		"workflowName", start.GetWorkflowName(),
+		"mode", maintenance.Current(c.maintenance).String())
+
+	existsCtx, cancel := context.WithTimeout(ctx, c.callTimeout)
+	exists, existsErr := c.runner.Exists(existsCtx, start.GetExecutionId())
+	cancel()
+	switch {
+	case existsErr != nil:
+		// Declining an execution that may be running would fail it; leave the start unanswered.
+		// The Control Plane sends it again once the maintenance ends.
+		log.Warnw("Not starting an execution in maintenance mode, and cannot tell whether it already runs here; leaving it for later.",
+			"error", existsErr)
+	case exists:
+		log.Infow("Not starting an execution in maintenance mode: it already runs here and is left to finish.")
+	default:
+		log.Warnw("Declining an execution because the runner is in maintenance mode.")
+		c.declineExecution(ctx, start, testkube.StartReasonMaintenance, err)
+	}
+	return true
 }
 
 // declineExecution reports to the control plane that this execution will not

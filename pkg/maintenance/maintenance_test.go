@@ -135,6 +135,22 @@ func TestWatcherRunStopsWithContext(t *testing.T) {
 	assert.NoError(t, <-done)
 }
 
+// Requirement: MAINTENANCE_POLL_INTERVAL=0s or a negative value must not crash the agent; the
+// watcher runs on the default interval instead.
+func TestWatcherRunWithNonPositiveInterval(t *testing.T) {
+	for _, interval := range []time.Duration{0, -time.Second} {
+		t.Run(interval.String(), func(t *testing.T) {
+			w := NewWatcher(&fakeSource{}, None, interval, zap.NewNop().Sugar())
+			assert.Equal(t, DefaultPollInterval, w.interval)
+			ctx, cancel := context.WithCancel(context.Background())
+			done := make(chan error)
+			go func() { done <- w.Run(ctx) }()
+			cancel()
+			assert.NoError(t, <-done)
+		})
+	}
+}
+
 type fakeProContextGetter struct {
 	res *cloud.ProContextResponse
 	md  metadata.MD
