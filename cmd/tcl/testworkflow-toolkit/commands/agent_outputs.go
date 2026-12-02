@@ -203,12 +203,16 @@ func checkAgentOutputNumber(schema testworkflowsv1.ParameterNumberSchema, number
 	return nil
 }
 
-// agentOutputFields returns the fields that the AI Agent gave. The fields from its tool come
-// first, because they are apart from the text. An older control plane gives none, and then the
-// fields come from the block in the answer.
-func agentOutputFields(fromTool, answer string) (map[string]json.RawMessage, error) {
-	if strings.TrimSpace(fromTool) == "" {
+// agentOutputFields returns the fields that the AI Agent gave. With the tool, the fields come
+// only from the tool. The prompt then asks for no block, so a block in the answer can only be
+// text that the AI Agent quoted from a tool or a file, and that text can come from an attacker.
+// An older control plane has no tool, and then the fields come from the block in the answer.
+func agentOutputFields(withTool bool, fromTool, answer string) (map[string]json.RawMessage, error) {
+	if !withTool {
 		return parseAgentOutputs(answer)
+	}
+	if strings.TrimSpace(fromTool) == "" {
+		return nil, errors.New("the AI Agent did not give the outputs with its tool")
 	}
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(fromTool), &fields); err != nil {

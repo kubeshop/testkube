@@ -303,7 +303,7 @@ func (s *agentStep) writeAnswer(turn *cloud.AgentTurn, outputs map[string]testwo
 	if len(outputs) == 0 {
 		return nil
 	}
-	fields, err := agentOutputFields(turn.GetOutputs(), answer)
+	fields, err := agentOutputFields(s.toolOutputs, turn.GetOutputs(), answer)
 	var values map[string]string
 	if err == nil {
 		values, err = resolveAgentOutputs(outputs, fields)

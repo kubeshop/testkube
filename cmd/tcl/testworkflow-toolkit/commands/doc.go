@@ -57,6 +57,9 @@
 //   - A control plane with the capability tw-agent-step-outputs gives the AI Agent a tool for the
 //     outputs. The command sends it the schemas, adds no contract to the prompt, and takes the
 //     fields that the turn returns. It checks them the same way, because it trusts no other check.
+//     It then reads no block from the answer: the prompt asks for none, so a block there can
+//     only be text that the AI Agent quoted from a tool, and that text can come from an
+//     attacker. A turn with no call of the tool gives no outputs.
 //   - An answer with no valid outputs fails the step. Then, and when the turn fails or the
 //     control plane refuses it, the command writes the default of each output that has one. A
 //     condition on an output that does not exist aborts the execution, and with a default it
@@ -67,7 +70,8 @@
 //     default looks the same as a value from the AI Agent.
 //   - The command fails before the first call for an output name that the init process does
 //     not read as a file, and for a default that its schema refuses. The processor refuses
-//     the same names when it processes the workflow.
+//     the same names when it processes the workflow, and also more than 32 outputs, and
+//     sensitive or format on an output, because neither has an effect on an output.
 //   - The processor gives an ID to each step, so each agent step has a results directory. When
 //     the step has no results directory, the command fails before it starts a turn.
 //   - The ID goes to the first stage of a step only, and the init process collects the outputs
