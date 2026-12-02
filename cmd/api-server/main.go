@@ -42,6 +42,7 @@ import (
 	cronjobtestworkflow "github.com/kubeshop/testkube/internal/cronjob/testworkflow"
 	inventorycontroller "github.com/kubeshop/testkube/internal/inventory/controller"
 	inventorygrpc "github.com/kubeshop/testkube/internal/inventory/grpc"
+	"github.com/kubeshop/testkube/internal/startuphealth"
 	syncagent "github.com/kubeshop/testkube/internal/sync"
 	synccontroller "github.com/kubeshop/testkube/internal/sync/controller"
 	syncgrpc "github.com/kubeshop/testkube/internal/sync/grpc"
@@ -196,6 +197,10 @@ func main() {
 		event.WithReconcileInterval(eventEmitterReconcileInterval),
 		event.WithLeaderElectionDisabled(cfg.LeaderElectionDisabled))
 
+	// Answer the startup probe while we wait for the Control Plane, otherwise the
+	// retries below just postpone the restart instead of preventing it.
+	stopStartupHealth := startuphealth.Start(cfg.APIServerPort)
+
 	// Connect to the Control Plane
 	var grpcConn *grpc.ClientConn
 	var controlPlane *controlplane.Server
@@ -216,15 +221,7 @@ func main() {
 	} else {
 		log.DefaultLogger.Infow("connecting to remote control plane...", "url", cfg.TestkubeProURL)
 		var err error
-		grpcConn, err = agentclient.NewGRPCConnectionWithTracing(
-			ctx,
-			cfg.TestkubeProTLSInsecure,
-			cfg.TestkubeProSkipVerify,
-			cfg.TestkubeProURL,
-			cfg.TestkubeProCAFile, //nolint
-			log.DefaultLogger,
-			cfg.TracingEnabled,
-		)
+		grpcConn, err = connectToRemoteControlPlane(ctx, cfg)
 		commons.ExitOnError("connecting to remote Control Plane", err)
 		log.DefaultLogger.Infow("connected to remote control plane successfully", "url", cfg.TestkubeProURL)
 	}
@@ -363,8 +360,21 @@ func main() {
 	envs := commons.GetEnvironmentVariables()
 
 	inspector := commons.CreateImageInspector(&cfg.ImageInspectorConfig, configmap.NewClientFor(clientset, cfg.TestkubeNamespace), secret.NewClientFor(clientset, cfg.TestkubeNamespace))
-	proContext, err := commons.ReadProContext(ctx, cfg, grpcClient)
-	commons.ExitOnError("cannot connect to control plane", err)
+	var proContext intconfig.ProContext
+	for {
+		proContext, err = commons.ReadProContext(ctx, cfg, grpcClient)
+		if err == nil {
+			break
+		}
+		log.DefaultLogger.Errorw("cannot fetch pro-context from Control Plane, retrying", "error", err)
+		timer := time.NewTimer(5 * time.Second)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			commons.ExitOnError("cannot connect to control plane", ctx.Err())
+		case <-timer.C:
+		}
+	}
 
 	gitopsNamespaces, err := intconfig.ParseGitOpsNamespaces(cfg.GitOpsNamespaces, cfg.TestkubeNamespace)
 	commons.ExitOnError("parsing GITOPS_NAMESPACES", err)
@@ -1131,6 +1141,9 @@ func main() {
 		log.DefaultLogger.Infow("Not configured to handle cronjobs")
 	}
 
+	// Release the port before the real server binds it.
+	stopStartupHealth()
+
 	g.Go(func() error {
 		log.DefaultLogger.Infow("http server starting...", "port", cfg.APIServerPort)
 		return httpServer.Run(ctx)
@@ -1171,6 +1184,36 @@ func main() {
 }
 
 const defaultLeaseCheckInterval = 5 * time.Second
+const remoteControlPlaneRetryDelay = 5 * time.Second
+
+func connectToRemoteControlPlane(ctx context.Context, cfg *intconfig.Config) (*grpc.ClientConn, error) {
+	for {
+		conn, err := agentclient.NewGRPCConnectionWithTracing(
+			ctx,
+			cfg.TestkubeProTLSInsecure,
+			cfg.TestkubeProSkipVerify,
+			cfg.TestkubeProURL,
+			cfg.TestkubeProCAFile, //nolint
+			log.DefaultLogger,
+			cfg.TracingEnabled,
+		)
+		if err == nil {
+			return conn, nil
+		}
+		log.DefaultLogger.Errorw("connecting to remote Control Plane failed, retrying",
+			"url", cfg.TestkubeProURL,
+			"error", err,
+			"retryIn", remoteControlPlaneRetryDelay,
+		)
+		timer := time.NewTimer(remoteControlPlaneRetryDelay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return nil, ctx.Err()
+		case <-timer.C:
+		}
+	}
+}
 
 // resolveLeaseCheckInterval validates the configured lease check interval. The lease
 // expires after leasebackend.DefaultMaxLeaseDuration, so checking/renewing less often

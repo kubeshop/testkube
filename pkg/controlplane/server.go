@@ -63,6 +63,11 @@ type Config struct {
 	Logger                           *zap.SugaredLogger
 	StorageBucket                    string
 	FeatureTestWorkflowsCloudStorage bool
+	// MaxConnectionAge recycles agent connections with GOAWAY so the load balancer
+	// chooses a replica again. Zero leaves connections alive indefinitely, which is
+	// gRPC's default.
+	MaxConnectionAge      time.Duration
+	MaxConnectionAgeGrace time.Duration
 
 	// DispatchBatchSize bounds how many executions one GetExecutionUpdates poll
 	// hands to the runner.
@@ -205,7 +210,12 @@ func (s *Server) Start(ctx context.Context, ln net.Listener) error {
 	}
 	opts = append(opts,
 		grpc.KeepaliveEnforcementPolicy(keepalive.EnforcementPolicy{PermitWithoutStream: true}),
-		grpc.KeepaliveParams(keepalive.ServerParameters{Time: client.GRPCKeepaliveTime, Timeout: client.GRPCKeepaliveTimeout}))
+		grpc.KeepaliveParams(keepalive.ServerParameters{
+			Time:                  client.GRPCKeepaliveTime,
+			Timeout:               client.GRPCKeepaliveTimeout,
+			MaxConnectionAge:      s.cfg.MaxConnectionAge,
+			MaxConnectionAgeGrace: s.cfg.MaxConnectionAgeGrace,
+		}))
 	grpcServer := grpc.NewServer(opts...)
 
 	cloud.RegisterTestKubeCloudAPIServer(grpcServer, s)
