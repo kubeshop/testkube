@@ -228,7 +228,7 @@ func checkAgentOutputNumber(schema testworkflowsv1.ParameterNumberSchema, number
 // agentOutputFields returns the fields that the AI Agent gave. With the tool, the fields come
 // only from the tool. The prompt then asks for no block, so a block in the answer can only be
 // text that the AI Agent quoted from a tool or a file, and that text can come from an attacker.
-// An older control plane has no tool, and then the fields come from the block in the answer.
+// With no tool, the fields come from the block in the answer.
 func agentOutputFields(withTool bool, fromTool, answer string) (map[string]json.RawMessage, error) {
 	if !withTool {
 		return parseAgentOutputs(answer)

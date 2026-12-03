@@ -25,11 +25,11 @@
 // command adds one line for the start and one for each tool call, and no line for the answer
 // file or for the outputs. A later step reads those through expressions. The command also
 // writes the file agent.json in the results directory of the step, with the session and the
-// name of the AI Agent. The init process reads
-// it for step.<id>.agent.session and step.<id>.agent.name. The command writes it when the
-// control plane first gives the session ID, so a failed turn has it too. The session is not a
-// step output: the outputs of all steps make one set of names for the workflow, so the session
-// of a second agent step would replace the first.
+// name of the AI Agent. The init process reads it for step.<id>.agent.session and
+// step.<id>.agent.name. The command writes it when the control plane first gives the session
+// ID, so a failed turn has it too. The session is not a step output: the outputs of all steps
+// make one set of names for the workflow, so the session of a second agent step would replace
+// the first.
 //
 //   - The processor gives the spec as base64 JSON, so the command resolves the expressions of
 //     the name and the prompt. It resolves them one time: an expression in the value of a step

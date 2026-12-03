@@ -17,6 +17,5 @@
 // of output name to parameter schema, and AgentTurn.outputs holds the values that the AI Agent
 // gave with its outputs tool, as a JSON object of output name to value. A control plane that has
 // the tool publishes the capability "tw-agent-step-outputs". The caller checks every value
-// against its own schemas, because the control plane does not. The control plane side of this
-// contract is testkube-cloud-api's internal/agentstep package.
+// against its own schemas, because the control plane does not.
 package cloud

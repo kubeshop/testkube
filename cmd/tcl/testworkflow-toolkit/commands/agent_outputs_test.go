@@ -193,7 +193,7 @@ func TestResolveAgentOutputs(t *testing.T) {
 		{
 			name:    "fails for a block that is not a JSON object",
 			answer:  outputsBlock(`verdict: go`),
-			wantErr: []string{"is not one JSON object"},
+			wantErr: []string{"the `testkube-outputs` block is not one JSON object"},
 		},
 		{
 			name:    "names each output that has no valid value",
