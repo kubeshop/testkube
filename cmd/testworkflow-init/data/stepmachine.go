@@ -113,8 +113,8 @@ const (
 	// its turn. The toolkit writes it, and step.<id>.agent.<key> reads it.
 	//
 	// The data is not a step output. The outputs of all steps make one set of names for the
-	// workflow, which a parent workflow reads, so a value that each agent step writes would take
-	// a name from the author and the last step would win.
+	// workflow, which a parent workflow reads. A value that each agent step writes would take a
+	// name from the author, and the value of the last step would replace the others.
 	StepAgentFile = "agent.json"
 	// StepAgentSession is the key of the session of the AI Agent that holds the turn.
 	StepAgentSession = "session"

@@ -338,7 +338,6 @@ func (s *agentStep) writeInfo(info map[string]string) error {
 	return nil
 }
 
-// writeOutputs writes one step output for each value.
 func (s *agentStep) writeOutputs(values map[string]string) error {
 	for name, value := range values {
 		if err := writeStepFile(filepath.Join(s.outputsDir, name), value); err != nil {
