@@ -97,8 +97,18 @@ func toInt(s interface{}) (int64, error) {
 	if v, ok := s.(int); ok {
 		return int64(v), nil
 	}
+	if v, ok := s.(float64); ok {
+		return int64(v), nil
+	}
 	if isNone(s) {
 		return 0, nil
+	}
+	// Whole numbers are parsed as they are. A float64 holds only 53 bits, so going
+	// through it rounded anything above 2^53, like a timestamp in nanoseconds.
+	if str, err := toString(s); err == nil {
+		if v, err := strconv.ParseInt(str, 10, 64); err == nil {
+			return v, nil
+		}
 	}
 	// Convert
 	v, err := toFloat(s)
