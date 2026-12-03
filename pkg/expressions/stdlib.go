@@ -279,6 +279,10 @@ var stdFunctions = map[string]StdFunction{
 			if err != nil {
 				return nil, fmt.Errorf(`"yaml" function had problem unmarshalling: %w`, err)
 			}
+			v, err = stringifyYAMLKeys(v)
+			if err != nil {
+				return nil, fmt.Errorf(`"yaml" function had problem reading the keys: %w`, err)
+			}
 			return NewValue(v), nil
 		}),
 	},
@@ -757,6 +761,50 @@ const (
 	intCastStdFn    = "int"
 	floatCastStdFn  = "float"
 )
+
+// stringifyYAMLKeys turns the maps with non-string keys, which YAML decodes for keys
+// like 200 or true, into maps with string keys. JSON can't encode the former, so the
+// value printed as null and tojson() failed on it.
+func stringifyYAMLKeys(v interface{}) (interface{}, error) {
+	switch t := v.(type) {
+	case map[string]interface{}:
+		for k := range t {
+			item, err := stringifyYAMLKeys(t[k])
+			if err != nil {
+				return nil, err
+			}
+			t[k] = item
+		}
+		return t, nil
+	case map[interface{}]interface{}:
+		res := make(map[string]interface{}, len(t))
+		for k := range t {
+			key, err := toString(k)
+			if err != nil {
+				return nil, err
+			}
+			if _, ok := res[key]; ok {
+				return nil, fmt.Errorf("duplicate key %q after converting the keys to strings", key)
+			}
+			item, err := stringifyYAMLKeys(t[k])
+			if err != nil {
+				return nil, err
+			}
+			res[key] = item
+		}
+		return res, nil
+	case []interface{}:
+		for i := range t {
+			item, err := stringifyYAMLKeys(t[i])
+			if err != nil {
+				return nil, err
+			}
+			t[i] = item
+		}
+		return t, nil
+	}
+	return v, nil
+}
 
 type MapEntry struct {
 	Key   string      `json:"key"`

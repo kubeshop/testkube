@@ -458,6 +458,14 @@ a:
 - b
 - v
 ")`).String())
+	// YAML allows keys that are not strings, like status codes. They come out as
+	// strings, so the value can still be printed, read and passed to tojson.
+	assert.Equal(t, `{"200":"ok","404":"missing"}`, MustCompile(`yaml("200: ok\n404: missing")`).String())
+	assert.Equal(t, `{"codes":[{"1.5":"x","true":"y"}]}`, MustCompile(`yaml("codes:\n- 1.5: x\n  true: y")`).String())
+	assert.Equal(t, `"ok"`, MustCompile(`at(yaml("200: ok"), "200")`).String())
+	assert.Equal(t, `"{\"200\":\"ok\"}"`, MustCompile(`tojson(yaml("200: ok"))`).String())
+	// Keys that end up the same as strings are rejected rather than one silently overwriting the other.
+	assert.ErrorContains(t, errOnly(Compile(`yaml("1: integer\n1.0: float")`)), "duplicate key")
 	assert.Equal(t, `["a",10,["a",4]]`, MustCompile(`list("a", 10, ["a", 4])`).String())
 	assert.Equal(t, `"a,10,a,4"`, MustCompile(`join(["a",10,["a",4]])`).String())
 	assert.Equal(t, `"a---10---a,4"`, MustCompile(`join(["a",10,["a",4]], "---")`).String())
