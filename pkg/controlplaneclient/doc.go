@@ -9,5 +9,6 @@
 // execution identity. It accepts no tenant or execution parameters. Each call retries
 // a transient error, and the request ID of the start call makes that retry return the
 // same turn. The client passes the declared outputs of the step and returns the values of the
-// outputs tool as they are, so the caller checks them (pkg/cloud describes the contract).
+// outputs tool and the files of the AI Agent as they are, so the caller checks them (pkg/cloud
+// describes the contract).
 package controlplaneclient
