@@ -34,6 +34,7 @@ import (
 	"github.com/kubeshop/testkube/pkg/expressions"
 	"github.com/kubeshop/testkube/pkg/grpcutils"
 	"github.com/kubeshop/testkube/pkg/tcl/expressionstcl"
+	"github.com/kubeshop/testkube/pkg/tcl/testworkflowstcl/agentfiles"
 	"github.com/kubeshop/testkube/pkg/tcl/testworkflowstcl/agentoutputs"
 )
 
@@ -109,7 +110,10 @@ type agentStep struct {
 	// outputsDir is the directory that the init process reads the step outputs from.
 	outputsDir string
 	// resultsDir is the results directory of the step. It is empty when the step has no ID.
-	resultsDir   string
+	resultsDir string
+	// workDir is the working directory of the step, where the step writes the files of the AI
+	// Agent. The artifacts of the step resolve their paths from the same directory.
+	workDir      string
 	pollInterval time.Duration
 	// lastText is the last text of the AI Agent that the step printed.
 	lastText string
@@ -167,6 +171,9 @@ func (s *agentStep) runTurn(ctx context.Context, spec testworkflowsv1.StepAgent)
 			AgentName:     spec.Name,
 			Prompt:        prompt,
 			OutputsSchema: schema,
+			// This toolkit writes the files of a completed turn. A control plane that does not
+			// know the field ignores it and returns no files.
+			AcceptsFiles: true,
 		})
 	})
 	if err != nil {
@@ -283,8 +290,9 @@ func (s *agentStep) printText(text string) {
 	}
 }
 
-// writeAnswer writes the file with the answer, and then the declared outputs. The file comes
-// first, so a person reads the answer also when its outputs are not valid.
+// writeAnswer writes the file with the answer, then the files of the AI Agent, and then the
+// declared outputs. The answer comes first, so a person reads it also when the files or the
+// outputs are not valid.
 func (s *agentStep) writeAnswer(turn *cloud.AgentTurn, outputs map[string]testworkflowsv1.ParameterSchema) error {
 	answer := plainText(turn.GetAnswer())
 	trimmed := strings.TrimSpace(answer)
@@ -300,6 +308,9 @@ func (s *agentStep) writeAnswer(turn *cloud.AgentTurn, outputs map[string]testwo
 	if trimmed != s.lastText {
 		s.printText(trimmed)
 	}
+	if err := s.writeFiles(turn.GetFiles()); err != nil {
+		return err
+	}
 	if len(outputs) == 0 {
 		return nil
 	}
@@ -312,6 +323,42 @@ func (s *agentStep) writeAnswer(turn *cloud.AgentTurn, outputs map[string]testwo
 		return fmt.Errorf("the answer of the AI Agent does not give the outputs of the step: %w", err)
 	}
 	return s.writeOutputs(values)
+}
+
+// writeFiles writes the files of the AI Agent to the working directory of the step. It checks
+// all files before it writes one, so a refused set of files leaves no file. It prints the name
+// of each file, because the author matches the names in the artifact paths of the step.
+func (s *agentStep) writeFiles(files []*cloud.AgentTurnFile) error {
+	if len(files) == 0 {
+		return nil
+	}
+	if err := agentfiles.Check(files); err != nil {
+		return fmt.Errorf("the AI Agent wrote files that the step cannot write: %w", err)
+	}
+	// The root keeps each write in the working directory, also when an earlier step made a
+	// symbolic link there.
+	root, err := os.OpenRoot(s.workDir)
+	if err != nil {
+		return fmt.Errorf("cannot open the working directory of the step: %w", err)
+	}
+	defer root.Close()
+	for _, file := range files {
+		name := filepath.FromSlash(file.GetName())
+		err := root.MkdirAll(filepath.Dir(name), 0o755)
+		if err == nil {
+			err = root.WriteFile(name, []byte(file.GetContent()), 0o644)
+		}
+		if errors.Is(err, fs.ErrPermission) {
+			// With no workingDir the step runs in the default directory of the container image,
+			// and the user of the step often cannot write there.
+			err = fmt.Errorf("%w. Set workingDir on the step to a directory that the step can write, such as /data", err)
+		}
+		if err != nil {
+			return fmt.Errorf("cannot write the file %q of the AI Agent: %w", file.GetName(), err)
+		}
+		s.printf("File: %s (%d bytes)\n", file.GetName(), len(file.GetContent()))
+	}
+	return nil
 }
 
 // removeTurnFiles removes the answer and the data of the turn of an earlier attempt. A retry of
@@ -403,6 +450,7 @@ func NewAgentCmd() *cobra.Command {
 				requestID:    uuid.NewString(),
 				stepRef:      config.Ref(),
 				outputsDir:   data.GetOutputsDir(),
+				workDir:      ".",
 				pollInterval: agentPollInterval,
 				toolOutputs:  capabilities.Enabled(env.GetCapabilities(), capabilities.CapabilityAgentStepOutputs),
 			}
