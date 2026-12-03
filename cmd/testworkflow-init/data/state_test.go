@@ -46,8 +46,6 @@ func TestState_SensitiveValuesSurviveReload(t *testing.T) {
 	assert.Contains(t, logs.String(), "token: *****")
 }
 
-// TestState_StepOutputsAreApartFromOutputs guards that the state keeps step outputs and the outputs of instructions in
-// two stores, so neither one reads or changes the other.
 func TestState_StepOutputsAreApartFromOutputs(t *testing.T) {
 	tests := []struct {
 		name  string
@@ -103,8 +101,6 @@ func TestState_StepOutputsAreApartFromOutputs(t *testing.T) {
 	}
 }
 
-// TestState_StepOutputsSurviveTheStateFile guards the next container of the pod, which reads the step outputs
-// of the earlier steps from the state file.
 func TestState_StepOutputsSurviveTheStateFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "state")
 	setupTestState(nil, "")

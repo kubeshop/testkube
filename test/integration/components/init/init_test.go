@@ -579,8 +579,7 @@ type TestState struct {
 	CurrentGroupIndex int
 	Steps             map[string]interface{}
 	Output            map[string]string
-	// StepOutputs holds the step outputs by step ID and then by name.
-	StepOutputs map[string]map[string]string
+	StepOutputs       map[string]map[string]string
 }
 
 func loadStateFromPath(t *testing.T, path string) TestState {
