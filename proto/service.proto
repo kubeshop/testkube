@@ -1178,6 +1178,9 @@ message StartAgentTurnRequest {
   // A control plane with the capability tw-agent-step-outputs gives the AI Agent a tool that
   // takes these outputs. Empty when the step declares none.
   string outputs_schema = 5;
+  // The step writes the files of a completed turn, so the control plane may give the AI Agent
+  // a tool that writes files.
+  bool accepts_files = 6;
 }
 
 message GetAgentTurnRequest {
@@ -1206,4 +1209,13 @@ message AgentTurn {
   // The outputs that the AI Agent gave with its tool: a JSON object of output name to value.
   // The step checks them against its schemas. Empty when the AI Agent gave none.
   string outputs = 8;
+  // The files that the AI Agent wrote; set for a completed turn.
+  repeated AgentTurnFile files = 9;
+}
+
+// AgentTurnFile is one file that the AI Agent wrote in a turn. The step writes it to its
+// working directory.
+message AgentTurnFile {
+  string name = 1;    // the path of the file, relative to the working directory, with "/"
+  string content = 2; // the text of the file
 }

@@ -9902,6 +9902,9 @@ type StartAgentTurnRequest struct {
 	// A control plane with the capability tw-agent-step-outputs gives the AI Agent a tool that
 	// takes these outputs. Empty when the step declares none.
 	OutputsSchema string `protobuf:"bytes,5,opt,name=outputs_schema,json=outputsSchema,proto3" json:"outputs_schema,omitempty"`
+	// The step writes the files of a completed turn, so the control plane may give the AI Agent
+	// a tool that writes files.
+	AcceptsFiles bool `protobuf:"varint,6,opt,name=accepts_files,json=acceptsFiles,proto3" json:"accepts_files,omitempty"`
 }
 
 func (x *StartAgentTurnRequest) Reset() {
@@ -9969,6 +9972,13 @@ func (x *StartAgentTurnRequest) GetOutputsSchema() string {
 		return x.OutputsSchema
 	}
 	return ""
+}
+
+func (x *StartAgentTurnRequest) GetAcceptsFiles() bool {
+	if x != nil {
+		return x.AcceptsFiles
+	}
+	return false
 }
 
 type GetAgentTurnRequest struct {
@@ -10151,6 +10161,8 @@ type AgentTurn struct {
 	// The outputs that the AI Agent gave with its tool: a JSON object of output name to value.
 	// The step checks them against its schemas. Empty when the AI Agent gave none.
 	Outputs string `protobuf:"bytes,8,opt,name=outputs,proto3" json:"outputs,omitempty"`
+	// The files that the AI Agent wrote; set for a completed turn.
+	Files []*AgentTurnFile `protobuf:"bytes,9,rep,name=files,proto3" json:"files,omitempty"`
 }
 
 func (x *AgentTurn) Reset() {
@@ -10237,6 +10249,70 @@ func (x *AgentTurn) GetSessionId() string {
 func (x *AgentTurn) GetOutputs() string {
 	if x != nil {
 		return x.Outputs
+	}
+	return ""
+}
+
+func (x *AgentTurn) GetFiles() []*AgentTurnFile {
+	if x != nil {
+		return x.Files
+	}
+	return nil
+}
+
+// AgentTurnFile is one file that the AI Agent wrote in a turn. The step writes it to its
+// working directory.
+type AgentTurnFile struct {
+	state         protoimpl.MessageState
+	sizeCache     protoimpl.SizeCache
+	unknownFields protoimpl.UnknownFields
+
+	Name    string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`       // the path of the file, relative to the working directory, with "/"
+	Content string `protobuf:"bytes,2,opt,name=content,proto3" json:"content,omitempty"` // the text of the file
+}
+
+func (x *AgentTurnFile) Reset() {
+	*x = AgentTurnFile{}
+	if protoimpl.UnsafeEnabled {
+		mi := &file_service_proto_msgTypes[164]
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		ms.StoreMessageInfo(mi)
+	}
+}
+
+func (x *AgentTurnFile) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AgentTurnFile) ProtoMessage() {}
+
+func (x *AgentTurnFile) ProtoReflect() protoreflect.Message {
+	mi := &file_service_proto_msgTypes[164]
+	if protoimpl.UnsafeEnabled && x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AgentTurnFile.ProtoReflect.Descriptor instead.
+func (*AgentTurnFile) Descriptor() ([]byte, []int) {
+	return file_service_proto_rawDescGZIP(), []int{164}
+}
+
+func (x *AgentTurnFile) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *AgentTurnFile) GetContent() string {
+	if x != nil {
+		return x.Content
 	}
 	return ""
 }
@@ -11384,7 +11460,7 @@ var file_service_proto_rawDesc = []byte{
 	0x03, 0x75, 0x72, 0x6c, 0x12, 0x1a, 0x0a, 0x08, 0x75, 0x73, 0x65, 0x72, 0x6e, 0x61, 0x6d, 0x65,
 	0x18, 0x02, 0x20, 0x01, 0x28, 0x09, 0x52, 0x08, 0x75, 0x73, 0x65, 0x72, 0x6e, 0x61, 0x6d, 0x65,
 	0x12, 0x14, 0x0a, 0x05, 0x74, 0x6f, 0x6b, 0x65, 0x6e, 0x18, 0x03, 0x20, 0x01, 0x28, 0x09, 0x52,
-	0x05, 0x74, 0x6f, 0x6b, 0x65, 0x6e, 0x22, 0xaf, 0x01, 0x0a, 0x15, 0x53, 0x74, 0x61, 0x72, 0x74,
+	0x05, 0x74, 0x6f, 0x6b, 0x65, 0x6e, 0x22, 0xd4, 0x01, 0x0a, 0x15, 0x53, 0x74, 0x61, 0x72, 0x74,
 	0x41, 0x67, 0x65, 0x6e, 0x74, 0x54, 0x75, 0x72, 0x6e, 0x52, 0x65, 0x71, 0x75, 0x65, 0x73, 0x74,
 	0x12, 0x1d, 0x0a, 0x0a, 0x72, 0x65, 0x71, 0x75, 0x65, 0x73, 0x74, 0x5f, 0x69, 0x64, 0x18, 0x01,
 	0x20, 0x01, 0x28, 0x09, 0x52, 0x09, 0x72, 0x65, 0x71, 0x75, 0x65, 0x73, 0x74, 0x49, 0x64, 0x12,
@@ -11395,37 +11471,46 @@ var file_service_proto_rawDesc = []byte{
 	0x6d, 0x70, 0x74, 0x18, 0x04, 0x20, 0x01, 0x28, 0x09, 0x52, 0x06, 0x70, 0x72, 0x6f, 0x6d, 0x70,
 	0x74, 0x12, 0x25, 0x0a, 0x0e, 0x6f, 0x75, 0x74, 0x70, 0x75, 0x74, 0x73, 0x5f, 0x73, 0x63, 0x68,
 	0x65, 0x6d, 0x61, 0x18, 0x05, 0x20, 0x01, 0x28, 0x09, 0x52, 0x0d, 0x6f, 0x75, 0x74, 0x70, 0x75,
-	0x74, 0x73, 0x53, 0x63, 0x68, 0x65, 0x6d, 0x61, 0x22, 0x44, 0x0a, 0x13, 0x47, 0x65, 0x74, 0x41,
-	0x67, 0x65, 0x6e, 0x74, 0x54, 0x75, 0x72, 0x6e, 0x52, 0x65, 0x71, 0x75, 0x65, 0x73, 0x74, 0x12,
-	0x17, 0x0a, 0x07, 0x74, 0x75, 0x72, 0x6e, 0x5f, 0x69, 0x64, 0x18, 0x01, 0x20, 0x01, 0x28, 0x09,
-	0x52, 0x06, 0x74, 0x75, 0x72, 0x6e, 0x49, 0x64, 0x12, 0x14, 0x0a, 0x05, 0x61, 0x66, 0x74, 0x65,
-	0x72, 0x18, 0x02, 0x20, 0x01, 0x28, 0x0d, 0x52, 0x05, 0x61, 0x66, 0x74, 0x65, 0x72, 0x22, 0x31,
-	0x0a, 0x16, 0x43, 0x61, 0x6e, 0x63, 0x65, 0x6c, 0x41, 0x67, 0x65, 0x6e, 0x74, 0x54, 0x75, 0x72,
-	0x6e, 0x52, 0x65, 0x71, 0x75, 0x65, 0x73, 0x74, 0x12, 0x17, 0x0a, 0x07, 0x74, 0x75, 0x72, 0x6e,
-	0x5f, 0x69, 0x64, 0x18, 0x01, 0x20, 0x01, 0x28, 0x09, 0x52, 0x06, 0x74, 0x75, 0x72, 0x6e, 0x49,
-	0x64, 0x22, 0x67, 0x0a, 0x0e, 0x41, 0x67, 0x65, 0x6e, 0x74, 0x54, 0x75, 0x72, 0x6e, 0x45, 0x76,
-	0x65, 0x6e, 0x74, 0x12, 0x2d, 0x0a, 0x04, 0x6b, 0x69, 0x6e, 0x64, 0x18, 0x01, 0x20, 0x01, 0x28,
-	0x0e, 0x32, 0x19, 0x2e, 0x63, 0x6c, 0x6f, 0x75, 0x64, 0x2e, 0x41, 0x67, 0x65, 0x6e, 0x74, 0x54,
-	0x75, 0x72, 0x6e, 0x45, 0x76, 0x65, 0x6e, 0x74, 0x4b, 0x69, 0x6e, 0x64, 0x52, 0x04, 0x6b, 0x69,
-	0x6e, 0x64, 0x12, 0x12, 0x0a, 0x04, 0x74, 0x65, 0x78, 0x74, 0x18, 0x02, 0x20, 0x01, 0x28, 0x09,
-	0x52, 0x04, 0x74, 0x65, 0x78, 0x74, 0x12, 0x12, 0x0a, 0x04, 0x74, 0x6f, 0x6f, 0x6c, 0x18, 0x03,
-	0x20, 0x01, 0x28, 0x09, 0x52, 0x04, 0x74, 0x6f, 0x6f, 0x6c, 0x22, 0xf6, 0x01, 0x0a, 0x09, 0x41,
-	0x67, 0x65, 0x6e, 0x74, 0x54, 0x75, 0x72, 0x6e, 0x12, 0x0e, 0x0a, 0x02, 0x69, 0x64, 0x18, 0x01,
-	0x20, 0x01, 0x28, 0x09, 0x52, 0x02, 0x69, 0x64, 0x12, 0x2b, 0x0a, 0x05, 0x73, 0x74, 0x61, 0x74,
-	0x65, 0x18, 0x02, 0x20, 0x01, 0x28, 0x0e, 0x32, 0x15, 0x2e, 0x63, 0x6c, 0x6f, 0x75, 0x64, 0x2e,
-	0x41, 0x67, 0x65, 0x6e, 0x74, 0x54, 0x75, 0x72, 0x6e, 0x53, 0x74, 0x61, 0x74, 0x65, 0x52, 0x05,
-	0x73, 0x74, 0x61, 0x74, 0x65, 0x12, 0x18, 0x0a, 0x07, 0x6d, 0x65, 0x73, 0x73, 0x61, 0x67, 0x65,
-	0x18, 0x03, 0x20, 0x01, 0x28, 0x09, 0x52, 0x07, 0x6d, 0x65, 0x73, 0x73, 0x61, 0x67, 0x65, 0x12,
-	0x2d, 0x0a, 0x06, 0x65, 0x76, 0x65, 0x6e, 0x74, 0x73, 0x18, 0x04, 0x20, 0x03, 0x28, 0x0b, 0x32,
-	0x15, 0x2e, 0x63, 0x6c, 0x6f, 0x75, 0x64, 0x2e, 0x41, 0x67, 0x65, 0x6e, 0x74, 0x54, 0x75, 0x72,
-	0x6e, 0x45, 0x76, 0x65, 0x6e, 0x74, 0x52, 0x06, 0x65, 0x76, 0x65, 0x6e, 0x74, 0x73, 0x12, 0x12,
-	0x0a, 0x04, 0x6e, 0x65, 0x78, 0x74, 0x18, 0x05, 0x20, 0x01, 0x28, 0x0d, 0x52, 0x04, 0x6e, 0x65,
-	0x78, 0x74, 0x12, 0x16, 0x0a, 0x06, 0x61, 0x6e, 0x73, 0x77, 0x65, 0x72, 0x18, 0x06, 0x20, 0x01,
-	0x28, 0x09, 0x52, 0x06, 0x61, 0x6e, 0x73, 0x77, 0x65, 0x72, 0x12, 0x1d, 0x0a, 0x0a, 0x73, 0x65,
-	0x73, 0x73, 0x69, 0x6f, 0x6e, 0x5f, 0x69, 0x64, 0x18, 0x07, 0x20, 0x01, 0x28, 0x09, 0x52, 0x09,
-	0x73, 0x65, 0x73, 0x73, 0x69, 0x6f, 0x6e, 0x49, 0x64, 0x12, 0x18, 0x0a, 0x07, 0x6f, 0x75, 0x74,
-	0x70, 0x75, 0x74, 0x73, 0x18, 0x08, 0x20, 0x01, 0x28, 0x09, 0x52, 0x07, 0x6f, 0x75, 0x74, 0x70,
-	0x75, 0x74, 0x73, 0x2a, 0x48, 0x0a, 0x15, 0x4c, 0x6f, 0x67, 0x73, 0x53, 0x74, 0x72, 0x65, 0x61,
+	0x74, 0x73, 0x53, 0x63, 0x68, 0x65, 0x6d, 0x61, 0x12, 0x23, 0x0a, 0x0d, 0x61, 0x63, 0x63, 0x65,
+	0x70, 0x74, 0x73, 0x5f, 0x66, 0x69, 0x6c, 0x65, 0x73, 0x18, 0x06, 0x20, 0x01, 0x28, 0x08, 0x52,
+	0x0c, 0x61, 0x63, 0x63, 0x65, 0x70, 0x74, 0x73, 0x46, 0x69, 0x6c, 0x65, 0x73, 0x22, 0x44, 0x0a,
+	0x13, 0x47, 0x65, 0x74, 0x41, 0x67, 0x65, 0x6e, 0x74, 0x54, 0x75, 0x72, 0x6e, 0x52, 0x65, 0x71,
+	0x75, 0x65, 0x73, 0x74, 0x12, 0x17, 0x0a, 0x07, 0x74, 0x75, 0x72, 0x6e, 0x5f, 0x69, 0x64, 0x18,
+	0x01, 0x20, 0x01, 0x28, 0x09, 0x52, 0x06, 0x74, 0x75, 0x72, 0x6e, 0x49, 0x64, 0x12, 0x14, 0x0a,
+	0x05, 0x61, 0x66, 0x74, 0x65, 0x72, 0x18, 0x02, 0x20, 0x01, 0x28, 0x0d, 0x52, 0x05, 0x61, 0x66,
+	0x74, 0x65, 0x72, 0x22, 0x31, 0x0a, 0x16, 0x43, 0x61, 0x6e, 0x63, 0x65, 0x6c, 0x41, 0x67, 0x65,
+	0x6e, 0x74, 0x54, 0x75, 0x72, 0x6e, 0x52, 0x65, 0x71, 0x75, 0x65, 0x73, 0x74, 0x12, 0x17, 0x0a,
+	0x07, 0x74, 0x75, 0x72, 0x6e, 0x5f, 0x69, 0x64, 0x18, 0x01, 0x20, 0x01, 0x28, 0x09, 0x52, 0x06,
+	0x74, 0x75, 0x72, 0x6e, 0x49, 0x64, 0x22, 0x67, 0x0a, 0x0e, 0x41, 0x67, 0x65, 0x6e, 0x74, 0x54,
+	0x75, 0x72, 0x6e, 0x45, 0x76, 0x65, 0x6e, 0x74, 0x12, 0x2d, 0x0a, 0x04, 0x6b, 0x69, 0x6e, 0x64,
+	0x18, 0x01, 0x20, 0x01, 0x28, 0x0e, 0x32, 0x19, 0x2e, 0x63, 0x6c, 0x6f, 0x75, 0x64, 0x2e, 0x41,
+	0x67, 0x65, 0x6e, 0x74, 0x54, 0x75, 0x72, 0x6e, 0x45, 0x76, 0x65, 0x6e, 0x74, 0x4b, 0x69, 0x6e,
+	0x64, 0x52, 0x04, 0x6b, 0x69, 0x6e, 0x64, 0x12, 0x12, 0x0a, 0x04, 0x74, 0x65, 0x78, 0x74, 0x18,
+	0x02, 0x20, 0x01, 0x28, 0x09, 0x52, 0x04, 0x74, 0x65, 0x78, 0x74, 0x12, 0x12, 0x0a, 0x04, 0x74,
+	0x6f, 0x6f, 0x6c, 0x18, 0x03, 0x20, 0x01, 0x28, 0x09, 0x52, 0x04, 0x74, 0x6f, 0x6f, 0x6c, 0x22,
+	0xa2, 0x02, 0x0a, 0x09, 0x41, 0x67, 0x65, 0x6e, 0x74, 0x54, 0x75, 0x72, 0x6e, 0x12, 0x0e, 0x0a,
+	0x02, 0x69, 0x64, 0x18, 0x01, 0x20, 0x01, 0x28, 0x09, 0x52, 0x02, 0x69, 0x64, 0x12, 0x2b, 0x0a,
+	0x05, 0x73, 0x74, 0x61, 0x74, 0x65, 0x18, 0x02, 0x20, 0x01, 0x28, 0x0e, 0x32, 0x15, 0x2e, 0x63,
+	0x6c, 0x6f, 0x75, 0x64, 0x2e, 0x41, 0x67, 0x65, 0x6e, 0x74, 0x54, 0x75, 0x72, 0x6e, 0x53, 0x74,
+	0x61, 0x74, 0x65, 0x52, 0x05, 0x73, 0x74, 0x61, 0x74, 0x65, 0x12, 0x18, 0x0a, 0x07, 0x6d, 0x65,
+	0x73, 0x73, 0x61, 0x67, 0x65, 0x18, 0x03, 0x20, 0x01, 0x28, 0x09, 0x52, 0x07, 0x6d, 0x65, 0x73,
+	0x73, 0x61, 0x67, 0x65, 0x12, 0x2d, 0x0a, 0x06, 0x65, 0x76, 0x65, 0x6e, 0x74, 0x73, 0x18, 0x04,
+	0x20, 0x03, 0x28, 0x0b, 0x32, 0x15, 0x2e, 0x63, 0x6c, 0x6f, 0x75, 0x64, 0x2e, 0x41, 0x67, 0x65,
+	0x6e, 0x74, 0x54, 0x75, 0x72, 0x6e, 0x45, 0x76, 0x65, 0x6e, 0x74, 0x52, 0x06, 0x65, 0x76, 0x65,
+	0x6e, 0x74, 0x73, 0x12, 0x12, 0x0a, 0x04, 0x6e, 0x65, 0x78, 0x74, 0x18, 0x05, 0x20, 0x01, 0x28,
+	0x0d, 0x52, 0x04, 0x6e, 0x65, 0x78, 0x74, 0x12, 0x16, 0x0a, 0x06, 0x61, 0x6e, 0x73, 0x77, 0x65,
+	0x72, 0x18, 0x06, 0x20, 0x01, 0x28, 0x09, 0x52, 0x06, 0x61, 0x6e, 0x73, 0x77, 0x65, 0x72, 0x12,
+	0x1d, 0x0a, 0x0a, 0x73, 0x65, 0x73, 0x73, 0x69, 0x6f, 0x6e, 0x5f, 0x69, 0x64, 0x18, 0x07, 0x20,
+	0x01, 0x28, 0x09, 0x52, 0x09, 0x73, 0x65, 0x73, 0x73, 0x69, 0x6f, 0x6e, 0x49, 0x64, 0x12, 0x18,
+	0x0a, 0x07, 0x6f, 0x75, 0x74, 0x70, 0x75, 0x74, 0x73, 0x18, 0x08, 0x20, 0x01, 0x28, 0x09, 0x52,
+	0x07, 0x6f, 0x75, 0x74, 0x70, 0x75, 0x74, 0x73, 0x12, 0x2a, 0x0a, 0x05, 0x66, 0x69, 0x6c, 0x65,
+	0x73, 0x18, 0x09, 0x20, 0x03, 0x28, 0x0b, 0x32, 0x14, 0x2e, 0x63, 0x6c, 0x6f, 0x75, 0x64, 0x2e,
+	0x41, 0x67, 0x65, 0x6e, 0x74, 0x54, 0x75, 0x72, 0x6e, 0x46, 0x69, 0x6c, 0x65, 0x52, 0x05, 0x66,
+	0x69, 0x6c, 0x65, 0x73, 0x22, 0x3d, 0x0a, 0x0d, 0x41, 0x67, 0x65, 0x6e, 0x74, 0x54, 0x75, 0x72,
+	0x6e, 0x46, 0x69, 0x6c, 0x65, 0x12, 0x12, 0x0a, 0x04, 0x6e, 0x61, 0x6d, 0x65, 0x18, 0x01, 0x20,
+	0x01, 0x28, 0x09, 0x52, 0x04, 0x6e, 0x61, 0x6d, 0x65, 0x12, 0x18, 0x0a, 0x07, 0x63, 0x6f, 0x6e,
+	0x74, 0x65, 0x6e, 0x74, 0x18, 0x02, 0x20, 0x01, 0x28, 0x09, 0x52, 0x07, 0x63, 0x6f, 0x6e, 0x74,
+	0x65, 0x6e, 0x74, 0x2a, 0x48, 0x0a, 0x15, 0x4c, 0x6f, 0x67, 0x73, 0x53, 0x74, 0x72, 0x65, 0x61,
 	0x6d, 0x52, 0x65, 0x71, 0x75, 0x65, 0x73, 0x74, 0x54, 0x79, 0x70, 0x65, 0x12, 0x16, 0x0a, 0x12,
 	0x53, 0x54, 0x52, 0x45, 0x41, 0x4d, 0x5f, 0x4c, 0x4f, 0x47, 0x5f, 0x4d, 0x45, 0x53, 0x53, 0x41,
 	0x47, 0x45, 0x10, 0x00, 0x12, 0x17, 0x0a, 0x13, 0x53, 0x54, 0x52, 0x45, 0x41, 0x4d, 0x5f, 0x48,
@@ -11996,7 +12081,7 @@ func file_service_proto_rawDescGZIP() []byte {
 }
 
 var file_service_proto_enumTypes = make([]protoimpl.EnumInfo, 13)
-var file_service_proto_msgTypes = make([]protoimpl.MessageInfo, 187)
+var file_service_proto_msgTypes = make([]protoimpl.MessageInfo, 188)
 var file_service_proto_goTypes = []interface{}{
 	(LogsStreamRequestType)(0),                            // 0: cloud.LogsStreamRequestType
 	(TestWorkflowNotificationsRequestType)(0),             // 1: cloud.TestWorkflowNotificationsRequestType
@@ -12175,63 +12260,64 @@ var file_service_proto_goTypes = []interface{}{
 	(*CancelAgentTurnRequest)(nil),                        // 174: cloud.CancelAgentTurnRequest
 	(*AgentTurnEvent)(nil),                                // 175: cloud.AgentTurnEvent
 	(*AgentTurn)(nil),                                     // 176: cloud.AgentTurn
-	nil,                                                   // 177: cloud.ExecuteRequest.HeadersEntry
-	nil,                                                   // 178: cloud.ProContextAgent.LabelsEntry
-	nil,                                                   // 179: cloud.ExecuteResponse.HeadersEntry
-	nil,                                                   // 180: cloud.ScheduleResourceSelector.LabelsEntry
-	nil,                                                   // 181: cloud.TestWorkflowRuntime.EnvVarsEntry
-	nil,                                                   // 182: cloud.ScheduleExecution.ConfigEntry
-	nil,                                                   // 183: cloud.ScheduleExecution.TagsEntry
-	nil,                                                   // 184: cloud.ExecutionTarget.MatchEntry
-	nil,                                                   // 185: cloud.ExecutionTarget.NotEntry
-	nil,                                                   // 186: cloud.ScheduleRequest.TagsEntry
-	nil,                                                   // 187: cloud.RegisterRequest.LabelsEntry
-	nil,                                                   // 188: cloud.UpdateAgentCapabilitiesOnStartupRequest.LabelsEntry
-	nil,                                                   // 189: cloud.SaveExecutionCachePresignedResponse.RequiredHeadersEntry
-	nil,                                                   // 190: cloud.ListTestWorkflowsRequest.LabelsEntry
-	nil,                                                   // 191: cloud.DeleteTestWorkflowsByLabelsRequest.LabelsEntry
-	nil,                                                   // 192: cloud.ListTestWorkflowTemplatesRequest.LabelsEntry
-	nil,                                                   // 193: cloud.DeleteTestWorkflowTemplatesByLabelsRequest.LabelsEntry
-	nil,                                                   // 194: cloud.ListTestTriggersRequest.LabelsEntry
-	nil,                                                   // 195: cloud.ListWorkflowTriggersRequest.LabelsEntry
-	nil,                                                   // 196: cloud.ListWebhooksRequest.LabelsEntry
-	nil,                                                   // 197: cloud.ListWebhooksV2Request.LabelsEntry
-	nil,                                                   // 198: cloud.ListWebhooksV2Request.TargetSelectorEntry
-	nil,                                                   // 199: cloud.DeleteWebhooksByLabelsRequest.LabelsEntry
-	(*structpb.Struct)(nil),                               // 200: google.protobuf.Struct
-	(*timestamppb.Timestamp)(nil),                         // 201: google.protobuf.Timestamp
-	(*emptypb.Empty)(nil),                                 // 202: google.protobuf.Empty
+	(*AgentTurnFile)(nil),                                 // 177: cloud.AgentTurnFile
+	nil,                                                   // 178: cloud.ExecuteRequest.HeadersEntry
+	nil,                                                   // 179: cloud.ProContextAgent.LabelsEntry
+	nil,                                                   // 180: cloud.ExecuteResponse.HeadersEntry
+	nil,                                                   // 181: cloud.ScheduleResourceSelector.LabelsEntry
+	nil,                                                   // 182: cloud.TestWorkflowRuntime.EnvVarsEntry
+	nil,                                                   // 183: cloud.ScheduleExecution.ConfigEntry
+	nil,                                                   // 184: cloud.ScheduleExecution.TagsEntry
+	nil,                                                   // 185: cloud.ExecutionTarget.MatchEntry
+	nil,                                                   // 186: cloud.ExecutionTarget.NotEntry
+	nil,                                                   // 187: cloud.ScheduleRequest.TagsEntry
+	nil,                                                   // 188: cloud.RegisterRequest.LabelsEntry
+	nil,                                                   // 189: cloud.UpdateAgentCapabilitiesOnStartupRequest.LabelsEntry
+	nil,                                                   // 190: cloud.SaveExecutionCachePresignedResponse.RequiredHeadersEntry
+	nil,                                                   // 191: cloud.ListTestWorkflowsRequest.LabelsEntry
+	nil,                                                   // 192: cloud.DeleteTestWorkflowsByLabelsRequest.LabelsEntry
+	nil,                                                   // 193: cloud.ListTestWorkflowTemplatesRequest.LabelsEntry
+	nil,                                                   // 194: cloud.DeleteTestWorkflowTemplatesByLabelsRequest.LabelsEntry
+	nil,                                                   // 195: cloud.ListTestTriggersRequest.LabelsEntry
+	nil,                                                   // 196: cloud.ListWorkflowTriggersRequest.LabelsEntry
+	nil,                                                   // 197: cloud.ListWebhooksRequest.LabelsEntry
+	nil,                                                   // 198: cloud.ListWebhooksV2Request.LabelsEntry
+	nil,                                                   // 199: cloud.ListWebhooksV2Request.TargetSelectorEntry
+	nil,                                                   // 200: cloud.DeleteWebhooksByLabelsRequest.LabelsEntry
+	(*structpb.Struct)(nil),                               // 201: google.protobuf.Struct
+	(*timestamppb.Timestamp)(nil),                         // 202: google.protobuf.Timestamp
+	(*emptypb.Empty)(nil),                                 // 203: google.protobuf.Empty
 }
 var file_service_proto_depIdxs = []int32{
 	0,   // 0: cloud.LogsStreamRequest.request_type:type_name -> cloud.LogsStreamRequestType
-	200, // 1: cloud.CommandRequest.payload:type_name -> google.protobuf.Struct
-	177, // 2: cloud.ExecuteRequest.headers:type_name -> cloud.ExecuteRequest.HeadersEntry
+	201, // 1: cloud.CommandRequest.payload:type_name -> google.protobuf.Struct
+	178, // 2: cloud.ExecuteRequest.headers:type_name -> cloud.ExecuteRequest.HeadersEntry
 	1,   // 3: cloud.TestWorkflowNotificationsRequest.request_type:type_name -> cloud.TestWorkflowNotificationsRequestType
 	2,   // 4: cloud.TestWorkflowNotificationsResponse.type:type_name -> cloud.TestWorkflowNotificationType
-	178, // 5: cloud.ProContextAgent.labels:type_name -> cloud.ProContextAgent.LabelsEntry
+	179, // 5: cloud.ProContextAgent.labels:type_name -> cloud.ProContextAgent.LabelsEntry
 	20,  // 6: cloud.ProContextAgent.environments:type_name -> cloud.ProContextEnvironment
 	23,  // 7: cloud.ProContextResponse.capabilities:type_name -> cloud.Capability
 	3,   // 8: cloud.ProContextResponse.mode:type_name -> cloud.TestkubeMode
 	4,   // 9: cloud.ProContextResponse.status:type_name -> cloud.PlanStatus
 	21,  // 10: cloud.ProContextResponse.agent:type_name -> cloud.ProContextAgent
-	179, // 11: cloud.ExecuteResponse.headers:type_name -> cloud.ExecuteResponse.HeadersEntry
+	180, // 11: cloud.ExecuteResponse.headers:type_name -> cloud.ExecuteResponse.HeadersEntry
 	5,   // 12: cloud.WebsocketData.opcode:type_name -> cloud.Opcode
 	1,   // 13: cloud.TestWorkflowServiceNotificationsRequest.request_type:type_name -> cloud.TestWorkflowNotificationsRequestType
 	2,   // 14: cloud.TestWorkflowServiceNotificationsResponse.type:type_name -> cloud.TestWorkflowNotificationType
 	1,   // 15: cloud.TestWorkflowParallelStepNotificationsRequest.request_type:type_name -> cloud.TestWorkflowNotificationsRequestType
 	2,   // 16: cloud.TestWorkflowParallelStepNotificationsResponse.type:type_name -> cloud.TestWorkflowNotificationType
-	180, // 17: cloud.ScheduleResourceSelector.labels:type_name -> cloud.ScheduleResourceSelector.LabelsEntry
-	181, // 18: cloud.TestWorkflowRuntime.env_vars:type_name -> cloud.TestWorkflowRuntime.EnvVarsEntry
+	181, // 17: cloud.ScheduleResourceSelector.labels:type_name -> cloud.ScheduleResourceSelector.LabelsEntry
+	182, // 18: cloud.TestWorkflowRuntime.env_vars:type_name -> cloud.TestWorkflowRuntime.EnvVarsEntry
 	33,  // 19: cloud.ScheduleExecution.selector:type_name -> cloud.ScheduleResourceSelector
-	182, // 20: cloud.ScheduleExecution.config:type_name -> cloud.ScheduleExecution.ConfigEntry
-	183, // 21: cloud.ScheduleExecution.tags:type_name -> cloud.ScheduleExecution.TagsEntry
+	183, // 20: cloud.ScheduleExecution.config:type_name -> cloud.ScheduleExecution.ConfigEntry
+	184, // 21: cloud.ScheduleExecution.tags:type_name -> cloud.ScheduleExecution.TagsEntry
 	37,  // 22: cloud.ScheduleExecution.targets:type_name -> cloud.ExecutionTarget
 	34,  // 23: cloud.ScheduleExecution.runtime:type_name -> cloud.TestWorkflowRuntime
-	184, // 24: cloud.ExecutionTarget.match:type_name -> cloud.ExecutionTarget.MatchEntry
-	185, // 25: cloud.ExecutionTarget.not:type_name -> cloud.ExecutionTarget.NotEntry
+	185, // 24: cloud.ExecutionTarget.match:type_name -> cloud.ExecutionTarget.MatchEntry
+	186, // 25: cloud.ExecutionTarget.not:type_name -> cloud.ExecutionTarget.NotEntry
 	6,   // 26: cloud.RunningContext.type:type_name -> cloud.RunningContextType
 	35,  // 27: cloud.ScheduleRequest.executions:type_name -> cloud.ScheduleExecution
-	186, // 28: cloud.ScheduleRequest.tags:type_name -> cloud.ScheduleRequest.TagsEntry
+	187, // 28: cloud.ScheduleRequest.tags:type_name -> cloud.ScheduleRequest.TagsEntry
 	38,  // 29: cloud.ScheduleRequest.running_context:type_name -> cloud.RunningContext
 	39,  // 30: cloud.ScheduleRequest.user:type_name -> cloud.UserSignature
 	40,  // 31: cloud.ScheduleRequest.silent_mode:type_name -> cloud.SilentMode
@@ -12239,9 +12325,9 @@ var file_service_proto_depIdxs = []int32{
 	46,  // 33: cloud.EventStreamData.event:type_name -> cloud.Event
 	43,  // 34: cloud.Event.resource:type_name -> cloud.EventResource
 	7,   // 35: cloud.RegisterRequest.capabilities:type_name -> cloud.AgentCapability
-	187, // 36: cloud.RegisterRequest.labels:type_name -> cloud.RegisterRequest.LabelsEntry
+	188, // 36: cloud.RegisterRequest.labels:type_name -> cloud.RegisterRequest.LabelsEntry
 	7,   // 37: cloud.UpdateAgentCapabilitiesOnStartupRequest.capabilities:type_name -> cloud.AgentCapability
-	188, // 38: cloud.UpdateAgentCapabilitiesOnStartupRequest.labels:type_name -> cloud.UpdateAgentCapabilitiesOnStartupRequest.LabelsEntry
+	189, // 38: cloud.UpdateAgentCapabilitiesOnStartupRequest.labels:type_name -> cloud.UpdateAgentCapabilitiesOnStartupRequest.LabelsEntry
 	7,   // 39: cloud.UpdateAgentCapabilitiesOnStartupResponse.capabilities:type_name -> cloud.AgentCapability
 	34,  // 40: cloud.RunnerStartRequest.runtime:type_name -> cloud.TestWorkflowRuntime
 	8,   // 41: cloud.RunnerRequest.type:type_name -> cloud.RunnerRequestType
@@ -12253,192 +12339,193 @@ var file_service_proto_depIdxs = []int32{
 	75,  // 47: cloud.ListExecutionArtifactsPresignedResponse.artifacts:type_name -> cloud.ExecutionArtifactRef
 	9,   // 48: cloud.GetExecutionCachePresignedRequest.scope:type_name -> cloud.ExecutionCacheScope
 	9,   // 49: cloud.SaveExecutionCachePresignedRequest.scope:type_name -> cloud.ExecutionCacheScope
-	189, // 50: cloud.SaveExecutionCachePresignedResponse.required_headers:type_name -> cloud.SaveExecutionCachePresignedResponse.RequiredHeadersEntry
-	190, // 51: cloud.ListTestWorkflowsRequest.labels:type_name -> cloud.ListTestWorkflowsRequest.LabelsEntry
+	190, // 50: cloud.SaveExecutionCachePresignedResponse.required_headers:type_name -> cloud.SaveExecutionCachePresignedResponse.RequiredHeadersEntry
+	191, // 51: cloud.ListTestWorkflowsRequest.labels:type_name -> cloud.ListTestWorkflowsRequest.LabelsEntry
 	87,  // 52: cloud.ListTestWorkflowLabelsResponse.labels:type_name -> cloud.LabelListItem
-	191, // 53: cloud.DeleteTestWorkflowsByLabelsRequest.labels:type_name -> cloud.DeleteTestWorkflowsByLabelsRequest.LabelsEntry
-	201, // 54: cloud.TestWorkflowUpdate.timestamp:type_name -> google.protobuf.Timestamp
+	192, // 53: cloud.DeleteTestWorkflowsByLabelsRequest.labels:type_name -> cloud.DeleteTestWorkflowsByLabelsRequest.LabelsEntry
+	202, // 54: cloud.TestWorkflowUpdate.timestamp:type_name -> google.protobuf.Timestamp
 	10,  // 55: cloud.TestWorkflowUpdate.type:type_name -> cloud.UpdateType
-	192, // 56: cloud.ListTestWorkflowTemplatesRequest.labels:type_name -> cloud.ListTestWorkflowTemplatesRequest.LabelsEntry
+	193, // 56: cloud.ListTestWorkflowTemplatesRequest.labels:type_name -> cloud.ListTestWorkflowTemplatesRequest.LabelsEntry
 	87,  // 57: cloud.ListTestWorkflowTemplateLabelsResponse.labels:type_name -> cloud.LabelListItem
-	193, // 58: cloud.DeleteTestWorkflowTemplatesByLabelsRequest.labels:type_name -> cloud.DeleteTestWorkflowTemplatesByLabelsRequest.LabelsEntry
-	201, // 59: cloud.TestWorkflowTemplateUpdate.timestamp:type_name -> google.protobuf.Timestamp
+	194, // 58: cloud.DeleteTestWorkflowTemplatesByLabelsRequest.labels:type_name -> cloud.DeleteTestWorkflowTemplatesByLabelsRequest.LabelsEntry
+	202, // 59: cloud.TestWorkflowTemplateUpdate.timestamp:type_name -> google.protobuf.Timestamp
 	10,  // 60: cloud.TestWorkflowTemplateUpdate.type:type_name -> cloud.UpdateType
-	194, // 61: cloud.ListTestTriggersRequest.labels:type_name -> cloud.ListTestTriggersRequest.LabelsEntry
+	195, // 61: cloud.ListTestTriggersRequest.labels:type_name -> cloud.ListTestTriggersRequest.LabelsEntry
 	87,  // 62: cloud.ListTestTriggerLabelsResponse.labels:type_name -> cloud.LabelListItem
-	201, // 63: cloud.TestTriggerUpdate.timestamp:type_name -> google.protobuf.Timestamp
+	202, // 63: cloud.TestTriggerUpdate.timestamp:type_name -> google.protobuf.Timestamp
 	10,  // 64: cloud.TestTriggerUpdate.type:type_name -> cloud.UpdateType
-	195, // 65: cloud.ListWorkflowTriggersRequest.labels:type_name -> cloud.ListWorkflowTriggersRequest.LabelsEntry
-	196, // 66: cloud.ListWebhooksRequest.labels:type_name -> cloud.ListWebhooksRequest.LabelsEntry
-	197, // 67: cloud.ListWebhooksV2Request.labels:type_name -> cloud.ListWebhooksV2Request.LabelsEntry
-	198, // 68: cloud.ListWebhooksV2Request.targetSelector:type_name -> cloud.ListWebhooksV2Request.TargetSelectorEntry
+	196, // 65: cloud.ListWorkflowTriggersRequest.labels:type_name -> cloud.ListWorkflowTriggersRequest.LabelsEntry
+	197, // 66: cloud.ListWebhooksRequest.labels:type_name -> cloud.ListWebhooksRequest.LabelsEntry
+	198, // 67: cloud.ListWebhooksV2Request.labels:type_name -> cloud.ListWebhooksV2Request.LabelsEntry
+	199, // 68: cloud.ListWebhooksV2Request.targetSelector:type_name -> cloud.ListWebhooksV2Request.TargetSelectorEntry
 	152, // 69: cloud.ListWebhooksResponse.items:type_name -> cloud.WebhookListItem
 	87,  // 70: cloud.ListWebhookLabelsResponse.labels:type_name -> cloud.LabelListItem
-	199, // 71: cloud.DeleteWebhooksByLabelsRequest.labels:type_name -> cloud.DeleteWebhooksByLabelsRequest.LabelsEntry
-	201, // 72: cloud.WebhookUpdate.timestamp:type_name -> google.protobuf.Timestamp
+	200, // 71: cloud.DeleteWebhooksByLabelsRequest.labels:type_name -> cloud.DeleteWebhooksByLabelsRequest.LabelsEntry
+	202, // 72: cloud.WebhookUpdate.timestamp:type_name -> google.protobuf.Timestamp
 	10,  // 73: cloud.WebhookUpdate.type:type_name -> cloud.UpdateType
 	12,  // 74: cloud.AgentTurnEvent.kind:type_name -> cloud.AgentTurnEventKind
 	11,  // 75: cloud.AgentTurn.state:type_name -> cloud.AgentTurnState
 	175, // 76: cloud.AgentTurn.events:type_name -> cloud.AgentTurnEvent
-	24,  // 77: cloud.ExecuteRequest.HeadersEntry.value:type_name -> cloud.HeaderValue
-	24,  // 78: cloud.ExecuteResponse.HeadersEntry.value:type_name -> cloud.HeaderValue
-	36,  // 79: cloud.ExecutionTarget.MatchEntry.value:type_name -> cloud.ExecutionTargetLabels
-	36,  // 80: cloud.ExecutionTarget.NotEntry.value:type_name -> cloud.ExecutionTargetLabels
-	25,  // 81: cloud.TestKubeCloudAPI.Execute:input_type -> cloud.ExecuteResponse
-	26,  // 82: cloud.TestKubeCloudAPI.Send:input_type -> cloud.WebsocketData
-	15,  // 83: cloud.TestKubeCloudAPI.Call:input_type -> cloud.CommandRequest
-	25,  // 84: cloud.TestKubeCloudAPI.ExecuteAsync:input_type -> cloud.ExecuteResponse
-	14,  // 85: cloud.TestKubeCloudAPI.GetLogsStream:input_type -> cloud.LogsStreamResponse
-	19,  // 86: cloud.TestKubeCloudAPI.GetTestWorkflowNotificationsStream:input_type -> cloud.TestWorkflowNotificationsResponse
-	30,  // 87: cloud.TestKubeCloudAPI.GetTestWorkflowServiceNotificationsStream:input_type -> cloud.TestWorkflowServiceNotificationsResponse
-	32,  // 88: cloud.TestKubeCloudAPI.GetTestWorkflowParallelStepNotificationsStream:input_type -> cloud.TestWorkflowParallelStepNotificationsResponse
-	202, // 89: cloud.TestKubeCloudAPI.GetProContext:input_type -> google.protobuf.Empty
-	27,  // 90: cloud.TestKubeCloudAPI.GetCredential:input_type -> cloud.CredentialRequest
-	44,  // 91: cloud.TestKubeCloudAPI.GetEventStream:input_type -> cloud.EventStreamRequest
-	41,  // 92: cloud.TestKubeCloudAPI.ScheduleExecution:input_type -> cloud.ScheduleRequest
-	47,  // 93: cloud.TestKubeCloudAPI.Register:input_type -> cloud.RegisterRequest
-	49,  // 94: cloud.TestKubeCloudAPI.UpdateAgentCapabilitiesOnStartup:input_type -> cloud.UpdateAgentCapabilitiesOnStartupRequest
-	202, // 95: cloud.TestKubeCloudAPI.GetUnfinishedExecutions:input_type -> google.protobuf.Empty
-	55,  // 96: cloud.TestKubeCloudAPI.GetRunnerRequests:input_type -> cloud.RunnerResponse
-	59,  // 97: cloud.TestKubeCloudAPI.InitExecution:input_type -> cloud.InitExecutionRequest
-	57,  // 98: cloud.TestKubeCloudAPI.GetExecution:input_type -> cloud.GetExecutionRequest
-	61,  // 99: cloud.TestKubeCloudAPI.UpdateExecutionResult:input_type -> cloud.UpdateExecutionResultRequest
-	66,  // 100: cloud.TestKubeCloudAPI.UpdateExecutionOutput:input_type -> cloud.UpdateExecutionOutputRequest
-	68,  // 101: cloud.TestKubeCloudAPI.SaveExecutionLogsPresigned:input_type -> cloud.SaveExecutionLogsPresignedRequest
-	70,  // 102: cloud.TestKubeCloudAPI.FinishExecution:input_type -> cloud.FinishExecutionRequest
-	63,  // 103: cloud.TestKubeCloudAPI.GetGitHubToken:input_type -> cloud.GetGitHubTokenRequest
-	170, // 104: cloud.TestKubeCloudAPI.GetGitAccess:input_type -> cloud.GetGitAccessRequest
-	72,  // 105: cloud.TestKubeCloudAPI.SaveExecutionArtifactPresigned:input_type -> cloud.SaveExecutionArtifactPresignedRequest
-	74,  // 106: cloud.TestKubeCloudAPI.ListExecutionArtifactsPresigned:input_type -> cloud.ListExecutionArtifactsPresignedRequest
-	81,  // 107: cloud.TestKubeCloudAPI.AppendExecutionReport:input_type -> cloud.AppendExecutionReportRequest
-	77,  // 108: cloud.TestKubeCloudAPI.GetExecutionCachePresigned:input_type -> cloud.GetExecutionCachePresignedRequest
-	79,  // 109: cloud.TestKubeCloudAPI.SaveExecutionCachePresigned:input_type -> cloud.SaveExecutionCachePresignedRequest
-	172, // 110: cloud.TestKubeCloudAPI.StartAgentTurn:input_type -> cloud.StartAgentTurnRequest
-	173, // 111: cloud.TestKubeCloudAPI.GetAgentTurn:input_type -> cloud.GetAgentTurnRequest
-	174, // 112: cloud.TestKubeCloudAPI.CancelAgentTurn:input_type -> cloud.CancelAgentTurnRequest
-	83,  // 113: cloud.TestKubeCloudAPI.GetTestWorkflow:input_type -> cloud.GetTestWorkflowRequest
-	85,  // 114: cloud.TestKubeCloudAPI.ListTestWorkflows:input_type -> cloud.ListTestWorkflowsRequest
-	88,  // 115: cloud.TestKubeCloudAPI.ListTestWorkflowLabels:input_type -> cloud.ListTestWorkflowLabelsRequest
-	90,  // 116: cloud.TestKubeCloudAPI.CreateTestWorkflow:input_type -> cloud.CreateTestWorkflowRequest
-	92,  // 117: cloud.TestKubeCloudAPI.UpdateTestWorkflow:input_type -> cloud.UpdateTestWorkflowRequest
-	94,  // 118: cloud.TestKubeCloudAPI.DeleteTestWorkflow:input_type -> cloud.DeleteTestWorkflowRequest
-	96,  // 119: cloud.TestKubeCloudAPI.DeleteTestWorkflowsByLabels:input_type -> cloud.DeleteTestWorkflowsByLabelsRequest
-	98,  // 120: cloud.TestKubeCloudAPI.WatchTestWorkflowUpdates:input_type -> cloud.WatchTestWorkflowUpdatesRequest
-	100, // 121: cloud.TestKubeCloudAPI.GetTestWorkflowTemplate:input_type -> cloud.GetTestWorkflowTemplateRequest
-	102, // 122: cloud.TestKubeCloudAPI.ListTestWorkflowTemplates:input_type -> cloud.ListTestWorkflowTemplatesRequest
-	104, // 123: cloud.TestKubeCloudAPI.ListTestWorkflowTemplateLabels:input_type -> cloud.ListTestWorkflowTemplateLabelsRequest
-	106, // 124: cloud.TestKubeCloudAPI.CreateTestWorkflowTemplate:input_type -> cloud.CreateTestWorkflowTemplateRequest
-	108, // 125: cloud.TestKubeCloudAPI.UpdateTestWorkflowTemplate:input_type -> cloud.UpdateTestWorkflowTemplateRequest
-	110, // 126: cloud.TestKubeCloudAPI.DeleteTestWorkflowTemplate:input_type -> cloud.DeleteTestWorkflowTemplateRequest
-	112, // 127: cloud.TestKubeCloudAPI.DeleteTestWorkflowTemplatesByLabels:input_type -> cloud.DeleteTestWorkflowTemplatesByLabelsRequest
-	114, // 128: cloud.TestKubeCloudAPI.WatchTestWorkflowTemplateUpdates:input_type -> cloud.WatchTestWorkflowTemplateUpdatesRequest
-	116, // 129: cloud.TestKubeCloudAPI.GetTestTrigger:input_type -> cloud.GetTestTriggerRequest
-	118, // 130: cloud.TestKubeCloudAPI.ListTestTriggers:input_type -> cloud.ListTestTriggersRequest
-	120, // 131: cloud.TestKubeCloudAPI.ListTestTriggerLabels:input_type -> cloud.ListTestTriggerLabelsRequest
-	122, // 132: cloud.TestKubeCloudAPI.CreateTestTrigger:input_type -> cloud.CreateTestTriggerRequest
-	124, // 133: cloud.TestKubeCloudAPI.UpdateTestTrigger:input_type -> cloud.UpdateTestTriggerRequest
-	126, // 134: cloud.TestKubeCloudAPI.DeleteTestTrigger:input_type -> cloud.DeleteTestTriggerRequest
-	128, // 135: cloud.TestKubeCloudAPI.DeleteAllTestTriggers:input_type -> cloud.DeleteAllTestTriggersRequest
-	130, // 136: cloud.TestKubeCloudAPI.DeleteTestTriggersByLabels:input_type -> cloud.DeleteTestTriggersByLabelsRequest
-	132, // 137: cloud.TestKubeCloudAPI.WatchTestTriggerUpdates:input_type -> cloud.WatchTestTriggerUpdatesRequest
-	134, // 138: cloud.TestKubeCloudAPI.GetWorkflowTrigger:input_type -> cloud.GetWorkflowTriggerRequest
-	136, // 139: cloud.TestKubeCloudAPI.ListWorkflowTriggers:input_type -> cloud.ListWorkflowTriggersRequest
-	138, // 140: cloud.TestKubeCloudAPI.CreateWorkflowTrigger:input_type -> cloud.CreateWorkflowTriggerRequest
-	140, // 141: cloud.TestKubeCloudAPI.UpdateWorkflowTrigger:input_type -> cloud.UpdateWorkflowTriggerRequest
-	142, // 142: cloud.TestKubeCloudAPI.DeleteWorkflowTrigger:input_type -> cloud.DeleteWorkflowTriggerRequest
-	144, // 143: cloud.TestKubeCloudAPI.DeleteAllWorkflowTriggers:input_type -> cloud.DeleteAllWorkflowTriggersRequest
-	146, // 144: cloud.TestKubeCloudAPI.DeleteWorkflowTriggersByLabels:input_type -> cloud.DeleteWorkflowTriggersByLabelsRequest
-	148, // 145: cloud.TestKubeCloudAPI.GetWebhook:input_type -> cloud.GetWebhookRequest
-	150, // 146: cloud.TestKubeCloudAPI.ListWebhooks:input_type -> cloud.ListWebhooksRequest
-	151, // 147: cloud.TestKubeCloudAPI.ListWebhooksV2:input_type -> cloud.ListWebhooksV2Request
-	154, // 148: cloud.TestKubeCloudAPI.ListWebhookLabels:input_type -> cloud.ListWebhookLabelsRequest
-	156, // 149: cloud.TestKubeCloudAPI.CreateWebhook:input_type -> cloud.CreateWebhookRequest
-	158, // 150: cloud.TestKubeCloudAPI.UpdateWebhook:input_type -> cloud.UpdateWebhookRequest
-	160, // 151: cloud.TestKubeCloudAPI.DeleteWebhook:input_type -> cloud.DeleteWebhookRequest
-	162, // 152: cloud.TestKubeCloudAPI.DeleteAllWebhooks:input_type -> cloud.DeleteAllWebhooksRequest
-	164, // 153: cloud.TestKubeCloudAPI.DeleteWebhooksByLabels:input_type -> cloud.DeleteWebhooksByLabelsRequest
-	166, // 154: cloud.TestKubeCloudAPI.WatchWebhookUpdates:input_type -> cloud.WatchWebhookUpdatesRequest
-	168, // 155: cloud.TestKubeCloudAPI.MigrateSuperAgent:input_type -> cloud.MigrateSuperAgentRequest
-	17,  // 156: cloud.TestKubeCloudAPI.Execute:output_type -> cloud.ExecuteRequest
-	202, // 157: cloud.TestKubeCloudAPI.Send:output_type -> google.protobuf.Empty
-	16,  // 158: cloud.TestKubeCloudAPI.Call:output_type -> cloud.CommandResponse
-	17,  // 159: cloud.TestKubeCloudAPI.ExecuteAsync:output_type -> cloud.ExecuteRequest
-	13,  // 160: cloud.TestKubeCloudAPI.GetLogsStream:output_type -> cloud.LogsStreamRequest
-	18,  // 161: cloud.TestKubeCloudAPI.GetTestWorkflowNotificationsStream:output_type -> cloud.TestWorkflowNotificationsRequest
-	29,  // 162: cloud.TestKubeCloudAPI.GetTestWorkflowServiceNotificationsStream:output_type -> cloud.TestWorkflowServiceNotificationsRequest
-	31,  // 163: cloud.TestKubeCloudAPI.GetTestWorkflowParallelStepNotificationsStream:output_type -> cloud.TestWorkflowParallelStepNotificationsRequest
-	22,  // 164: cloud.TestKubeCloudAPI.GetProContext:output_type -> cloud.ProContextResponse
-	28,  // 165: cloud.TestKubeCloudAPI.GetCredential:output_type -> cloud.CredentialResponse
-	45,  // 166: cloud.TestKubeCloudAPI.GetEventStream:output_type -> cloud.EventStreamData
-	42,  // 167: cloud.TestKubeCloudAPI.ScheduleExecution:output_type -> cloud.ScheduleResponse
-	48,  // 168: cloud.TestKubeCloudAPI.Register:output_type -> cloud.RegisterResponse
-	50,  // 169: cloud.TestKubeCloudAPI.UpdateAgentCapabilitiesOnStartup:output_type -> cloud.UpdateAgentCapabilitiesOnStartupResponse
-	56,  // 170: cloud.TestKubeCloudAPI.GetUnfinishedExecutions:output_type -> cloud.UnfinishedExecution
-	52,  // 171: cloud.TestKubeCloudAPI.GetRunnerRequests:output_type -> cloud.RunnerRequest
-	60,  // 172: cloud.TestKubeCloudAPI.InitExecution:output_type -> cloud.InitExecutionResponse
-	58,  // 173: cloud.TestKubeCloudAPI.GetExecution:output_type -> cloud.GetExecutionResponse
-	62,  // 174: cloud.TestKubeCloudAPI.UpdateExecutionResult:output_type -> cloud.UpdateExecutionResultResponse
-	67,  // 175: cloud.TestKubeCloudAPI.UpdateExecutionOutput:output_type -> cloud.UpdateExecutionOutputResponse
-	69,  // 176: cloud.TestKubeCloudAPI.SaveExecutionLogsPresigned:output_type -> cloud.SaveExecutionLogsPresignedResponse
-	71,  // 177: cloud.TestKubeCloudAPI.FinishExecution:output_type -> cloud.FinishExecutionResponse
-	64,  // 178: cloud.TestKubeCloudAPI.GetGitHubToken:output_type -> cloud.GetGitHubTokenResponse
-	171, // 179: cloud.TestKubeCloudAPI.GetGitAccess:output_type -> cloud.GetGitAccessResponse
-	73,  // 180: cloud.TestKubeCloudAPI.SaveExecutionArtifactPresigned:output_type -> cloud.SaveExecutionArtifactPresignedResponse
-	76,  // 181: cloud.TestKubeCloudAPI.ListExecutionArtifactsPresigned:output_type -> cloud.ListExecutionArtifactsPresignedResponse
-	82,  // 182: cloud.TestKubeCloudAPI.AppendExecutionReport:output_type -> cloud.AppendExecutionReportResponse
-	78,  // 183: cloud.TestKubeCloudAPI.GetExecutionCachePresigned:output_type -> cloud.GetExecutionCachePresignedResponse
-	80,  // 184: cloud.TestKubeCloudAPI.SaveExecutionCachePresigned:output_type -> cloud.SaveExecutionCachePresignedResponse
-	176, // 185: cloud.TestKubeCloudAPI.StartAgentTurn:output_type -> cloud.AgentTurn
-	176, // 186: cloud.TestKubeCloudAPI.GetAgentTurn:output_type -> cloud.AgentTurn
-	176, // 187: cloud.TestKubeCloudAPI.CancelAgentTurn:output_type -> cloud.AgentTurn
-	84,  // 188: cloud.TestKubeCloudAPI.GetTestWorkflow:output_type -> cloud.GetTestWorkflowResponse
-	86,  // 189: cloud.TestKubeCloudAPI.ListTestWorkflows:output_type -> cloud.TestWorkflowListItem
-	89,  // 190: cloud.TestKubeCloudAPI.ListTestWorkflowLabels:output_type -> cloud.ListTestWorkflowLabelsResponse
-	91,  // 191: cloud.TestKubeCloudAPI.CreateTestWorkflow:output_type -> cloud.CreateTestWorkflowResponse
-	93,  // 192: cloud.TestKubeCloudAPI.UpdateTestWorkflow:output_type -> cloud.UpdateTestWorkflowResponse
-	95,  // 193: cloud.TestKubeCloudAPI.DeleteTestWorkflow:output_type -> cloud.DeleteTestWorkflowResponse
-	97,  // 194: cloud.TestKubeCloudAPI.DeleteTestWorkflowsByLabels:output_type -> cloud.DeleteTestWorkflowsByLabelsResponse
-	99,  // 195: cloud.TestKubeCloudAPI.WatchTestWorkflowUpdates:output_type -> cloud.TestWorkflowUpdate
-	101, // 196: cloud.TestKubeCloudAPI.GetTestWorkflowTemplate:output_type -> cloud.GetTestWorkflowTemplateResponse
-	103, // 197: cloud.TestKubeCloudAPI.ListTestWorkflowTemplates:output_type -> cloud.TestWorkflowTemplateListItem
-	105, // 198: cloud.TestKubeCloudAPI.ListTestWorkflowTemplateLabels:output_type -> cloud.ListTestWorkflowTemplateLabelsResponse
-	107, // 199: cloud.TestKubeCloudAPI.CreateTestWorkflowTemplate:output_type -> cloud.CreateTestWorkflowTemplateResponse
-	109, // 200: cloud.TestKubeCloudAPI.UpdateTestWorkflowTemplate:output_type -> cloud.UpdateTestWorkflowTemplateResponse
-	111, // 201: cloud.TestKubeCloudAPI.DeleteTestWorkflowTemplate:output_type -> cloud.DeleteTestWorkflowTemplateResponse
-	113, // 202: cloud.TestKubeCloudAPI.DeleteTestWorkflowTemplatesByLabels:output_type -> cloud.DeleteTestWorkflowTemplatesByLabelsResponse
-	115, // 203: cloud.TestKubeCloudAPI.WatchTestWorkflowTemplateUpdates:output_type -> cloud.TestWorkflowTemplateUpdate
-	117, // 204: cloud.TestKubeCloudAPI.GetTestTrigger:output_type -> cloud.GetTestTriggerResponse
-	119, // 205: cloud.TestKubeCloudAPI.ListTestTriggers:output_type -> cloud.TestTriggerListItem
-	121, // 206: cloud.TestKubeCloudAPI.ListTestTriggerLabels:output_type -> cloud.ListTestTriggerLabelsResponse
-	123, // 207: cloud.TestKubeCloudAPI.CreateTestTrigger:output_type -> cloud.CreateTestTriggerResponse
-	125, // 208: cloud.TestKubeCloudAPI.UpdateTestTrigger:output_type -> cloud.UpdateTestTriggerResponse
-	127, // 209: cloud.TestKubeCloudAPI.DeleteTestTrigger:output_type -> cloud.DeleteTestTriggerResponse
-	129, // 210: cloud.TestKubeCloudAPI.DeleteAllTestTriggers:output_type -> cloud.DeleteAllTestTriggersResponse
-	131, // 211: cloud.TestKubeCloudAPI.DeleteTestTriggersByLabels:output_type -> cloud.DeleteTestTriggersByLabelsResponse
-	133, // 212: cloud.TestKubeCloudAPI.WatchTestTriggerUpdates:output_type -> cloud.TestTriggerUpdate
-	135, // 213: cloud.TestKubeCloudAPI.GetWorkflowTrigger:output_type -> cloud.GetWorkflowTriggerResponse
-	137, // 214: cloud.TestKubeCloudAPI.ListWorkflowTriggers:output_type -> cloud.WorkflowTriggerListItem
-	139, // 215: cloud.TestKubeCloudAPI.CreateWorkflowTrigger:output_type -> cloud.CreateWorkflowTriggerResponse
-	141, // 216: cloud.TestKubeCloudAPI.UpdateWorkflowTrigger:output_type -> cloud.UpdateWorkflowTriggerResponse
-	143, // 217: cloud.TestKubeCloudAPI.DeleteWorkflowTrigger:output_type -> cloud.DeleteWorkflowTriggerResponse
-	145, // 218: cloud.TestKubeCloudAPI.DeleteAllWorkflowTriggers:output_type -> cloud.DeleteAllWorkflowTriggersResponse
-	147, // 219: cloud.TestKubeCloudAPI.DeleteWorkflowTriggersByLabels:output_type -> cloud.DeleteWorkflowTriggersByLabelsResponse
-	149, // 220: cloud.TestKubeCloudAPI.GetWebhook:output_type -> cloud.GetWebhookResponse
-	152, // 221: cloud.TestKubeCloudAPI.ListWebhooks:output_type -> cloud.WebhookListItem
-	153, // 222: cloud.TestKubeCloudAPI.ListWebhooksV2:output_type -> cloud.ListWebhooksResponse
-	155, // 223: cloud.TestKubeCloudAPI.ListWebhookLabels:output_type -> cloud.ListWebhookLabelsResponse
-	157, // 224: cloud.TestKubeCloudAPI.CreateWebhook:output_type -> cloud.CreateWebhookResponse
-	159, // 225: cloud.TestKubeCloudAPI.UpdateWebhook:output_type -> cloud.UpdateWebhookResponse
-	161, // 226: cloud.TestKubeCloudAPI.DeleteWebhook:output_type -> cloud.DeleteWebhookResponse
-	163, // 227: cloud.TestKubeCloudAPI.DeleteAllWebhooks:output_type -> cloud.DeleteAllWebhooksResponse
-	165, // 228: cloud.TestKubeCloudAPI.DeleteWebhooksByLabels:output_type -> cloud.DeleteWebhooksByLabelsResponse
-	167, // 229: cloud.TestKubeCloudAPI.WatchWebhookUpdates:output_type -> cloud.WebhookUpdate
-	169, // 230: cloud.TestKubeCloudAPI.MigrateSuperAgent:output_type -> cloud.MigrateSuperAgentResponse
-	156, // [156:231] is the sub-list for method output_type
-	81,  // [81:156] is the sub-list for method input_type
-	81,  // [81:81] is the sub-list for extension type_name
-	81,  // [81:81] is the sub-list for extension extendee
-	0,   // [0:81] is the sub-list for field type_name
+	177, // 77: cloud.AgentTurn.files:type_name -> cloud.AgentTurnFile
+	24,  // 78: cloud.ExecuteRequest.HeadersEntry.value:type_name -> cloud.HeaderValue
+	24,  // 79: cloud.ExecuteResponse.HeadersEntry.value:type_name -> cloud.HeaderValue
+	36,  // 80: cloud.ExecutionTarget.MatchEntry.value:type_name -> cloud.ExecutionTargetLabels
+	36,  // 81: cloud.ExecutionTarget.NotEntry.value:type_name -> cloud.ExecutionTargetLabels
+	25,  // 82: cloud.TestKubeCloudAPI.Execute:input_type -> cloud.ExecuteResponse
+	26,  // 83: cloud.TestKubeCloudAPI.Send:input_type -> cloud.WebsocketData
+	15,  // 84: cloud.TestKubeCloudAPI.Call:input_type -> cloud.CommandRequest
+	25,  // 85: cloud.TestKubeCloudAPI.ExecuteAsync:input_type -> cloud.ExecuteResponse
+	14,  // 86: cloud.TestKubeCloudAPI.GetLogsStream:input_type -> cloud.LogsStreamResponse
+	19,  // 87: cloud.TestKubeCloudAPI.GetTestWorkflowNotificationsStream:input_type -> cloud.TestWorkflowNotificationsResponse
+	30,  // 88: cloud.TestKubeCloudAPI.GetTestWorkflowServiceNotificationsStream:input_type -> cloud.TestWorkflowServiceNotificationsResponse
+	32,  // 89: cloud.TestKubeCloudAPI.GetTestWorkflowParallelStepNotificationsStream:input_type -> cloud.TestWorkflowParallelStepNotificationsResponse
+	203, // 90: cloud.TestKubeCloudAPI.GetProContext:input_type -> google.protobuf.Empty
+	27,  // 91: cloud.TestKubeCloudAPI.GetCredential:input_type -> cloud.CredentialRequest
+	44,  // 92: cloud.TestKubeCloudAPI.GetEventStream:input_type -> cloud.EventStreamRequest
+	41,  // 93: cloud.TestKubeCloudAPI.ScheduleExecution:input_type -> cloud.ScheduleRequest
+	47,  // 94: cloud.TestKubeCloudAPI.Register:input_type -> cloud.RegisterRequest
+	49,  // 95: cloud.TestKubeCloudAPI.UpdateAgentCapabilitiesOnStartup:input_type -> cloud.UpdateAgentCapabilitiesOnStartupRequest
+	203, // 96: cloud.TestKubeCloudAPI.GetUnfinishedExecutions:input_type -> google.protobuf.Empty
+	55,  // 97: cloud.TestKubeCloudAPI.GetRunnerRequests:input_type -> cloud.RunnerResponse
+	59,  // 98: cloud.TestKubeCloudAPI.InitExecution:input_type -> cloud.InitExecutionRequest
+	57,  // 99: cloud.TestKubeCloudAPI.GetExecution:input_type -> cloud.GetExecutionRequest
+	61,  // 100: cloud.TestKubeCloudAPI.UpdateExecutionResult:input_type -> cloud.UpdateExecutionResultRequest
+	66,  // 101: cloud.TestKubeCloudAPI.UpdateExecutionOutput:input_type -> cloud.UpdateExecutionOutputRequest
+	68,  // 102: cloud.TestKubeCloudAPI.SaveExecutionLogsPresigned:input_type -> cloud.SaveExecutionLogsPresignedRequest
+	70,  // 103: cloud.TestKubeCloudAPI.FinishExecution:input_type -> cloud.FinishExecutionRequest
+	63,  // 104: cloud.TestKubeCloudAPI.GetGitHubToken:input_type -> cloud.GetGitHubTokenRequest
+	170, // 105: cloud.TestKubeCloudAPI.GetGitAccess:input_type -> cloud.GetGitAccessRequest
+	72,  // 106: cloud.TestKubeCloudAPI.SaveExecutionArtifactPresigned:input_type -> cloud.SaveExecutionArtifactPresignedRequest
+	74,  // 107: cloud.TestKubeCloudAPI.ListExecutionArtifactsPresigned:input_type -> cloud.ListExecutionArtifactsPresignedRequest
+	81,  // 108: cloud.TestKubeCloudAPI.AppendExecutionReport:input_type -> cloud.AppendExecutionReportRequest
+	77,  // 109: cloud.TestKubeCloudAPI.GetExecutionCachePresigned:input_type -> cloud.GetExecutionCachePresignedRequest
+	79,  // 110: cloud.TestKubeCloudAPI.SaveExecutionCachePresigned:input_type -> cloud.SaveExecutionCachePresignedRequest
+	172, // 111: cloud.TestKubeCloudAPI.StartAgentTurn:input_type -> cloud.StartAgentTurnRequest
+	173, // 112: cloud.TestKubeCloudAPI.GetAgentTurn:input_type -> cloud.GetAgentTurnRequest
+	174, // 113: cloud.TestKubeCloudAPI.CancelAgentTurn:input_type -> cloud.CancelAgentTurnRequest
+	83,  // 114: cloud.TestKubeCloudAPI.GetTestWorkflow:input_type -> cloud.GetTestWorkflowRequest
+	85,  // 115: cloud.TestKubeCloudAPI.ListTestWorkflows:input_type -> cloud.ListTestWorkflowsRequest
+	88,  // 116: cloud.TestKubeCloudAPI.ListTestWorkflowLabels:input_type -> cloud.ListTestWorkflowLabelsRequest
+	90,  // 117: cloud.TestKubeCloudAPI.CreateTestWorkflow:input_type -> cloud.CreateTestWorkflowRequest
+	92,  // 118: cloud.TestKubeCloudAPI.UpdateTestWorkflow:input_type -> cloud.UpdateTestWorkflowRequest
+	94,  // 119: cloud.TestKubeCloudAPI.DeleteTestWorkflow:input_type -> cloud.DeleteTestWorkflowRequest
+	96,  // 120: cloud.TestKubeCloudAPI.DeleteTestWorkflowsByLabels:input_type -> cloud.DeleteTestWorkflowsByLabelsRequest
+	98,  // 121: cloud.TestKubeCloudAPI.WatchTestWorkflowUpdates:input_type -> cloud.WatchTestWorkflowUpdatesRequest
+	100, // 122: cloud.TestKubeCloudAPI.GetTestWorkflowTemplate:input_type -> cloud.GetTestWorkflowTemplateRequest
+	102, // 123: cloud.TestKubeCloudAPI.ListTestWorkflowTemplates:input_type -> cloud.ListTestWorkflowTemplatesRequest
+	104, // 124: cloud.TestKubeCloudAPI.ListTestWorkflowTemplateLabels:input_type -> cloud.ListTestWorkflowTemplateLabelsRequest
+	106, // 125: cloud.TestKubeCloudAPI.CreateTestWorkflowTemplate:input_type -> cloud.CreateTestWorkflowTemplateRequest
+	108, // 126: cloud.TestKubeCloudAPI.UpdateTestWorkflowTemplate:input_type -> cloud.UpdateTestWorkflowTemplateRequest
+	110, // 127: cloud.TestKubeCloudAPI.DeleteTestWorkflowTemplate:input_type -> cloud.DeleteTestWorkflowTemplateRequest
+	112, // 128: cloud.TestKubeCloudAPI.DeleteTestWorkflowTemplatesByLabels:input_type -> cloud.DeleteTestWorkflowTemplatesByLabelsRequest
+	114, // 129: cloud.TestKubeCloudAPI.WatchTestWorkflowTemplateUpdates:input_type -> cloud.WatchTestWorkflowTemplateUpdatesRequest
+	116, // 130: cloud.TestKubeCloudAPI.GetTestTrigger:input_type -> cloud.GetTestTriggerRequest
+	118, // 131: cloud.TestKubeCloudAPI.ListTestTriggers:input_type -> cloud.ListTestTriggersRequest
+	120, // 132: cloud.TestKubeCloudAPI.ListTestTriggerLabels:input_type -> cloud.ListTestTriggerLabelsRequest
+	122, // 133: cloud.TestKubeCloudAPI.CreateTestTrigger:input_type -> cloud.CreateTestTriggerRequest
+	124, // 134: cloud.TestKubeCloudAPI.UpdateTestTrigger:input_type -> cloud.UpdateTestTriggerRequest
+	126, // 135: cloud.TestKubeCloudAPI.DeleteTestTrigger:input_type -> cloud.DeleteTestTriggerRequest
+	128, // 136: cloud.TestKubeCloudAPI.DeleteAllTestTriggers:input_type -> cloud.DeleteAllTestTriggersRequest
+	130, // 137: cloud.TestKubeCloudAPI.DeleteTestTriggersByLabels:input_type -> cloud.DeleteTestTriggersByLabelsRequest
+	132, // 138: cloud.TestKubeCloudAPI.WatchTestTriggerUpdates:input_type -> cloud.WatchTestTriggerUpdatesRequest
+	134, // 139: cloud.TestKubeCloudAPI.GetWorkflowTrigger:input_type -> cloud.GetWorkflowTriggerRequest
+	136, // 140: cloud.TestKubeCloudAPI.ListWorkflowTriggers:input_type -> cloud.ListWorkflowTriggersRequest
+	138, // 141: cloud.TestKubeCloudAPI.CreateWorkflowTrigger:input_type -> cloud.CreateWorkflowTriggerRequest
+	140, // 142: cloud.TestKubeCloudAPI.UpdateWorkflowTrigger:input_type -> cloud.UpdateWorkflowTriggerRequest
+	142, // 143: cloud.TestKubeCloudAPI.DeleteWorkflowTrigger:input_type -> cloud.DeleteWorkflowTriggerRequest
+	144, // 144: cloud.TestKubeCloudAPI.DeleteAllWorkflowTriggers:input_type -> cloud.DeleteAllWorkflowTriggersRequest
+	146, // 145: cloud.TestKubeCloudAPI.DeleteWorkflowTriggersByLabels:input_type -> cloud.DeleteWorkflowTriggersByLabelsRequest
+	148, // 146: cloud.TestKubeCloudAPI.GetWebhook:input_type -> cloud.GetWebhookRequest
+	150, // 147: cloud.TestKubeCloudAPI.ListWebhooks:input_type -> cloud.ListWebhooksRequest
+	151, // 148: cloud.TestKubeCloudAPI.ListWebhooksV2:input_type -> cloud.ListWebhooksV2Request
+	154, // 149: cloud.TestKubeCloudAPI.ListWebhookLabels:input_type -> cloud.ListWebhookLabelsRequest
+	156, // 150: cloud.TestKubeCloudAPI.CreateWebhook:input_type -> cloud.CreateWebhookRequest
+	158, // 151: cloud.TestKubeCloudAPI.UpdateWebhook:input_type -> cloud.UpdateWebhookRequest
+	160, // 152: cloud.TestKubeCloudAPI.DeleteWebhook:input_type -> cloud.DeleteWebhookRequest
+	162, // 153: cloud.TestKubeCloudAPI.DeleteAllWebhooks:input_type -> cloud.DeleteAllWebhooksRequest
+	164, // 154: cloud.TestKubeCloudAPI.DeleteWebhooksByLabels:input_type -> cloud.DeleteWebhooksByLabelsRequest
+	166, // 155: cloud.TestKubeCloudAPI.WatchWebhookUpdates:input_type -> cloud.WatchWebhookUpdatesRequest
+	168, // 156: cloud.TestKubeCloudAPI.MigrateSuperAgent:input_type -> cloud.MigrateSuperAgentRequest
+	17,  // 157: cloud.TestKubeCloudAPI.Execute:output_type -> cloud.ExecuteRequest
+	203, // 158: cloud.TestKubeCloudAPI.Send:output_type -> google.protobuf.Empty
+	16,  // 159: cloud.TestKubeCloudAPI.Call:output_type -> cloud.CommandResponse
+	17,  // 160: cloud.TestKubeCloudAPI.ExecuteAsync:output_type -> cloud.ExecuteRequest
+	13,  // 161: cloud.TestKubeCloudAPI.GetLogsStream:output_type -> cloud.LogsStreamRequest
+	18,  // 162: cloud.TestKubeCloudAPI.GetTestWorkflowNotificationsStream:output_type -> cloud.TestWorkflowNotificationsRequest
+	29,  // 163: cloud.TestKubeCloudAPI.GetTestWorkflowServiceNotificationsStream:output_type -> cloud.TestWorkflowServiceNotificationsRequest
+	31,  // 164: cloud.TestKubeCloudAPI.GetTestWorkflowParallelStepNotificationsStream:output_type -> cloud.TestWorkflowParallelStepNotificationsRequest
+	22,  // 165: cloud.TestKubeCloudAPI.GetProContext:output_type -> cloud.ProContextResponse
+	28,  // 166: cloud.TestKubeCloudAPI.GetCredential:output_type -> cloud.CredentialResponse
+	45,  // 167: cloud.TestKubeCloudAPI.GetEventStream:output_type -> cloud.EventStreamData
+	42,  // 168: cloud.TestKubeCloudAPI.ScheduleExecution:output_type -> cloud.ScheduleResponse
+	48,  // 169: cloud.TestKubeCloudAPI.Register:output_type -> cloud.RegisterResponse
+	50,  // 170: cloud.TestKubeCloudAPI.UpdateAgentCapabilitiesOnStartup:output_type -> cloud.UpdateAgentCapabilitiesOnStartupResponse
+	56,  // 171: cloud.TestKubeCloudAPI.GetUnfinishedExecutions:output_type -> cloud.UnfinishedExecution
+	52,  // 172: cloud.TestKubeCloudAPI.GetRunnerRequests:output_type -> cloud.RunnerRequest
+	60,  // 173: cloud.TestKubeCloudAPI.InitExecution:output_type -> cloud.InitExecutionResponse
+	58,  // 174: cloud.TestKubeCloudAPI.GetExecution:output_type -> cloud.GetExecutionResponse
+	62,  // 175: cloud.TestKubeCloudAPI.UpdateExecutionResult:output_type -> cloud.UpdateExecutionResultResponse
+	67,  // 176: cloud.TestKubeCloudAPI.UpdateExecutionOutput:output_type -> cloud.UpdateExecutionOutputResponse
+	69,  // 177: cloud.TestKubeCloudAPI.SaveExecutionLogsPresigned:output_type -> cloud.SaveExecutionLogsPresignedResponse
+	71,  // 178: cloud.TestKubeCloudAPI.FinishExecution:output_type -> cloud.FinishExecutionResponse
+	64,  // 179: cloud.TestKubeCloudAPI.GetGitHubToken:output_type -> cloud.GetGitHubTokenResponse
+	171, // 180: cloud.TestKubeCloudAPI.GetGitAccess:output_type -> cloud.GetGitAccessResponse
+	73,  // 181: cloud.TestKubeCloudAPI.SaveExecutionArtifactPresigned:output_type -> cloud.SaveExecutionArtifactPresignedResponse
+	76,  // 182: cloud.TestKubeCloudAPI.ListExecutionArtifactsPresigned:output_type -> cloud.ListExecutionArtifactsPresignedResponse
+	82,  // 183: cloud.TestKubeCloudAPI.AppendExecutionReport:output_type -> cloud.AppendExecutionReportResponse
+	78,  // 184: cloud.TestKubeCloudAPI.GetExecutionCachePresigned:output_type -> cloud.GetExecutionCachePresignedResponse
+	80,  // 185: cloud.TestKubeCloudAPI.SaveExecutionCachePresigned:output_type -> cloud.SaveExecutionCachePresignedResponse
+	176, // 186: cloud.TestKubeCloudAPI.StartAgentTurn:output_type -> cloud.AgentTurn
+	176, // 187: cloud.TestKubeCloudAPI.GetAgentTurn:output_type -> cloud.AgentTurn
+	176, // 188: cloud.TestKubeCloudAPI.CancelAgentTurn:output_type -> cloud.AgentTurn
+	84,  // 189: cloud.TestKubeCloudAPI.GetTestWorkflow:output_type -> cloud.GetTestWorkflowResponse
+	86,  // 190: cloud.TestKubeCloudAPI.ListTestWorkflows:output_type -> cloud.TestWorkflowListItem
+	89,  // 191: cloud.TestKubeCloudAPI.ListTestWorkflowLabels:output_type -> cloud.ListTestWorkflowLabelsResponse
+	91,  // 192: cloud.TestKubeCloudAPI.CreateTestWorkflow:output_type -> cloud.CreateTestWorkflowResponse
+	93,  // 193: cloud.TestKubeCloudAPI.UpdateTestWorkflow:output_type -> cloud.UpdateTestWorkflowResponse
+	95,  // 194: cloud.TestKubeCloudAPI.DeleteTestWorkflow:output_type -> cloud.DeleteTestWorkflowResponse
+	97,  // 195: cloud.TestKubeCloudAPI.DeleteTestWorkflowsByLabels:output_type -> cloud.DeleteTestWorkflowsByLabelsResponse
+	99,  // 196: cloud.TestKubeCloudAPI.WatchTestWorkflowUpdates:output_type -> cloud.TestWorkflowUpdate
+	101, // 197: cloud.TestKubeCloudAPI.GetTestWorkflowTemplate:output_type -> cloud.GetTestWorkflowTemplateResponse
+	103, // 198: cloud.TestKubeCloudAPI.ListTestWorkflowTemplates:output_type -> cloud.TestWorkflowTemplateListItem
+	105, // 199: cloud.TestKubeCloudAPI.ListTestWorkflowTemplateLabels:output_type -> cloud.ListTestWorkflowTemplateLabelsResponse
+	107, // 200: cloud.TestKubeCloudAPI.CreateTestWorkflowTemplate:output_type -> cloud.CreateTestWorkflowTemplateResponse
+	109, // 201: cloud.TestKubeCloudAPI.UpdateTestWorkflowTemplate:output_type -> cloud.UpdateTestWorkflowTemplateResponse
+	111, // 202: cloud.TestKubeCloudAPI.DeleteTestWorkflowTemplate:output_type -> cloud.DeleteTestWorkflowTemplateResponse
+	113, // 203: cloud.TestKubeCloudAPI.DeleteTestWorkflowTemplatesByLabels:output_type -> cloud.DeleteTestWorkflowTemplatesByLabelsResponse
+	115, // 204: cloud.TestKubeCloudAPI.WatchTestWorkflowTemplateUpdates:output_type -> cloud.TestWorkflowTemplateUpdate
+	117, // 205: cloud.TestKubeCloudAPI.GetTestTrigger:output_type -> cloud.GetTestTriggerResponse
+	119, // 206: cloud.TestKubeCloudAPI.ListTestTriggers:output_type -> cloud.TestTriggerListItem
+	121, // 207: cloud.TestKubeCloudAPI.ListTestTriggerLabels:output_type -> cloud.ListTestTriggerLabelsResponse
+	123, // 208: cloud.TestKubeCloudAPI.CreateTestTrigger:output_type -> cloud.CreateTestTriggerResponse
+	125, // 209: cloud.TestKubeCloudAPI.UpdateTestTrigger:output_type -> cloud.UpdateTestTriggerResponse
+	127, // 210: cloud.TestKubeCloudAPI.DeleteTestTrigger:output_type -> cloud.DeleteTestTriggerResponse
+	129, // 211: cloud.TestKubeCloudAPI.DeleteAllTestTriggers:output_type -> cloud.DeleteAllTestTriggersResponse
+	131, // 212: cloud.TestKubeCloudAPI.DeleteTestTriggersByLabels:output_type -> cloud.DeleteTestTriggersByLabelsResponse
+	133, // 213: cloud.TestKubeCloudAPI.WatchTestTriggerUpdates:output_type -> cloud.TestTriggerUpdate
+	135, // 214: cloud.TestKubeCloudAPI.GetWorkflowTrigger:output_type -> cloud.GetWorkflowTriggerResponse
+	137, // 215: cloud.TestKubeCloudAPI.ListWorkflowTriggers:output_type -> cloud.WorkflowTriggerListItem
+	139, // 216: cloud.TestKubeCloudAPI.CreateWorkflowTrigger:output_type -> cloud.CreateWorkflowTriggerResponse
+	141, // 217: cloud.TestKubeCloudAPI.UpdateWorkflowTrigger:output_type -> cloud.UpdateWorkflowTriggerResponse
+	143, // 218: cloud.TestKubeCloudAPI.DeleteWorkflowTrigger:output_type -> cloud.DeleteWorkflowTriggerResponse
+	145, // 219: cloud.TestKubeCloudAPI.DeleteAllWorkflowTriggers:output_type -> cloud.DeleteAllWorkflowTriggersResponse
+	147, // 220: cloud.TestKubeCloudAPI.DeleteWorkflowTriggersByLabels:output_type -> cloud.DeleteWorkflowTriggersByLabelsResponse
+	149, // 221: cloud.TestKubeCloudAPI.GetWebhook:output_type -> cloud.GetWebhookResponse
+	152, // 222: cloud.TestKubeCloudAPI.ListWebhooks:output_type -> cloud.WebhookListItem
+	153, // 223: cloud.TestKubeCloudAPI.ListWebhooksV2:output_type -> cloud.ListWebhooksResponse
+	155, // 224: cloud.TestKubeCloudAPI.ListWebhookLabels:output_type -> cloud.ListWebhookLabelsResponse
+	157, // 225: cloud.TestKubeCloudAPI.CreateWebhook:output_type -> cloud.CreateWebhookResponse
+	159, // 226: cloud.TestKubeCloudAPI.UpdateWebhook:output_type -> cloud.UpdateWebhookResponse
+	161, // 227: cloud.TestKubeCloudAPI.DeleteWebhook:output_type -> cloud.DeleteWebhookResponse
+	163, // 228: cloud.TestKubeCloudAPI.DeleteAllWebhooks:output_type -> cloud.DeleteAllWebhooksResponse
+	165, // 229: cloud.TestKubeCloudAPI.DeleteWebhooksByLabels:output_type -> cloud.DeleteWebhooksByLabelsResponse
+	167, // 230: cloud.TestKubeCloudAPI.WatchWebhookUpdates:output_type -> cloud.WebhookUpdate
+	169, // 231: cloud.TestKubeCloudAPI.MigrateSuperAgent:output_type -> cloud.MigrateSuperAgentResponse
+	157, // [157:232] is the sub-list for method output_type
+	82,  // [82:157] is the sub-list for method input_type
+	82,  // [82:82] is the sub-list for extension type_name
+	82,  // [82:82] is the sub-list for extension extendee
+	0,   // [0:82] is the sub-list for field type_name
 }
 
 func init() { file_service_proto_init() }
@@ -14415,6 +14502,18 @@ func file_service_proto_init() {
 				return nil
 			}
 		}
+		file_service_proto_msgTypes[164].Exporter = func(v interface{}, i int) interface{} {
+			switch v := v.(*AgentTurnFile); i {
+			case 0:
+				return &v.state
+			case 1:
+				return &v.sizeCache
+			case 2:
+				return &v.unknownFields
+			default:
+				return nil
+			}
+		}
 	}
 	file_service_proto_msgTypes[28].OneofWrappers = []interface{}{}
 	file_service_proto_msgTypes[32].OneofWrappers = []interface{}{}
@@ -14432,7 +14531,7 @@ func file_service_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: file_service_proto_rawDesc,
 			NumEnums:      13,
-			NumMessages:   187,
+			NumMessages:   188,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
