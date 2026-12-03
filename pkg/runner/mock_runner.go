@@ -84,21 +84,6 @@ func (mr *MockRunnerMockRecorder) Execute(request any) *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Execute", reflect.TypeOf((*MockRunner)(nil).Execute), request)
 }
 
-// Exists mocks base method.
-func (m *MockRunner) Exists(ctx context.Context, id string) (bool, error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "Exists", ctx, id)
-	ret0, _ := ret[0].(bool)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
-}
-
-// Exists indicates an expected call of Exists.
-func (mr *MockRunnerMockRecorder) Exists(ctx, id any) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Exists", reflect.TypeOf((*MockRunner)(nil).Exists), ctx, id)
-}
-
 // Monitor mocks base method.
 func (m *MockRunner) Monitor(ctx context.Context, organizationId, environmentId, id string) error {
 	m.ctrl.T.Helper()

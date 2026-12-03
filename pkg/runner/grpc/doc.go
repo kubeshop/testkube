@@ -17,16 +17,14 @@
 //
 // # Maintenance mode
 //
-// With WithMaintenance, the client starts nothing while the runner is in drain or read-only
-// (pkg/maintenance). It checks before fetching the workflow of a start and again right before
-// runner.Execute, so a mode change during the fetch is honoured. The Control Plane hands no starts
-// to such a runner, so this only catches one dispatched across the mode change. A start may be the
-// Control Plane sending again an execution that already runs here (runner.Execute creates the Job
-// before AcceptExecution, and a transient AcceptExecution failure leaves it running): such an
-// execution is left to finish. Only a start the runner does not know (runner.Exists) is declined,
-// with reason "maintenance", which classifies as an initialization failure. When the runner
-// cannot tell, it declines nothing and the start returns once the maintenance ends. Pause,
-// resume, cancel and abort of running executions still apply.
+// The client starts every start the Control Plane dispatches, whatever the runner's maintenance
+// mode (pkg/maintenance). The Control Plane holds back dispatch to a runner in drain or read-only,
+// for its own mode and the runner's, and it learns a mode change at once, while the runner learns
+// it only at its next GetProContext poll. A start that arrives while the runner still has drain or
+// read-only is therefore the Control Plane ending the maintenance, or dispatching just before it
+// began. Declining it would abort the execution the maintenance kept in the queue, so the client
+// runs it and, with WithMaintenance, logs that it did. Pause, resume, cancel and abort of running
+// executions apply in every mode.
 //
 // # Health and readiness
 //

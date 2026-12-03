@@ -20,7 +20,6 @@ func TestStatusDetailsTypeOf(t *testing.T) {
 		{name: "job create failed", reason: string(StartReasonJobCreateFailed), want: StatusDetailsTypeInitFailure},
 		{name: "resource create failed", reason: string(StartReasonResourceFailed), want: StatusDetailsTypeInitFailure},
 		{name: "start failed", reason: string(StartReasonUnknown), want: StatusDetailsTypeInitFailure},
-		{name: "declined in maintenance", actor: StopActorRunner, reason: string(StartReasonMaintenance), want: StatusDetailsTypeInitFailure},
 		{name: "admission denied", reason: string(StopReasonAdmissionDenied), want: StatusDetailsTypeInitFailure},
 		{name: "config missing", reason: string(StopReasonConfigMissing), want: StatusDetailsTypeInitFailure},
 		{name: "unschedulable", reason: string(StopReasonUnschedulable), want: StatusDetailsTypeInitFailure},
