@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/itchyny/gojq"
 	"github.com/kballard/go-shellquote"
@@ -373,8 +374,9 @@ var stdFunctions = map[string]StdFunction{
 				return NewValue(int64(len(v))), err
 			}
 			if value[0].IsString() {
+				// Count characters, not bytes, so it matches the indexes at() takes.
 				v, err := value[0].StringValue()
-				return NewValue(int64(len(v))), err
+				return NewValue(int64(utf8.RuneCountInString(v))), err
 			}
 			if value[0].IsMap() {
 				v, err := value[0].MapValue()

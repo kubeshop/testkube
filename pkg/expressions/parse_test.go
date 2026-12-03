@@ -478,6 +478,10 @@ a:
 	assert.Equal(t, `["a","b","c"]`, MustCompile(`split("a,b,c")`).String())
 	assert.Equal(t, `["a","b","c"]`, MustCompile(`split("a---b---c", "---")`).String())
 	assert.Equal(t, `5`, MustCompile(`len("abcde")`).String())
+	// Multibyte characters count once, so the last index is len() - 1 like for at().
+	assert.Equal(t, `5`, MustCompile(`len("héllo")`).String())
+	assert.Equal(t, `3`, MustCompile(`len("日本語")`).String())
+	assert.Equal(t, `"語"`, MustCompile(`at("日本語", len("日本語") - 1)`).String())
 	assert.Equal(t, `2`, MustCompile(`len(["a", "b"])`).String())
 	assert.Equal(t, `2`, MustCompile(`len({"a": "b", "b": "c"})`).String())
 	assert.Equal(t, `2`, MustCompile(`floor(2.6)`).String())
