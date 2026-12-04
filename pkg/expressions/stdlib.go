@@ -393,6 +393,9 @@ var stdFunctions = map[string]StdFunction{
 			if len(value) != 1 {
 				return nil, fmt.Errorf(`"floor" function expects 1 argument, %d provided`, len(value))
 			}
+			if i, ok := wholeNumber(value[0]); ok {
+				return NewValue(i), nil
+			}
 			f, err := value[0].FloatValue()
 			if err != nil {
 				return nil, fmt.Errorf(`"floor" function expects a number, %s provided: %v`, value[0], err)
@@ -406,6 +409,9 @@ var stdFunctions = map[string]StdFunction{
 			if len(value) != 1 {
 				return nil, fmt.Errorf(`"ceil" function expects 1 argument, %d provided`, len(value))
 			}
+			if i, ok := wholeNumber(value[0]); ok {
+				return NewValue(i), nil
+			}
 			f, err := value[0].FloatValue()
 			if err != nil {
 				return nil, fmt.Errorf(`"ceil" function expects a number, %s provided: %v`, value[0], err)
@@ -418,6 +424,9 @@ var stdFunctions = map[string]StdFunction{
 		Handler: ToStdFunctionHandler(func(value ...StaticValue) (Expression, error) {
 			if len(value) != 1 {
 				return nil, fmt.Errorf(`"round" function expects 1 argument, %d provided`, len(value))
+			}
+			if i, ok := wholeNumber(value[0]); ok {
+				return NewValue(i), nil
 			}
 			f, err := value[0].FloatValue()
 			if err != nil {
@@ -766,6 +775,18 @@ const (
 	intCastStdFn    = "int"
 	floatCastStdFn  = "float"
 )
+
+// wholeNumber returns the value of an integer as it is. floor(), ceil() and round()
+// went through float64 for them too, which holds only 53 bits, so a large one like a
+// timestamp in nanoseconds came back changed.
+func wholeNumber(v StaticValue) (int64, bool) {
+	switch v.Value().(type) {
+	case int, int8, int16, int32, int64, uint8, uint16, uint32:
+		i, err := v.IntValue()
+		return i, err == nil
+	}
+	return 0, false
+}
 
 // stringifyYAMLKeys turns the maps with non-string keys, which YAML decodes for keys
 // like 200 or true, into maps with string keys. JSON can't encode the former, so the
