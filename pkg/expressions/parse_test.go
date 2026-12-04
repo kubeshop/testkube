@@ -489,6 +489,10 @@ a:
 	assert.Equal(t, `2`, MustCompile(`round(1.6)`).String())
 	assert.Equal(t, `2`, MustCompile(`round(1.5)`).String())
 	assert.Equal(t, `1`, MustCompile(`round(1.4)`).String())
+	// Integers come back as they are instead of rounding through a float.
+	assert.Equal(t, `9007199254740993`, MustCompile(`floor(int("9007199254740993"))`).String())
+	assert.Equal(t, `9007199254740993`, MustCompile(`ceil(int("9007199254740993"))`).String())
+	assert.Equal(t, `-1700000000123456789`, MustCompile(`round(int("-1700000000123456789"))`).String())
 	assert.Equal(t, `[[1,2],[3,4],[5]]`, MustCompile(`chunk([1,2,3,4,5], 2)`).String())
 	assert.Equal(t, `[2,4,6,8,10]`, MustCompile(`map([1,2,3,4,5], "_.value * 2")`).String())
 	assert.Equal(t, `[0,2,4,6,8]`, MustCompile(`map([10,20,30,40,50], "_.index * 2")`).String())
