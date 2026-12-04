@@ -47,15 +47,16 @@
 // in the order they reference each other, MCP servers and Skills before the AI Agents that link
 // them, so a first sync needs fewer retries. A resource naming one the Control Plane does not have
 // yet is retried with backoff, not refused, as what it names may be synced next. A
-// kind whose CRD is not installed, that the runner may not list and watch in its namespace, or
+// kind whose CRD is not installed, that the runner may not list and watch in every namespace it
+// watches (cluster-wide with GITOPS_NAMESPACES=*), or
 // whose access the runner may not check (a cluster that forbids SelfSubjectAccessReviews) is
 // skipped with a warning: a controller whose cache cannot sync would stop the manager, and the
 // runner with it. The Helm charts install the CRDs (testkube-crds) and grant the read access (the
 // runner chart's watcher role when gitops.enabled and gitops.controlPlaneResources.enabled, and
 // the testkube-api chart's controlplaneresources role when next.gitops.syncControlPlaneResources).
 //
-// A Skill, or an AI Agent's own Skill, may read its SKILL.md from a ConfigMap in the runner's
-// namespace (skillFrom.configMapKeyRef). The runner reads it straight from the API server and sends
+// A Skill, or an AI Agent's own Skill, may read its SKILL.md from a ConfigMap in its own namespace
+// (skillFrom.configMapKeyRef). The runner reads it straight from the API server and sends
 // the Skill as if written inline (declarative.ResolveSkillSources), since the Control Plane cannot
 // read the cluster. A missing ConfigMap or key is retried; a SKILL.md that does not fit, such as
 // one naming another Skill, is not, until it changes. When the runner may list and watch ConfigMaps
@@ -83,9 +84,10 @@
 //  2. Wire: the Control Plane rejects a sync from a non-owning agent with the gRPC status
 //     codes.FailedPrecondition. That code is reserved for ownership conflicts on the sync API; do
 //     not reuse it there for other validation failures, or agents will misreport the cause. A
-//     request may carry the environment-id header: without it the Control Plane uses the
+//     request names its Environment with the environment-id header (see Namespaces and
+//     Environments for when the agent sends it): without it the Control Plane uses the
 //     Environment of the agent token, and an Environment the agent may not use is refused with
-//     codes.PermissionDenied.
+//     codes.PermissionDenied (ErrEnvironmentForbidden on the agent, see step 3).
 //  3. Agent translation: translateError in grpc/errors.go maps FailedPrecondition onto the
 //     ErrOwnershipConflict sentinel in errors.go, keeping the original status in the error chain
 //     because its message names the current owner, and PermissionDenied onto
@@ -103,39 +105,53 @@
 // design, so a rejection has to break the loop or a single unowned or invalid resource wedges the
 // migration indefinitely.
 //
-// The sync API carries the namespace explicitly: each *Id message of DeleteRequest and the
-// UpdateOrCreateRequest have an optional namespace field. When it is empty the Control Plane
-// falls back to the agent's default namespace for a delete, and to the namespace inside the
-// payload for an update. The Control Plane advertises that it reads these fields and the
-// environment-id header with the sync-multi-namespace capability
-// (capabilities.CapabilityMultiNamespaceSync), which the agent exposes as
-// ProContext.MultiNamespaceSyncSupportedInControlPlane. Without it an agent syncs one namespace
-// per Environment.
+// # Namespaces and Environments
 //
-// GITOPS_NAMESPACES sets the namespaces that the controller manager watches, comma separated. An
+// GITOPS_NAMESPACES lists the namespaces the controller manager watches, comma separated. An
 // entry is ns, ns=<envId> (sync ns into that Environment) or * (every namespace); empty means
-// TESTKUBE_NAMESPACE. config.ParseGitOpsNamespaces parses it. A namespace without an envId syncs
-// into the Environment the Control Plane reports for the agent token (ProContext.TokenEnvID),
-// whatever TESTKUBE_PRO_ENV_ID says. With GitOps sync on, the agent exits at startup when an envId
-// is not an Environment of the agent. Without sync-multi-namespace it also exits when a namespace
-// maps to an Environment other than the one of the agent token, and for any namespace other than
-// TESTKUBE_NAMESPACE, so for several namespaces or *: such a Control Plane reads neither the
-// environment-id header nor the namespace of a request, and deletes in the agent namespace while
-// an update takes the namespace of its payload, so its ownership check could refuse the delete of
-// a resource synced from another namespace (config.ValidateGitOpsNamespaces). The sync
-// controllers send the namespace of the resource on every delete. The manager runs with leader election unless
-// LEADER_ELECTION_DISABLED is set, so one replica syncs; the lease is
-// testkube-controllers-<APIServerFullname> in TESTKUBE_NAMESPACE.
+// TESTKUBE_NAMESPACE. config.ParseGitOpsNamespaces parses it. The testkube-runner chart renders it
+// from gitops.namespaces (a list, or a map of namespace to Environment id) and
+// gitops.watchAllNamespaces, and sets GITOPS_EXECUTE_IN_SOURCE_NAMESPACE=true with it.
 //
-// Only the six syncable kinds widen with GITOPS_NAMESPACES. The manager caches
-// TestWorkflowExecution objects, the Control Plane resources (Boards and the AI kinds) and the
-// ConfigMaps Skills are read from only in TESTKUBE_NAMESPACE
-// (controller.ControlPlaneResourceCacheObjects): a Control Plane resource is synced by kind and
-// name alone, so same-name resources of two namespaces would overwrite each other, and its access
-// is checked in TESTKUBE_NAMESPACE only. The manager resolves each of these kinds when it is
-// created, so it lists one only when its controller runs: TestWorkflowExecution with
-// ENABLE_K8S_CONTROLLERS, and a Control Plane kind only when its CRD is installed, so a missing
-// CRD of a kind the agent does not use never stops it.
+// A namespace without an envId syncs into the Environment the Control Plane reports for the agent
+// token (ProContext.TokenEnvID), whatever TESTKUBE_PRO_ENV_ID says. With GitOps sync on, the agent
+// exits at startup when an envId is not an Environment of the agent. Without the
+// sync-multi-namespace capability it also exits when a namespace maps to an Environment other than
+// the one of the agent token, and for any namespace other than TESTKUBE_NAMESPACE, so for several
+// namespaces or *: such a Control Plane reads neither the environment-id header nor the namespace
+// of a request, and deletes in the agent namespace while an update takes the namespace of its
+// payload, so its ownership check could refuse the delete of a resource synced from another
+// namespace (config.ValidateGitOpsNamespaces). TESTKUBE_NAMESPACE alone in the token Environment
+// passes without the capability.
+//
+// The sync API carries the namespace explicitly: each *Id message of DeleteRequest and the
+// UpdateOrCreateRequest have an optional namespace field, and the sync controllers set it on every
+// update and delete. When it is empty the Control Plane falls back to the agent's default
+// namespace for a delete, and to the namespace inside the payload for an update. The Control Plane
+// advertises that it reads these fields and the environment-id header with the
+// sync-multi-namespace capability (capabilities.CapabilityMultiNamespaceSync), which the agent
+// exposes as ProContext.MultiNamespaceSyncSupportedInControlPlane. Without it an agent syncs one
+// namespace per Environment.
+//
+// The owner key is the pair (agentId, namespace), so one agent that watches several namespaces
+// owns the resources of each namespace separately, and the Control Plane refuses the same agent
+// from another namespace even with gitOpsOwnership off. An owner recorded before the namespace was
+// (an empty namespace) matches any namespace of its agent, and its next sync records the
+// namespace. A resource that a per-namespace agent synced keeps that agent as owner while
+// gitOpsOwnership is on, until its testkube.io/gitops-owner annotation names the agent that now
+// watches its namespace; with the setting off, that agent takes it over on its next sync.
+//
+// The manager runs with leader election unless LEADER_ELECTION_DISABLED is set, so one replica
+// syncs; the lease is testkube-controllers-<APIServerFullname> in TESTKUBE_NAMESPACE.
+// GITOPS_EXECUTE_IN_SOURCE_NAMESPACE makes a synced workflow run in its metadata.namespace when
+// execution.additionalNamespaces (TESTKUBE_EXECUTION_NAMESPACES) allows it, see
+// pkg/testworkflows/executionworker/kubernetesworker/doc.go.
+//
+// The six syncable kinds, the Control Plane resources (Boards and the AI kinds) and the ConfigMaps
+// Skills are read from are watched in every namespace of GITOPS_NAMESPACES. The manager caches
+// TestWorkflowExecution objects only in TESTKUBE_NAMESPACE, and lists that kind only with
+// ENABLE_K8S_CONTROLLERS, because it resolves the kind when it is created and a GitOps-only agent
+// may lack its CRD.
 //
 // The agent needs get, list and watch on the six syncable kinds in every namespace it watches
 // (testworkflows, testworkflowtemplates and workflowtriggers in testworkflows.testkube.io,
@@ -144,23 +160,41 @@
 // cache, and the manager, and with it the agent, stops. Listing a namespace in
 // additionalNamespaces of the testkube-api chart is not enough: the Role it renders there covers
 // only the trigger watchers' built-in kinds. Add the six kinds with rbac.extraWatchedResources,
-// which that Role includes, or grant them with a Role or ClusterRole of your own.
+// which that Role includes, or grant them with a Role or ClusterRole of your own. A Control Plane
+// resource kind, and the ConfigMap watch of the Skill sync, needs the same in every watched
+// namespace too; the agent checks that at startup and skips the kind, or the watch, with a warning
+// rather than stopping.
 //
 // A store call takes a Target (target.go): the namespace of the resource and the Environment that
-// config.GitOpsNamespaces.EnvironmentID maps it to, empty for the Environment of the agent token.
-// The grpc client puts the namespace on every update and delete. It sends the environment-id
-// header only for an Environment other than the one of the agent token, because a Control Plane
-// without sync-multi-namespace refuses the header. It adds the label SourceNamespaceLabel
-// (testkube.io/source-namespace) to a copy of each resource it sends, so the Kubernetes object in
-// the cache stays unchanged. The Control Plane keys a resource by its name in an Environment, so
+// config.GitOpsNamespaces.EnvironmentID maps it to, empty for the Environment of the agent token
+// (ProContext.TokenEnvID). The grpc client puts the namespace on every update and delete. With
+// sync-multi-namespace it sends the environment-id header on every call, the token Environment
+// included (Client.SendTokenEnvironment), because the Control Plane refuses a call without it from
+// an agent of several Environments as ambiguous. Without the capability it sends the header only
+// for another Environment, which the start-up check then refuses, because such a Control Plane
+// refuses the header. It adds the label SourceNamespaceLabel (testkube.io/source-namespace) to a
+// copy of each resource it sends, so the Kubernetes object in the cache stays unchanged. A name is
+// unique within an Environment across every namespace that syncs into it: the Control Plane keys a
+// resource by its name in an Environment, so
 // the controller package refuses a second resource with the same name from another namespace of
-// the same Environment (ErrNameCollision); the controller package documents the rule.
+// the same Environment (ErrNameCollision); the controller package documents the rule. Control
+// Plane resources follow it per kind, as their ControlPlaneResource and ControlPlaneResourceId
+// messages are keyed by kind and name, and carry the namespace like the other kinds. A Board
+// belongs to the Organization, so Boards of one name collide across every watched namespace,
+// whatever Environment each syncs into.
 //
 // The Control Plane side lives in testkube-cloud-api: it persists the owner on the six syncable
 // tables and enforces it in internal/sync/ownership.go, on every Upsert and Delete path.
-// Enforcement is opt-in per organization (the gitOpsOwnership setting), so with it off an agent
-// never sees a conflict. Ownership is transferred from Git by setting the testkube.io/gitops-owner
-// annotation on the Kubernetes resource to the new owner's agent ID. The agent sends the
-// annotation with the resource, and the Control Plane reads it, so the agent needs no code for it.
-// The agent name is display-only and never authorizes anything.
+// Enforcement between agents is opt-in per organization (the gitOpsOwnership setting): with it
+// off another agent takes a resource over, and only the same agent from another namespace sees a
+// conflict. Ownership is transferred from Git by setting the testkube.io/gitops-owner annotation
+// on the Kubernetes resource to the new owner's agent ID; it moves a resource between agents, not
+// between namespaces of one agent. The agent sends the annotation with the resource, and the
+// Control Plane reads it, so the agent needs no code for it. The agent name is display-only and
+// never authorizes anything.
+//
+// The same rules are in testkube-cloud-api's internal/sync/doc.go, and a change to a rule here is
+// a change there. It reads the namespace fields in its internal/sync/grpc, and the environment-id
+// header, which the Control Plane checks against the Environments of the agent, in its gRPC
+// authentication (internal/auth/grpc).
 package sync

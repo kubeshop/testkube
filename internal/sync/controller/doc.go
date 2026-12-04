@@ -15,10 +15,31 @@
 // A delete must not remove the record of another namespace. When another watched namespace of the
 // same Environment still holds a resource of the same name, syncDelete sends the winning one of
 // them instead of the delete. The delete of a refused resource so keeps the winner, and the delete
-// of the winner hands the record to the next one. With gitOpsOwnership on, the Control Plane refuses
-// that update with an ownership conflict when the record belongs to the deleted resource. On such a
-// conflict, or on any other rejection of that update, such as an invalid resource, syncDelete
-// deletes the record, and the next resource syncs after its next change.
+// of the winner hands the record to the next one. The Control Plane refuses that update with an
+// ownership conflict while the record belongs to the deleted resource, as it keys the owner by
+// agent and namespace even with gitOpsOwnership off. On such a conflict syncDelete deletes the
+// record and sends the next resource again, which then claims it. On any other rejection of that
+// update, such as an invalid resource, syncDelete deletes the record, and the next resource syncs
+// after its next change.
+//
+// The Control Plane resource kinds (controlPlaneResourceSync) apply the same rule per kind. A kind
+// shared by every Environment of the Organization (declarative.ScopeOrganization, a Board) is one
+// record whatever Environment its namespace syncs into, so for it the rule compares every watched
+// namespace, not only those of one Environment; the winner of a handover still goes to the
+// Environment of its own namespace. The creationTimestamp decides which resource syncs, but not
+// which one holds the record: a newer resource keeps the record it synced when an older one appears
+// in a newly watched namespace, and a handover moves the record to a newer one. So the runner
+// remembers the resource whose update the store last took for each record, with its namespace and
+// UID (recordHolders), and the delete of a resource sends nothing while a resource of another
+// namespace holds its record, even one that paused its sync since. The delete of a resource whose
+// namespace holds the record (the holder, or a resource that replaced it under a new UID), or whose
+// holder the runner does not know (after a restart), prepares the next resource as an update would
+// (its SKILL.md read, and normalized), and deletes the record instead when that resource pauses its
+// sync with testkube.io/no-gitops-sync or is invalid, since it could not take the record either. A
+// next resource refused for ownership is sent again once the record is deleted, so it claims it. A
+// failure that a retry may clear, such as a missing ConfigMap, is retried. With the holder unknown,
+// the Control Plane's ownership check keeps the delete from removing a record owned from another
+// namespace.
 //
 // Some store rejections do not clear on retry: an ownership conflict, an invalid resource, a
 // forbidden Environment or a name collision (see syncagent.IsRejection). terminalOnRejection wraps
