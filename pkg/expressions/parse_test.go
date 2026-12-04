@@ -440,6 +440,11 @@ func TestCompileStandardLib(t *testing.T) {
 	assert.Equal(t, `"1700000000123456789"`, MustCompile(`string(at(json("[1700000000123456789]"), 0))`).String())
 	assert.Equal(t, `"{\"a\":[1,2.5,1e+30]}"`, MustCompile(`tojson(json("{\"a\": [1, 2.5, 1e30]}"))`).String())
 	assert.Error(t, errOnly(Compile(`json("1 2")`)))
+	assert.Error(t, errOnly(Compile(`json("1]")`)))
+	assert.Error(t, errOnly(Compile(`json("{} }")`)))
+	assert.Error(t, errOnly(Compile(`json("{\"id\": 1, \"value\": 1e400}")`)))
+	assert.Equal(t, `{"a":1}`, MustCompile(`json(" {\"a\": 1} 
+")`).String())
 	assert.Equal(t, `"{\"a\":500}"`, MustCompile(`tojson({"a": 500})`).String())
 	assert.Equal(t, `"500.8"`, MustCompile(`tojson(500.8)`).String())
 	assert.Equal(t, `"\"500.8\""`, MustCompile(`tojson("500.8")`).String())

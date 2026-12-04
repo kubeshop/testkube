@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"maps"
 	math2 "math"
 	"os"
@@ -252,13 +253,22 @@ var stdFunctions = map[string]StdFunction{
 			decoder := json.NewDecoder(strings.NewReader(value[0].Value().(string)))
 			decoder.UseNumber()
 			err := decoder.Decode(&v)
-			if err == nil && decoder.More() {
-				err = errors.New("invalid character after top-level value")
+			if err == nil {
+				// Anything after the value is an error, like json.Unmarshal reports it.
+				var extra interface{}
+				if err = decoder.Decode(&extra); err == io.EOF {
+					err = nil
+				} else if err == nil {
+					err = errors.New("invalid character after top-level value")
+				}
+			}
+			if err == nil {
+				v, err = decodeJSONNumbers(v)
 			}
 			if err != nil {
 				return nil, fmt.Errorf(`"json" function had problem unmarshalling: %w`, err)
 			}
-			return NewValue(decodeJSONNumbers(v)), nil
+			return NewValue(v), nil
 		}),
 	},
 	"toyaml": {
@@ -776,26 +786,35 @@ const (
 // they are whole numbers that fit, and into float64 otherwise. Decoding straight into
 // float64 rounded every integer above 2^53, like IDs and timestamps in nanoseconds,
 // while yaml() kept them exact.
-func decodeJSONNumbers(v interface{}) interface{} {
+func decodeJSONNumbers(v interface{}) (interface{}, error) {
+	var err error
 	switch t := v.(type) {
 	case json.Number:
 		if i, err := t.Int64(); err == nil {
-			return i
+			return i, nil
 		}
-		f, _ := t.Float64()
-		return f
+		// Out of range for a float64 too, like 1e400, which json.Unmarshal rejected.
+		f, err := t.Float64()
+		if err != nil {
+			return nil, err
+		}
+		return f, nil
 	case map[string]interface{}:
 		for k := range t {
-			t[k] = decodeJSONNumbers(t[k])
+			if t[k], err = decodeJSONNumbers(t[k]); err != nil {
+				return nil, err
+			}
 		}
-		return t
+		return t, nil
 	case []interface{}:
 		for i := range t {
-			t[i] = decodeJSONNumbers(t[i])
+			if t[i], err = decodeJSONNumbers(t[i]); err != nil {
+				return nil, err
+			}
 		}
-		return t
+		return t, nil
 	}
-	return v
+	return v, nil
 }
 
 // stringifyYAMLKeys turns the maps with non-string keys, which YAML decodes for keys
