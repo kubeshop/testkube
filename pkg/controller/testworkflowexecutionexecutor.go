@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"fmt"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/errors"
@@ -15,9 +16,15 @@ import (
 	testworkflowsv1 "github.com/kubeshop/testkube/api/testworkflows/v1"
 	testkubev1 "github.com/kubeshop/testkube/pkg/api/v1/testkube"
 	"github.com/kubeshop/testkube/pkg/cloud"
+	"github.com/kubeshop/testkube/pkg/maintenance"
 	"github.com/kubeshop/testkube/pkg/mapper/testworkflows"
 	"github.com/kubeshop/testkube/pkg/testworkflows/testworkflowexecutor"
 )
+
+// maintenanceRequeueInterval is how long the controller waits before asking again to schedule an
+// execution that a maintenance mode refused. The agent reads the mode about as often
+// (MAINTENANCE_POLL_INTERVAL), so a shorter wait would only repeat the refusal.
+const maintenanceRequeueInterval = 30 * time.Second
 
 type TestWorkflowExecutor interface {
 	Execute(ctx context.Context, request *cloud.ScheduleRequest) ([]testkubev1.TestWorkflowExecution, error)
@@ -106,6 +113,12 @@ func testWorkflowExecutionExecutor(client client.Client, recorder events.EventRe
 			User:                 user,
 		})
 
+		if maintenance.IsError(err) {
+			// Refused only until the maintenance ends: keep the generation open and ask again,
+			// so the execution starts afterwards instead of being dropped for good.
+			recorder.Eventf(&twe, nil, corev1.EventTypeNormal, "WaitingForMaintenance", "ScheduleExecution", "%s", err.Error())
+			return ctrl.Result{RequeueAfter: maintenanceRequeueInterval}, nil
+		}
 		if err != nil {
 			execErr := fmt.Errorf("executing test workflow from execution %q: %w", twe.Name, err)
 			// Update the status with the error and set Generation to prevent infinite retries.

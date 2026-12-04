@@ -11,9 +11,10 @@ import (
 )
 
 // readOnlyAllowedRoutes are the routes, by method, that are not GET but still allowed when the
-// runner is read-only: validation and preview, which only read, and the actions on executions that
-// are already running, which a drained runner must still be able to stop. Each pattern matches one
-// route exactly: a resource name must never turn a named update into an allowed route.
+// runner is read-only: validation (of workflows, templates and repositories) and preview, which
+// only read, and the actions on executions that are already running, which a drained runner must
+// still be able to stop. Each pattern matches one route exactly: a resource name must never turn a
+// named update into an allowed route.
 var readOnlyAllowedRoutes = map[string][]*regexp.Regexp{
 	http.MethodPut: {
 		regexp.MustCompile(`^/v1/test-workflows/?$`),
@@ -21,6 +22,8 @@ var readOnlyAllowedRoutes = map[string][]*regexp.Regexp{
 	},
 	http.MethodPost: {
 		regexp.MustCompile(`^/v1/preview-test-workflow/?$`),
+		// Repository validation fetches Git into a temporary directory and removes it.
+		regexp.MustCompile(`^/v1/repositories/?$`),
 		regexp.MustCompile(`^/v1/test-workflows/[^/]+/abort/?$`),
 		regexp.MustCompile(`^/v1/test-workflows/[^/]+/executions/[^/]+/(abort|pause|resume)/?$`),
 		regexp.MustCompile(`^/v1/test-workflow-executions/[^/]+/(abort|pause|resume)/?$`),

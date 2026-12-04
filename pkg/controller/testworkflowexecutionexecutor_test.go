@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -21,6 +22,7 @@ import (
 	testworkflowsv1 "github.com/kubeshop/testkube/api/testworkflows/v1"
 	testkubev1 "github.com/kubeshop/testkube/pkg/api/v1/testkube"
 	"github.com/kubeshop/testkube/pkg/cloud"
+	"github.com/kubeshop/testkube/pkg/maintenance"
 )
 
 var scheduleCmpOpts = []cmp.Option{
@@ -366,5 +368,58 @@ func TestInNamespace(t *testing.T) {
 			assert.Equal(t, tt.want, p.Update(event.UpdateEvent{ObjectOld: obj, ObjectNew: obj}), "update")
 			assert.Equal(t, tt.want, p.Delete(event.DeleteEvent{Object: obj}), "delete")
 		})
+	}
+}
+
+// Requirement: an execution refused because of a maintenance mode is not marked done. The
+// controller asks again later, and schedules it once the maintenance ends.
+func TestWorkflowExecutionExecutorController_WaitsForMaintenance(t *testing.T) {
+	scheme := runtime.NewScheme()
+	if err := testworkflowsv1.AddToScheme(scheme); err != nil {
+		t.Fatalf("failed to add testworkflowsv1 to scheme: %v", err)
+	}
+	twe := &testworkflowsv1.TestWorkflowExecution{
+		TypeMeta:   metav1.TypeMeta{Kind: "TestWorkflowExecution", APIVersion: "testworkflows.testkube.io/v1"},
+		ObjectMeta: metav1.ObjectMeta{Name: "test-workflow-execution", Namespace: "test-namespace", Generation: 1},
+		Spec:       testworkflowsv1.TestWorkflowExecutionSpec{TestWorkflow: &v1.LocalObjectReference{Name: "test-workflow"}},
+	}
+	k8sClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(twe).WithStatusSubresource(&testworkflowsv1.TestWorkflowExecution{}).Build()
+	request := reconcile.Request{NamespacedName: client.ObjectKey{Name: twe.Name, Namespace: twe.Namespace}}
+	exec := &fakeTestWorkflowExecutor{err: fmt.Errorf("%w: the agent is in drain mode", maintenance.ErrMaintenance)}
+	recorder := newFakeEventRecorder(10)
+	reconciler := testWorkflowExecutionExecutor(k8sClient, recorder, exec)
+
+	result, err := reconciler.Reconcile(context.Background(), request)
+	if err != nil {
+		t.Fatalf("reconcile: %v", err)
+	}
+	if result.RequeueAfter != maintenanceRequeueInterval {
+		t.Errorf("RequeueAfter = %v, want %v", result.RequeueAfter, maintenanceRequeueInterval)
+	}
+	var stored testworkflowsv1.TestWorkflowExecution
+	if err := k8sClient.Get(context.Background(), request.NamespacedName, &stored); err != nil {
+		t.Fatalf("get TestWorkflowExecution: %v", err)
+	}
+	if stored.Status.Generation != 0 || stored.Status.Error != "" {
+		t.Errorf("status = %+v, want untouched so the generation is tried again", stored.Status)
+	}
+	if got := <-recorder.Events; !strings.HasPrefix(got, "Normal WaitingForMaintenance ") {
+		t.Errorf("event = %q, want a WaitingForMaintenance event", got)
+	}
+
+	// The maintenance ends: the next reconcile schedules the execution.
+	exec.err = nil
+	exec.req = nil
+	if _, err := reconciler.Reconcile(context.Background(), request); err != nil {
+		t.Fatalf("reconcile after maintenance: %v", err)
+	}
+	if exec.req == nil {
+		t.Fatal("the execution was not scheduled after the maintenance ended")
+	}
+	if err := k8sClient.Get(context.Background(), request.NamespacedName, &stored); err != nil {
+		t.Fatalf("get TestWorkflowExecution: %v", err)
+	}
+	if stored.Status.Generation != 1 {
+		t.Errorf("Status.Generation = %d, want 1 once scheduled", stored.Status.Generation)
 	}
 }
