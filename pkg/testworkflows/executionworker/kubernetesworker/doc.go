@@ -12,7 +12,8 @@
 // spec.job.namespace can be a template over the config, such as {{ config.namespace }}. ApplyWorkflowConfig of
 // testworkflowresolver resolves it before the worker reads it. IntermediateExecution.Resolve of the scheduler also
 // resolves execution values, such as execution.id and execution.tags. A value that only the pod knows, such as
-// execution.lineage, stays unresolved and reaches the namespace check as text.
+// execution.lineage, stays unresolved and reaches the namespace check as text. The API creates the secrets of inline
+// credentials when it saves a workflow or a template, so it refuses a template in spec.job.namespace when there are such secrets.
 //
 // A metadata.namespace that Cluster.Namespaces does not hold falls back to the default namespace without an error,
 // because the operator did not allow it on this runner. The worker cannot tell how a workflow was created, so a
