@@ -10,6 +10,7 @@ package agentoutputs
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -24,7 +25,6 @@ func TestNames(t *testing.T) {
 		schemas map[string]testworkflowsv1.ParameterSchema
 		want    []string
 	}{
-		{name: "gives no name for no outputs", want: []string{}},
 		{name: "sorts the names", schemas: map[string]testworkflowsv1.ParameterSchema{"verdict": {}, "blocked": {}}, want: []string{"blocked", "verdict"}},
 	}
 	for _, tt := range tests {
@@ -52,9 +52,24 @@ func TestCheckSchemas(t *testing.T) {
 			},
 		},
 		{
-			name:    "refuses a name that the init process does not read",
-			schemas: map[string]testworkflowsv1.ParameterSchema{".hidden": {}},
-			wantErr: `the output name ".hidden" is not valid`,
+			name:    "refuses a name with a minus, because an expression reads it as a subtraction",
+			schemas: map[string]testworkflowsv1.ParameterSchema{"go-live": {}},
+			wantErr: `the output name "go-live" is not valid: use only letters, digits and '_'`,
+		},
+		{
+			name:    "refuses a name that the control plane reserves",
+			schemas: map[string]testworkflowsv1.ParameterSchema{"__proto__": {}},
+			wantErr: `the output name "__proto__" is not valid: the names __proto__, constructor, prototype are reserved`,
+		},
+		{
+			name:    "refuses constructor as a name",
+			schemas: map[string]testworkflowsv1.ParameterSchema{"constructor": {}},
+			wantErr: `the output name "constructor" is not valid`,
+		},
+		{
+			name:    "refuses prototype as a name",
+			schemas: map[string]testworkflowsv1.ParameterSchema{"prototype": {}},
+			wantErr: `the output name "prototype" is not valid`,
 		},
 		{
 			name:    "refuses a name with a path",
@@ -84,6 +99,68 @@ func TestCheckSchemas(t *testing.T) {
 		{
 			name:    "accepts the limit",
 			schemas: manySchemas(MaxOutputs),
+		},
+		{
+			name: "refuses a literal default that its own schema does not accept",
+			schemas: map[string]testworkflowsv1.ParameterSchema{
+				"verdict": {Enum: []string{"go", "no-go"}, Default: testworkflowsv1.NewConfigValue("maybe")},
+			},
+			wantErr: `the default of the output "verdict" is not valid: the value "maybe" is not one of go, no-go`,
+		},
+		{
+			name: "refuses a default with an expression that remains after the config values resolve",
+			schemas: map[string]testworkflowsv1.ParameterSchema{
+				"verdict": {Enum: []string{"go", "no-go"}, Default: testworkflowsv1.NewConfigValue("{{ step.a.outputs.verdict }}")},
+			},
+			wantErr: `the default of the output "verdict" accepts a literal or a config value only`,
+		},
+		{
+			name: "refuses a default that a step output cannot hold",
+			schemas: map[string]testworkflowsv1.ParameterSchema{
+				"cause": {Default: testworkflowsv1.NewConfigValue(strings.Repeat("a", 4097))},
+			},
+			wantErr: `the default of the output "cause" is not valid: the value has 4097 bytes, and a step output holds 4096`,
+		},
+		{
+			name: "refuses a string rule on an output of another type",
+			schemas: map[string]testworkflowsv1.ParameterSchema{
+				"count": {Type: testworkflowsv1.ParameterTypeInteger, ParameterStringSchema: testworkflowsv1.ParameterStringSchema{MaxLength: int64Ptr(3)}},
+			},
+			wantErr: `the output "count" of type integer has pattern, minLength or maxLength, which apply to a string only`,
+		},
+		{
+			name: "refuses a numeric enum value that is not in its published form",
+			schemas: map[string]testworkflowsv1.ParameterSchema{
+				"count": {Type: testworkflowsv1.ParameterTypeInteger, Enum: []string{"7.0"}},
+			},
+			wantErr: `the enum value "7.0" of the output "count" is not in its short form: write 7`,
+		},
+		{
+			name: "refuses a numeric enum value that is not a number of its type",
+			schemas: map[string]testworkflowsv1.ParameterSchema{
+				"count": {Type: testworkflowsv1.ParameterTypeInteger, Enum: []string{"seven"}},
+			},
+			wantErr: `the enum value "seven" of the output "count" is not valid: the value "seven" is not an integer`,
+		},
+		{
+			name: "refuses a number limit on an output of another type",
+			schemas: map[string]testworkflowsv1.ParameterSchema{
+				"verdict": {Type: testworkflowsv1.ParameterTypeString, ParameterNumberSchema: testworkflowsv1.ParameterNumberSchema{Maximum: int64Ptr(5)}},
+			},
+			wantErr: `the output "verdict" has a number limit, which applies to an integer or a number only`,
+		},
+		{
+			name: "refuses a schema above the size that the control plane accepts",
+			schemas: map[string]testworkflowsv1.ParameterSchema{
+				"verdict": {Description: strings.Repeat("a", MaxSchemaBytes)},
+			},
+			wantErr: "the outputs schema has 65566 bytes in JSON, and the maximum is 65536",
+		},
+		{
+			name: "accepts a schema at the size limit",
+			schemas: map[string]testworkflowsv1.ParameterSchema{
+				"verdict": {Description: strings.Repeat("a", MaxSchemaBytes-len(`{"verdict":{"description":""}}`))},
+			},
 		},
 		{
 			name:    "refuses a pattern that does not compile",

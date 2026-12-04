@@ -155,7 +155,7 @@ func ProcessAgent(_ testworkflowprocessor.InternalProcessor, layer testworkflowp
 
 // operationsBeforeAgent lists the operations of the step that make a stage before the agent
 // stage. The processor gives the ID of a step to its first stage only. The init process collects
-// the outputs of the stage with the ID, so with one of these operations it loses the session output.
+// the outputs of the stage with the ID, so with one of these operations it loses the declared outputs.
 func operationsBeforeAgent(step testworkflowsv1.Step) []string {
 	var before []string
 	if step.Delay != "" {

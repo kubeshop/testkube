@@ -52,26 +52,33 @@
 //     The command reads the last block only when no text follows it, because an earlier block
 //     can be a quote from a tool. It checks each field against its schema, and writes each
 //     value as a step output, so a later step reads step.<id>.outputs.<name>. A value is text,
-//     a number or a boolean; a list and an object fail. A field that the answer does not have
-//     takes its default.
+//     a number or a boolean; a list and an object fail. A number goes out in its short decimal
+//     form, so "+7" and "7.0" give "7" for an integer. A field that the answer does not have,
+//     or that is null, takes its default.
 //   - A control plane with the capability tw-agent-step-outputs gives the AI Agent a tool for the
 //     outputs. The command sends it the schemas, adds no contract to the prompt, and takes the
 //     fields that the turn returns. It checks them the same way, because it trusts no other check.
 //     It then reads no block from the answer: the prompt asks for none, so a block there can
 //     only be text that the AI Agent quoted from a tool, and that text can come from an
 //     attacker. A turn with no call of the tool gives no outputs.
-//   - An answer with no valid outputs fails the step. Then, and when the turn fails or the
-//     control plane refuses it, the command writes the default of each output that has one. A
-//     condition on an output that does not exist aborts the execution, and with a default it
-//     reads a known value, such as "no-go". An output with no default has no value then.
-//     So a default is the value for "the AI Agent said nothing", and a later step acts on it.
-//     It must be the value that is safe to act on: "no-go" for a gate, "unknown" for a category.
-//     The command prints a warning with the defaults that it used, because in an expression a
-//     default looks the same as a value from the AI Agent.
-//   - The command fails before the first call for an output name that the init process does
-//     not read as a file, and for a default that its schema refuses. The processor refuses
-//     the same names when it processes the workflow, and also more than 32 outputs, and
-//     sensitive or format on an output, because neither has an effect on an output.
+//   - The command writes the default of each output that has one before it starts the turn, and
+//     the valid values of the AI Agent replace them at the end. A timeout kills the step with no
+//     warning, so the defaults must exist before the turn. An answer with no valid outputs, and a
+//     spec that does not resolve, fail the step, and the command writes the defaults then too. A condition on an output that does
+//     not exist aborts the execution, and with a default it reads a known value, such as
+//     "no-go". An output with no default has no value then. So a default is the value for "the
+//     AI Agent said nothing", and a later step acts on it. It must be the value that is safe to
+//     act on: "no-go" for a gate, "unknown" for a category. The command prints a warning with
+//     the defaults that it used, because in an expression a default looks the same as a value
+//     from the AI Agent.
+//   - The command fails before the first call for an output name with a character other than
+//     a letter, a digit or '_', for __proto__, constructor and prototype, which the control
+//     plane reserves, and for a default that its schema refuses. The processor refuses the same
+//     names and defaults when it processes the workflow, and also a default with an expression,
+//     more than agentoutputs.MaxOutputs outputs, a schema above agentoutputs.MaxSchemaBytes in
+//     JSON, a rule that the type of the output does not use, a numeric enum value that is not in
+//     its published form, such as 7.0, and sensitive or format on an output, because neither has
+//     an effect on an output.
 //   - The processor gives an ID to each step, so each agent step has a results directory. When
 //     the step has no results directory, the command fails before it starts a turn.
 //   - The ID goes to the first stage of a step only, and the init process collects the outputs
@@ -81,6 +88,8 @@
 //     retry of that call returns the same turn.
 //   - When the step stops before the turn ends, the command asks the control plane one time to
 //     cancel the turn. The call has its own short deadline, because the context of the step is
-//     done by then.
+//     done by then. A timeout is different: the init process kills the step with SIGKILL, so the
+//     command cannot cancel the turn. The turn then runs until the control plane finds that no
+//     step reads it and cancels it.
 //   - The command does not mask the prompt. It cannot read the list of secret values.
 package commands

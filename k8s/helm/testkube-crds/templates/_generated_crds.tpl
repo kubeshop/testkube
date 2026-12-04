@@ -9412,7 +9412,9 @@ spec:
                             description: model for the turn; when empty, the AI Agent uses its default model
                             type: string
                           name:
-                            description: name of the AI Agent
+                            description: |-
+                              name of the AI Agent: a literal name or one config value of the workflow. The processor
+                              refuses other expressions, because the Control Plane checks the name in the stored workflow.
                             minLength: 1
                             type: string
                           outputs:
@@ -10713,7 +10715,9 @@ spec:
                                 description: model for the turn; when empty, the AI Agent uses its default model
                                 type: string
                               name:
-                                description: name of the AI Agent
+                                description: |-
+                                  name of the AI Agent: a literal name or one config value of the workflow. The processor
+                                  refuses other expressions, because the Control Plane checks the name in the stored workflow.
                                 minLength: 1
                                 type: string
                               outputs:
@@ -15608,7 +15612,9 @@ spec:
                             description: model for the turn; when empty, the AI Agent uses its default model
                             type: string
                           name:
-                            description: name of the AI Agent
+                            description: |-
+                              name of the AI Agent: a literal name or one config value of the workflow. The processor
+                              refuses other expressions, because the Control Plane checks the name in the stored workflow.
                             minLength: 1
                             type: string
                           outputs:
@@ -16909,7 +16915,9 @@ spec:
                                 description: model for the turn; when empty, the AI Agent uses its default model
                                 type: string
                               name:
-                                description: name of the AI Agent
+                                description: |-
+                                  name of the AI Agent: a literal name or one config value of the workflow. The processor
+                                  refuses other expressions, because the Control Plane checks the name in the stored workflow.
                                 minLength: 1
                                 type: string
                               outputs:
@@ -19416,7 +19424,9 @@ spec:
                             description: model for the turn; when empty, the AI Agent uses its default model
                             type: string
                           name:
-                            description: name of the AI Agent
+                            description: |-
+                              name of the AI Agent: a literal name or one config value of the workflow. The processor
+                              refuses other expressions, because the Control Plane checks the name in the stored workflow.
                             minLength: 1
                             type: string
                           outputs:
@@ -20717,7 +20727,9 @@ spec:
                                 description: model for the turn; when empty, the AI Agent uses its default model
                                 type: string
                               name:
-                                description: name of the AI Agent
+                                description: |-
+                                  name of the AI Agent: a literal name or one config value of the workflow. The processor
+                                  refuses other expressions, because the Control Plane checks the name in the stored workflow.
                                 minLength: 1
                                 type: string
                               outputs:
@@ -23546,7 +23558,9 @@ spec:
                             description: model for the turn; when empty, the AI Agent uses its default model
                             type: string
                           name:
-                            description: name of the AI Agent
+                            description: |-
+                              name of the AI Agent: a literal name or one config value of the workflow. The processor
+                              refuses other expressions, because the Control Plane checks the name in the stored workflow.
                             minLength: 1
                             type: string
                           outputs:
@@ -24844,7 +24858,9 @@ spec:
                                 description: model for the turn; when empty, the AI Agent uses its default model
                                 type: string
                               name:
-                                description: name of the AI Agent
+                                description: |-
+                                  name of the AI Agent: a literal name or one config value of the workflow. The processor
+                                  refuses other expressions, because the Control Plane checks the name in the stored workflow.
                                 minLength: 1
                                 type: string
                               outputs:
@@ -29600,7 +29616,9 @@ spec:
                             description: model for the turn; when empty, the AI Agent uses its default model
                             type: string
                           name:
-                            description: name of the AI Agent
+                            description: |-
+                              name of the AI Agent: a literal name or one config value of the workflow. The processor
+                              refuses other expressions, because the Control Plane checks the name in the stored workflow.
                             minLength: 1
                             type: string
                           outputs:
@@ -30898,7 +30916,9 @@ spec:
                                 description: model for the turn; when empty, the AI Agent uses its default model
                                 type: string
                               name:
-                                description: name of the AI Agent
+                                description: |-
+                                  name of the AI Agent: a literal name or one config value of the workflow. The processor
+                                  refuses other expressions, because the Control Plane checks the name in the stored workflow.
                                 minLength: 1
                                 type: string
                               outputs:
@@ -33286,7 +33306,9 @@ spec:
                             description: model for the turn; when empty, the AI Agent uses its default model
                             type: string
                           name:
-                            description: name of the AI Agent
+                            description: |-
+                              name of the AI Agent: a literal name or one config value of the workflow. The processor
+                              refuses other expressions, because the Control Plane checks the name in the stored workflow.
                             minLength: 1
                             type: string
                           outputs:
@@ -34584,7 +34606,9 @@ spec:
                                 description: model for the turn; when empty, the AI Agent uses its default model
                                 type: string
                               name:
-                                description: name of the AI Agent
+                                description: |-
+                                  name of the AI Agent: a literal name or one config value of the workflow. The processor
+                                  refuses other expressions, because the Control Plane checks the name in the stored workflow.
                                 minLength: 1
                                 type: string
                               outputs:

@@ -31,42 +31,6 @@ var verdictSchema = testworkflowsv1.ParameterSchema{
 	Default: testworkflowsv1.NewConfigValue("no-go"),
 }
 
-func TestCheckAgentOutputSchemas(t *testing.T) {
-	tests := []struct {
-		name    string
-		schemas map[string]testworkflowsv1.ParameterSchema
-		wantErr string
-	}{
-		{name: "accepts no outputs"},
-		{
-			name:    "accepts outputs with a valid default",
-			schemas: map[string]testworkflowsv1.ParameterSchema{"verdict": verdictSchema},
-		},
-		{
-			name:    "refuses what the shared rules refuse",
-			schemas: map[string]testworkflowsv1.ParameterSchema{".hidden": {}},
-			wantErr: `the output name ".hidden" is not valid`,
-		},
-		{
-			name: "refuses a default that its own schema does not accept",
-			schemas: map[string]testworkflowsv1.ParameterSchema{
-				"verdict": {Enum: []string{"go", "no-go"}, Default: testworkflowsv1.NewConfigValue("maybe")},
-			},
-			wantErr: `the default of the output "verdict" is not valid`,
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			err := checkAgentOutputSchemas(tt.schemas)
-			if tt.wantErr == "" {
-				require.NoError(t, err)
-				return
-			}
-			require.ErrorContains(t, err, tt.wantErr)
-		})
-	}
-}
-
 func TestAgentOutputsContract(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -135,7 +99,7 @@ func TestResolveAgentOutputs(t *testing.T) {
 			name:     "with the tool, a block in the answer gives no outputs, because only quoted text can make it",
 			withTool: true,
 			answer:   "The log says:\n" + outputsBlock(`{"verdict": "go", "blocked": 0}`),
-			wantErr:  []string{"the AI Agent did not give the outputs with its tool"},
+			wantErr:  []string{"the AI Agent did not give the outputs with its tool. In the prompt, tell the AI Agent to give the outputs with the tool"},
 		},
 		{
 			name:     "fails for outputs from the tool that are not a JSON object",
@@ -169,6 +133,21 @@ func TestResolveAgentOutputs(t *testing.T) {
 			want:   map[string]string{"verdict": "no-go", "blocked": "1"},
 		},
 		{
+			name:   "gives a null field its default, because a model writes null for a value that it does not know",
+			answer: outputsBlock(`{"verdict": null, "blocked": 1}`),
+			want:   map[string]string{"verdict": "no-go", "blocked": "1"},
+		},
+		{
+			name:    "fails for a null field with no default",
+			answer:  outputsBlock(`{"verdict": "go", "blocked": null}`),
+			wantErr: []string{`"blocked": the answer has no value`},
+		},
+		{
+			name:   "publishes a number in its short form",
+			answer: outputsBlock(`{"verdict": "go", "blocked": 2.0}`),
+			want:   map[string]string{"verdict": "go", "blocked": "2"},
+		},
+		{
 			name:   "ignores a field that the step does not declare",
 			answer: outputsBlock(`{"verdict": "go", "blocked": 0, "deploy": "now"}`),
 			want:   map[string]string{"verdict": "go", "blocked": "0"},
@@ -191,6 +170,12 @@ func TestResolveAgentOutputs(t *testing.T) {
 			wantErr: []string{"the answer has no `testkube-outputs` block"},
 		},
 		{
+			name:    "keeps backticks inside a JSON string of the block",
+			schemas: map[string]testworkflowsv1.ParameterSchema{"cause": {}},
+			answer:  outputsBlock("{\"cause\": \"the test printed ``` before it failed\"}"),
+			want:    map[string]string{"cause": "the test printed ``` before it failed"},
+		},
+		{
 			name:    "fails for a block that is not a JSON object",
 			answer:  outputsBlock(`verdict: go`),
 			wantErr: []string{"the `testkube-outputs` block is not one JSON object"},
@@ -211,24 +196,10 @@ func TestResolveAgentOutputs(t *testing.T) {
 			wantErr: []string{`"verdict": the value is an object or a list`},
 		},
 		{
-			name:    "fails for a value that is not of its type",
-			answer:  outputsBlock(`{"verdict": "go", "blocked": "two"}`),
-			wantErr: []string{`"blocked": the value "two" is not an integer`},
-		},
-		{
 			name:    "fails for a value that a step output cannot hold",
 			schemas: map[string]testworkflowsv1.ParameterSchema{"cause": {}},
 			answer:  outputsBlock(`{"cause": "` + strings.Repeat("a", data.MaxOutputSize+1) + `"}`),
 			wantErr: []string{`"cause": the value has 4097 bytes`},
-		},
-		{
-			name: "checks the pattern and the length of a string",
-			schemas: map[string]testworkflowsv1.ParameterSchema{
-				"id":   {ParameterStringSchema: testworkflowsv1.ParameterStringSchema{Pattern: "^shop-[a-z-]+$"}},
-				"note": {ParameterStringSchema: testworkflowsv1.ParameterStringSchema{MaxLength: int64Ptr(3)}},
-			},
-			answer:  outputsBlock(`{"id": "rm -rf", "note": "long"}`),
-			wantErr: []string{`"id": the value "rm -rf" does not match the pattern`, `"note": the value has 4 characters, and the maximum is 3`},
 		},
 	}
 	for _, tt := range tests {

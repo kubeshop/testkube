@@ -28,8 +28,10 @@ import (
 	"github.com/kubeshop/testkube/cmd/testworkflow-init/data"
 	"github.com/kubeshop/testkube/pkg/capabilities"
 	"github.com/kubeshop/testkube/pkg/cloud"
+	"github.com/kubeshop/testkube/pkg/controlplaneclient"
 	"github.com/kubeshop/testkube/pkg/executiondata"
 	"github.com/kubeshop/testkube/pkg/expressions"
+	"github.com/kubeshop/testkube/pkg/tcl/testworkflowstcl/agentoutputs"
 )
 
 const (
@@ -56,10 +58,15 @@ type fakeAgentTurns struct {
 	cancels []string
 	// cancelCtxErr is the state of the context of the cancel call.
 	cancelCtxErr error
+	// onStart runs at the start call.
+	onStart func()
 }
 
 func (f *fakeAgentTurns) StartAgentTurn(_ context.Context, req *cloud.StartAgentTurnRequest) (*cloud.AgentTurn, error) {
 	f.started = append(f.started, req)
+	if f.onStart != nil {
+		f.onStart()
+	}
 	return f.start.turn, f.start.err
 }
 
@@ -115,6 +122,8 @@ func TestAgentStep_Run(t *testing.T) {
 		outputs map[string]testworkflowsv1.ParameterSchema
 		// toolOutputs is whether the control plane gives the AI Agent a tool for the outputs.
 		toolOutputs bool
+		// connectErr is the error of the connection to the control plane.
+		connectErr error
 		// retry runs the step after an attempt that left its answer and its turn data.
 		retry bool
 
@@ -186,7 +195,15 @@ func TestAgentStep_Run(t *testing.T) {
 			outputs:     map[string]testworkflowsv1.ParameterSchema{"verdict": verdictSchema},
 			start:       agentReply{err: status.Error(codes.ResourceExhausted, "the execution started 20 turns")},
 			wantErr:     "cannot start the AI Agent",
-			wantLog:     []string{"warn: the AI Agent gave no valid outputs, so the step uses the defaults: verdict=no-go\n"},
+			wantLog:     []string{"warn: the step failed (cannot start the AI Agent \"failure-triage\": rpc error: code = ResourceExhausted desc = the execution started 20 turns), so it uses the defaults of its outputs: verdict=no-go\n"},
+			wantOutputs: map[string]string{"verdict": "no-go"},
+		},
+		{
+			name:        "writes the defaults when the step cannot reach the control plane",
+			outputs:     map[string]testworkflowsv1.ParameterSchema{"verdict": verdictSchema},
+			connectErr:  errors.New("control plane URL is not configured"),
+			wantErr:     "cannot reach the control plane: control plane URL is not configured",
+			wantLog:     []string{"warn: the step failed (cannot reach the control plane: control plane URL is not configured), so it uses the defaults of its outputs: verdict=no-go\n"},
 			wantOutputs: map[string]string{"verdict": "no-go"},
 		},
 		{
@@ -293,7 +310,9 @@ func TestAgentStep_Run(t *testing.T) {
 			var log bytes.Buffer
 			dir := t.TempDir()
 			step := &agentStep{
-				client:       client,
+				connect: func() (controlplaneclient.AgentTurnClient, error) {
+					return client, tt.connectErr
+				},
 				out:          &log,
 				requestID:    "request-1",
 				stepRef:      "ref-1",
@@ -302,6 +321,9 @@ func TestAgentStep_Run(t *testing.T) {
 				pollInterval: time.Millisecond,
 				toolOutputs:  tt.toolOutputs,
 			}
+			// A timeout kills the step with no warning, so the defaults must exist before the turn.
+			var outputsAtStart map[string]string
+			client.onStart = func() { outputsAtStart = readDir(t, step.outputsDir) }
 			if tt.noStepID {
 				step.resultsDir = ""
 			}
@@ -319,7 +341,7 @@ func TestAgentStep_Run(t *testing.T) {
 				require.NoError(t, err)
 			}
 
-			if tt.noStepID {
+			if tt.noStepID || tt.connectErr != nil {
 				assert.Empty(t, client.started)
 			} else {
 				require.Len(t, client.started, 1)
@@ -331,7 +353,7 @@ func TestAgentStep_Run(t *testing.T) {
 					wantPrompt += agentOutputsContract(tt.outputs)
 				}
 				assert.Equal(t, wantPrompt, client.started[0].GetPrompt())
-				wantSchema, err := agentOutputsSchemaJSON(tt.outputs)
+				wantSchema, err := agentoutputs.SchemaJSON(tt.outputs)
 				require.NoError(t, err)
 				assert.Equal(t, wantSchema, client.started[0].GetOutputsSchema())
 			}
@@ -351,6 +373,13 @@ func TestAgentStep_Run(t *testing.T) {
 			}
 			assert.Equal(t, tt.wantCancels, client.cancels)
 			assert.NoError(t, client.cancelCtxErr, "the cancel call must not use the context of the step")
+			if len(client.started) > 0 {
+				wantAtStart := agentOutputDefaults(tt.outputs)
+				if len(wantAtStart) == 0 {
+					wantAtStart = nil
+				}
+				assert.Equal(t, wantAtStart, outputsAtStart, "the step writes the defaults before it starts the turn")
+			}
 
 			assert.Equal(t, tt.wantOutputs, readDir(t, step.outputsDir))
 			files := readDir(t, filepath.Join(dir, "results"))

@@ -100,8 +100,11 @@ func resolveAgentSpec(spec testworkflowsv1.StepAgent, machines ...expressions.Ma
 
 // agentStep runs one turn of an AI Agent and gives its answer to the next steps.
 type agentStep struct {
-	client controlplaneclient.AgentTurnClient
-	out    io.Writer
+	// connect returns the client of the control plane. The step calls it after it writes the
+	// default outputs, so a step that cannot reach the control plane also leaves them.
+	connect func() (controlplaneclient.AgentTurnClient, error)
+	client  controlplaneclient.AgentTurnClient
+	out     io.Writer
 	// requestID identifies this attempt of the step. Each start call of the process sends it, so
 	// a retry of the call returns the turn that the first call started.
 	requestID string
@@ -121,22 +124,28 @@ type agentStep struct {
 // run runs the turn and gives the declared outputs a value. When the turn gives no valid
 // outputs, each output that has a default takes it, so a later condition reads a known value.
 func (s *agentStep) run(ctx context.Context, spec testworkflowsv1.StepAgent) error {
-	err := s.runTurn(ctx, spec)
-	if err != nil {
-		defaults := agentOutputDefaults(spec.Outputs)
-		if writeErr := s.writeOutputs(defaults); writeErr != nil {
-			s.printf("warn: cannot write the default outputs: %s\n", writeErr.Error())
-		} else if len(defaults) > 0 {
-			// A default here is not a value from the AI Agent, and a later step acts on it. The
-			// log says so, because the value looks the same as a real one in an expression.
-			names := make([]string, 0, len(defaults))
-			for _, name := range agentoutputs.Names(spec.Outputs) {
-				if value, ok := defaults[name]; ok {
-					names = append(names, name+"="+value)
-				}
+	if err := s.runTurn(ctx, spec); err != nil {
+		return s.failWithDefaults(spec.Outputs, err)
+	}
+	return nil
+}
+
+// failWithDefaults writes the default of each output after the step failed, and returns the
+// failure.
+func (s *agentStep) failWithDefaults(schemas map[string]testworkflowsv1.ParameterSchema, err error) error {
+	defaults := agentOutputDefaults(schemas)
+	if writeErr := s.writeOutputs(defaults); writeErr != nil {
+		s.printf("warn: cannot write the default outputs: %s\n", writeErr.Error())
+	} else if len(defaults) > 0 {
+		// A default here is not a value from the AI Agent, and a later step acts on it. The
+		// log says so, because the value looks the same as a real one in an expression.
+		names := make([]string, 0, len(defaults))
+		for _, name := range agentoutputs.Names(schemas) {
+			if value, ok := defaults[name]; ok {
+				names = append(names, name+"="+value)
 			}
-			s.printf("warn: the AI Agent gave no valid outputs, so the step uses the defaults: %s\n", strings.Join(names, ", "))
 		}
+		s.printf("warn: the step failed (%s), so it uses the defaults of its outputs: %s\n", err.Error(), strings.Join(names, ", "))
 	}
 	return err
 }
@@ -152,7 +161,13 @@ func (s *agentStep) runTurn(ctx context.Context, spec testworkflowsv1.StepAgent)
 	if err := s.removeTurnFiles(); err != nil {
 		return err
 	}
-	schema, err := agentOutputsSchemaJSON(spec.Outputs)
+	// The init process kills the step at its timeout, and a killed step writes nothing more. A
+	// condition on an output that does not exist aborts the execution. So the step writes the
+	// defaults before the turn, and the values of the AI Agent replace them at the end.
+	if err := s.writeOutputs(agentOutputDefaults(spec.Outputs)); err != nil {
+		return err
+	}
+	schema, err := agentoutputs.SchemaJSON(spec.Outputs)
 	if err != nil {
 		return &DefinitionError{Subject: agentSubject, Err: err}
 	}
@@ -160,6 +175,11 @@ func (s *agentStep) runTurn(ctx context.Context, spec testworkflowsv1.StepAgent)
 	if !s.toolOutputs {
 		prompt += agentOutputsContract(spec.Outputs)
 	}
+	client, err := s.connect()
+	if err != nil {
+		return fmt.Errorf("cannot reach the control plane: %w", err)
+	}
+	s.client = client
 	turn, err := s.call(ctx, func(ctx context.Context) (*cloud.AgentTurn, error) {
 		return s.client.StartAgentTurn(ctx, &cloud.StartAgentTurnRequest{
 			RequestId:     s.requestID,
@@ -376,29 +396,21 @@ func NewAgentCmd() *cobra.Command {
 				toolkitcommon.Fail(&DefinitionError{Subject: agentSubject, Err: err})
 			}
 
+			if err := agentoutputs.CheckSchemas(spec.Outputs); err != nil {
+				toolkitcommon.Fail(&DefinitionError{Subject: agentSubject, Err: err})
+			}
+
 			if err := agentCapabilityError(env.GetCapabilities()); err != nil {
 				toolkitcommon.Fail(err)
 			}
 
 			machine := agentMachine(data.ExecutionDataMachine())
-			spec, err := resolveAgentSpec(spec, machine)
-			if err != nil {
-				toolkitcommon.Fail(err)
-			}
-
-			if err := checkAgentOutputSchemas(spec.Outputs); err != nil {
-				toolkitcommon.Fail(&DefinitionError{Subject: agentSubject, Err: err})
-			}
-
-			client, err := env.Cloud()
-			if err != nil {
-				toolkitcommon.Fail(fmt.Errorf("cannot reach the control plane: %w", err))
-			}
-
 			// The expression has no value for a step with no ID.
 			resultsDir, _ := expressions.EvalExpression("step.results", machine)
 			step := &agentStep{
-				client:       client,
+				connect: func() (controlplaneclient.AgentTurnClient, error) {
+					return env.Cloud()
+				},
 				out:          os.Stdout,
 				requestID:    uuid.NewString(),
 				stepRef:      config.Ref(),
@@ -410,7 +422,12 @@ func NewAgentCmd() *cobra.Command {
 				step.resultsDir, _ = resultsDir.StringValue()
 			}
 
-			if err := step.run(cmd.Context(), spec); err != nil {
+			// The defaults are literals, so the step writes them also when its spec does not resolve.
+			resolved, err := resolveAgentSpec(spec, machine)
+			if err != nil {
+				toolkitcommon.Fail(step.failWithDefaults(spec.Outputs, err))
+			}
+			if err := step.run(cmd.Context(), resolved); err != nil {
 				toolkitcommon.Fail(err)
 			}
 		},

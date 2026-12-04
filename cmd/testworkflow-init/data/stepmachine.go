@@ -39,7 +39,8 @@ func StepResultsDir(id string) string {
 }
 
 // StepMachine resolves step-scoped expressions like step.results,
-// step.<id>.results, step.<id>.outputs.<key>, step.<id>.status, and step.<id>.exitCode.
+// step.<id>.results, step.<id>.outputs.<key>, step.<id>.agent.<key>, step.<id>.status, and
+// step.<id>.exitCode.
 // The status of a skipped step resolves, and its exit code does not, because it ran no command.
 var StepMachine = expressions.NewMachine().
 	RegisterAccessorExt(func(name string) (interface{}, bool, error) {
