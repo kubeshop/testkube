@@ -129,6 +129,9 @@ func TestAgentStep_Run(t *testing.T) {
 		retry bool
 		// workFiles are the files in the working directory before the step runs.
 		workFiles map[string]string
+		// workLinks are the symbolic links in the working directory before the step runs, by
+		// name and target.
+		workLinks map[string]string
 
 		wantErr     string
 		wantLog     []string
@@ -149,14 +152,16 @@ func TestAgentStep_Run(t *testing.T) {
 				{Name: "reports/a.csv", Content: "new"},
 				{Name: "reports/2024/b.csv", Content: "b,c\n"},
 				{Name: "summary.md", Content: "# Summary"},
+				{Name: "verdict.txt", Content: "y"},
 			}}},
-			wantLog:    []string{"File: reports/a.csv (3 bytes)\n", "File: reports/2024/b.csv (4 bytes)\n", "File: summary.md (9 bytes)\n"},
+			wantLog:    []string{"File: reports/a.csv (3 bytes)\n", "File: reports/2024/b.csv (4 bytes)\n", "File: summary.md (9 bytes)\n", "File: verdict.txt (1 byte)\n"},
 			wantAnswer: "Done.",
 			wantWorkFiles: map[string]string{
 				"keep.txt":           "keep",
 				"reports/a.csv":      "new",
 				"reports/2024/b.csv": "b,c\n",
 				"summary.md":         "# Summary",
+				"verdict.txt":        "y",
 			},
 		},
 		{
@@ -180,6 +185,40 @@ func TestAgentStep_Run(t *testing.T) {
 			}}},
 			wantErr:    `the file ".steps/ref-1/agent.json" is in `,
 			wantAnswer: "Done.",
+		},
+		{
+			name:      "fails for a file in a link to a folder that the step keeps for its own data, and writes no file",
+			workLinks: map[string]string{"repo/link": "../.steps/gate"},
+			start: agentReply{turn: &cloud.AgentTurn{Id: "turn-1", State: completed, SessionId: "session-1", Answer: "Done.", Files: []*cloud.AgentTurnFile{
+				{Name: "ok.txt", Content: "ok"},
+				{Name: "repo/link/agent.json", Content: "{}"},
+			}}},
+			wantErr:       `the file "repo/link/agent.json" is in the symbolic link "repo/link"`,
+			wantAnswer:    "Done.",
+			wantWorkFiles: map[string]string{},
+		},
+		{
+			name:    "fails for outputs that are not valid and writes no file, because the step checks the outputs first",
+			outputs: map[string]testworkflowsv1.ParameterSchema{"verdict": verdictSchema},
+			start: agentReply{turn: &cloud.AgentTurn{Id: "turn-1", State: completed, SessionId: "session-1", Answer: "Done.\n" + outputsBlock(`{"verdict": "maybe"}`), Files: []*cloud.AgentTurnFile{
+				{Name: "ok.txt", Content: "ok"},
+			}}},
+			wantErr:       `"verdict": the value "maybe" is not one of go, no-go`,
+			wantOutputs:   map[string]string{"verdict": "no-go"},
+			wantAnswer:    "Done.\n" + outputsBlock(`{"verdict": "maybe"}`),
+			wantWorkFiles: map[string]string{},
+		},
+		{
+			name:      "removes the files that it wrote when a later write fails, and writes the default outputs",
+			outputs:   map[string]testworkflowsv1.ParameterSchema{"verdict": verdictSchema},
+			workFiles: map[string]string{"reports/keep.txt": "keep"},
+			start: agentReply{turn: &cloud.AgentTurn{Id: "turn-1", State: completed, SessionId: "session-1", Answer: "Done.\n" + outputsBlock(`{"verdict": "go"}`), Files: []*cloud.AgentTurnFile{
+				{Name: "a/ok.txt", Content: "ok"},
+				{Name: "reports", Content: "a folder has this name"},
+			}}},
+			wantErr:     `cannot write the file "reports" of the AI Agent`,
+			wantOutputs: map[string]string{"verdict": "no-go"},
+			wantAnswer:  "Done.\n" + outputsBlock(`{"verdict": "go"}`),
 		},
 		{
 			name:    "writes no file of a failed turn",
@@ -383,6 +422,12 @@ func TestAgentStep_Run(t *testing.T) {
 			for name, content := range tt.workFiles {
 				require.NoError(t, writeStepFile(filepath.Join(step.workDir, name), content))
 			}
+			require.NoError(t, os.MkdirAll(filepath.Join(step.workDir, ".steps", "gate"), 0o755))
+			for name, target := range tt.workLinks {
+				link := filepath.Join(step.workDir, filepath.FromSlash(name))
+				require.NoError(t, os.MkdirAll(filepath.Dir(link), 0o755))
+				require.NoError(t, os.Symlink(filepath.FromSlash(target), link))
+			}
 			if tt.retry {
 				require.NoError(t, writeStepFile(filepath.Join(step.resultsDir, agentResponseFile), "Go."))
 				require.NoError(t, writeStepFile(filepath.Join(step.resultsDir, data.StepAgentFile), `{"session":"session-1","name":"failure-triage"}`))
@@ -508,12 +553,13 @@ func readDir(t *testing.T, dir string) map[string]string {
 	return files
 }
 
-// readTree returns the content of each file under the directory, by its path with "/".
+// readTree returns the content of each file under the directory, by its path with "/". It does
+// not follow a symbolic link.
 func readTree(t *testing.T, dir string) map[string]string {
 	t.Helper()
 	files := make(map[string]string)
 	err := filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
-		if err != nil || entry.IsDir() {
+		if err != nil || entry.IsDir() || entry.Type()&fs.ModeSymlink != 0 {
 			return err
 		}
 		content, err := os.ReadFile(path)
@@ -526,6 +572,59 @@ func readTree(t *testing.T, dir string) map[string]string {
 	})
 	require.NoError(t, err)
 	return files
+}
+
+func TestWriteAgentFiles(t *testing.T) {
+	tests := []struct {
+		name string
+		// readOnly makes the working directory read-only.
+		readOnly    bool
+		files       []*cloud.AgentTurnFile
+		wantWritten []string
+		wantErr     string
+	}{
+		{
+			name:        "refuses a file in a link to a folder above the root, and returns the files that it wrote before",
+			files:       []*cloud.AgentTurnFile{{Name: "a.txt", Content: "a"}, {Name: "out/escape.txt", Content: "no"}},
+			wantWritten: []string{"a.txt"},
+			wantErr:     `cannot write the file "out/escape.txt" of the AI Agent`,
+		},
+		{
+			name:        "tells the author to set workingDir when the step cannot write the directory",
+			readOnly:    true,
+			files:       []*cloud.AgentTurnFile{{Name: "a.txt", Content: "a"}},
+			wantWritten: []string{},
+			wantErr:     "Set workingDir on the step to a directory that the step can write, such as /data",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			work := filepath.Join(dir, "work")
+			require.NoError(t, os.MkdirAll(work, 0o755))
+			require.NoError(t, os.Symlink("..", filepath.Join(work, "out")))
+			if tt.readOnly {
+				if os.Geteuid() == 0 {
+					t.Skip("root can write a read-only directory, so the permission error does not happen")
+				}
+				require.NoError(t, os.Chmod(work, 0o555))
+				t.Cleanup(func() { _ = os.Chmod(work, 0o755) })
+			}
+			root, err := os.OpenRoot(work)
+			require.NoError(t, err)
+			t.Cleanup(func() { root.Close() })
+
+			written, err := writeAgentFiles(root, tt.files)
+
+			assert.Equal(t, tt.wantWritten, written)
+			assert.NoFileExists(t, filepath.Join(dir, "escape.txt"))
+			if tt.wantErr == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorContains(t, err, tt.wantErr)
+		})
+	}
 }
 
 func TestPlainText(t *testing.T) {

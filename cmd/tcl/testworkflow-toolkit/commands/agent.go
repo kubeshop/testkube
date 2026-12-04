@@ -316,7 +316,8 @@ func (s *agentStep) printText(text string) {
 
 // writeAnswer writes the file with the answer, then the files of the AI Agent, and then the
 // declared outputs. The answer comes first, so a person reads it also when the files or the
-// outputs are not valid.
+// outputs are not valid. The step checks the outputs before it writes a file, so a turn that
+// fails for its outputs leaves no file.
 func (s *agentStep) writeAnswer(turn *cloud.AgentTurn, outputs map[string]testworkflowsv1.ParameterSchema) error {
 	answer := plainText(turn.GetAnswer())
 	trimmed := strings.TrimSpace(answer)
@@ -332,26 +333,26 @@ func (s *agentStep) writeAnswer(turn *cloud.AgentTurn, outputs map[string]testwo
 	if trimmed != s.lastText {
 		s.printText(trimmed)
 	}
+	var values map[string]string
+	if len(outputs) > 0 {
+		fields, err := agentOutputFields(s.toolOutputs, turn.GetOutputs(), answer)
+		if err == nil {
+			values, err = resolveAgentOutputs(outputs, fields)
+		}
+		if err != nil {
+			return fmt.Errorf("the answer of the AI Agent does not give the outputs of the step: %w", err)
+		}
+	}
 	if err := s.writeFiles(turn.GetFiles()); err != nil {
 		return err
-	}
-	if len(outputs) == 0 {
-		return nil
-	}
-	fields, err := agentOutputFields(s.toolOutputs, turn.GetOutputs(), answer)
-	var values map[string]string
-	if err == nil {
-		values, err = resolveAgentOutputs(outputs, fields)
-	}
-	if err != nil {
-		return fmt.Errorf("the answer of the AI Agent does not give the outputs of the step: %w", err)
 	}
 	return s.writeOutputs(values)
 }
 
 // writeFiles writes the files of the AI Agent to the working directory of the step. It checks
-// all files before it writes one, so a refused set of files leaves no file. It prints the name
-// of each file, because the author matches the names in the artifact paths of the step.
+// all files before it writes one, and it removes the files that it wrote when a later write
+// fails, so a failed step leaves no part of the files. It prints the name of each file, because
+// the author matches the names in the artifact paths of the step.
 func (s *agentStep) writeFiles(files []*cloud.AgentTurnFile) error {
 	if len(files) == 0 {
 		return nil
@@ -367,18 +368,53 @@ func (s *agentStep) writeFiles(files []*cloud.AgentTurnFile) error {
 	if err != nil {
 		return fmt.Errorf("the AI Agent wrote files that the step cannot write: %w", err)
 	}
-	// The root keeps each write in the working directory, also when an earlier step made a
-	// symbolic link there.
+	// The root keeps each write in the working directory, also when a symbolic link changes
+	// after CheckLinks.
 	root, err := os.OpenRoot(s.workDir)
 	if err != nil {
 		return fmt.Errorf("cannot open the working directory of the step: %w", err)
 	}
 	defer root.Close()
+	if err := agentfiles.CheckLinks(root, files); err != nil {
+		return fmt.Errorf("the AI Agent wrote files that the step cannot write: %w", err)
+	}
+	written, err := writeAgentFiles(root, files)
+	if err != nil {
+		// A file that a write replaced is lost too, but a part of the files can make a later
+		// step act on a set that the AI Agent did not give.
+		for _, name := range written {
+			if removeErr := root.Remove(name); removeErr != nil {
+				s.printf("warn: cannot remove the file %q of the AI Agent: %s\n", filepath.ToSlash(name), removeErr.Error())
+			}
+		}
+		return err
+	}
+	for _, file := range files {
+		s.printf("File: %s (%s)\n", file.GetName(), byteCount(len(file.GetContent())))
+	}
+	return nil
+}
+
+// writeAgentFiles writes the files in the root. It returns the names of the files that it wrote,
+// also when a write fails.
+func writeAgentFiles(root *os.Root, files []*cloud.AgentTurnFile) ([]string, error) {
+	written := make([]string, 0, len(files))
 	for _, file := range files {
 		name := filepath.FromSlash(file.GetName())
-		err := root.MkdirAll(filepath.Dir(name), 0o755)
+		// A later step can run as another user, so the modes are the same as in writeStepFile.
+		err := root.MkdirAll(filepath.Dir(name), 0o777)
+		var f *os.File
 		if err == nil {
-			err = root.WriteFile(name, []byte(file.GetContent()), 0o644)
+			f, err = root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o666)
+		}
+		if err == nil {
+			// The open creates or empties the file, so the cleanup also removes a file whose write
+			// fails half-way.
+			written = append(written, name)
+			_, err = f.WriteString(file.GetContent())
+			if closeErr := f.Close(); err == nil {
+				err = closeErr
+			}
 		}
 		if errors.Is(err, fs.ErrPermission) {
 			// With no workingDir the step runs in the default directory of the container image,
@@ -386,11 +422,17 @@ func (s *agentStep) writeFiles(files []*cloud.AgentTurnFile) error {
 			err = fmt.Errorf("%w. Set workingDir on the step to a directory that the step can write, such as /data", err)
 		}
 		if err != nil {
-			return fmt.Errorf("cannot write the file %q of the AI Agent: %w", file.GetName(), err)
+			return written, fmt.Errorf("cannot write the file %q of the AI Agent: %w", file.GetName(), err)
 		}
-		s.printf("File: %s (%d bytes)\n", file.GetName(), len(file.GetContent()))
 	}
-	return nil
+	return written, nil
+}
+
+func byteCount(n int) string {
+	if n == 1 {
+		return "1 byte"
+	}
+	return fmt.Sprintf("%d bytes", n)
 }
 
 // removeTurnFiles removes the answer and the data of the turn of an earlier attempt. A retry of

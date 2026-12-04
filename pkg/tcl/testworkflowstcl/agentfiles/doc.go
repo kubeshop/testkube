@@ -13,5 +13,7 @@
 // and can correct the file in the same turn. The toolkit applies them again before it writes the
 // files to the working directory of the step, because it trusts no other check. Only the toolkit
 // knows the absolute path of each file, so only the toolkit refuses a file in a folder where the
-// workflow processes keep their own data (CheckReserved).
+// workflow processes keep their own data (CheckReserved). CheckReserved compares the names as
+// text, so the toolkit also refuses a file whose path goes through a symbolic link (CheckLinks):
+// a link can point to a reserved folder.
 package agentfiles

@@ -11,6 +11,8 @@ package agentfiles
 import (
 	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 	"path"
 	"path/filepath"
 	"strings"
@@ -27,9 +29,7 @@ const (
 	MaxTotalBytes = 2 << 20
 	// MaxFiles limits the number of files of one turn.
 	MaxFiles = 16
-	// MaxNameBytes limits the length of a name. Most Linux file systems refuse a path element
-	// above 255 bytes, so a longer name is almost always an error, and the step log and the
-	// artifact paths stay short.
+	// MaxNameBytes limits the length of a name, so the step log and the artifact paths stay short.
 	MaxNameBytes = 255
 )
 
@@ -109,6 +109,32 @@ func CheckReserved(workDir string, files []*cloud.AgentTurnFile, reserved []stri
 		for _, dir := range reserved {
 			if rel, err := filepath.Rel(dir, target); err == nil && filepath.IsLocal(rel) {
 				return fmt.Errorf("the file %q is in %s, which the step keeps for its own data: write the file in another folder", file.GetName(), dir)
+			}
+		}
+	}
+	return nil
+}
+
+// CheckLinks returns an error when the path of a file, in the root, has a symbolic link in an
+// element that exists. CheckReserved compares the names as text, so a link repo/link that points
+// to ../.steps/gate takes a file that CheckReserved accepts to a reserved folder. An earlier step
+// or a repository can make a link, so the step writes no file through one.
+func CheckLinks(root *os.Root, files []*cloud.AgentTurnFile) error {
+	for _, file := range files {
+		name := file.GetName()
+		elements := strings.Split(name, "/")
+		for i := range elements {
+			element := path.Join(elements[:i+1]...)
+			info, err := root.Lstat(filepath.FromSlash(element))
+			if errors.Is(err, fs.ErrNotExist) {
+				// The step makes the rest of the path, so it has no link.
+				break
+			}
+			if err != nil {
+				return fmt.Errorf("cannot check the path of the file %q: %w", name, err)
+			}
+			if info.Mode()&fs.ModeSymlink != 0 {
+				return fmt.Errorf("the file %q is in the symbolic link %q, and the step writes no file through a link: write the file in another folder", name, element)
 			}
 		}
 	}

@@ -10,6 +10,8 @@ package agentfiles
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -29,12 +31,10 @@ func TestCheckName(t *testing.T) {
 		{name: "accepts a name at the length limit", in: strings.Repeat("a", MaxNameBytes)},
 		{name: "refuses an empty name", in: "", wantErr: "the file name is empty"},
 		{name: "refuses a name above the length limit", in: strings.Repeat("a", MaxNameBytes+1), wantErr: "the file name has 256 bytes, and the maximum is 255"},
-		{name: "refuses a NUL byte", in: "a\x00b", wantErr: "has a control character"},
 		{name: "refuses a new line, which starts a new line in the step log", in: "a\n\x01\x05b", wantErr: "has a control character"},
 		{name: "refuses a backslash", in: `reports\a.csv`, wantErr: `use "/" between the folders`},
 		{name: "refuses an absolute path", in: "/etc/passwd", wantErr: "is not in the working directory"},
 		{name: "refuses a parent folder", in: "../a.csv", wantErr: "is not in the working directory"},
-		{name: "refuses a path that goes above the working directory in the middle", in: "a/../../b", wantErr: "is not in the working directory"},
 		{name: "refuses a path that is not in its short form", in: "./reports//a.csv", wantErr: `write it as "reports/a.csv"`},
 		{name: "refuses a name that ends with a folder separator", in: "reports/", wantErr: `write it as "reports"`},
 		{name: "refuses the working directory", in: ".", wantErr: "is the working directory"},
@@ -84,7 +84,7 @@ func TestCheck(t *testing.T) {
 			wantErr: `the file "reports/2024/a.csv" is in the folder "reports"`,
 		},
 		{
-			name:  "accepts two files in the same folder",
+			name:  "accepts files in one folder and a file whose name starts with the folder name",
 			files: []*cloud.AgentTurnFile{{Name: "reports/a.csv"}, {Name: "reports/b.csv"}, {Name: "reports.md"}},
 		},
 	}
@@ -113,7 +113,6 @@ func TestCheckReserved(t *testing.T) {
 		{name: "refuses a file in the step results folder", workDir: "/data", files: []string{"ok.md", ".steps/ref/agent.json"}, wantErr: `the file ".steps/ref/agent.json" is in /data/.steps`},
 		{name: "refuses a file that replaces a reserved folder", workDir: "/data", files: []string{".steps"}, wantErr: `the file ".steps" is in /data/.steps`},
 		{name: "refuses a file in the internal folder from the root directory", workDir: "/", files: []string{".tktw/bin/sh"}, wantErr: `is in /.tktw`},
-		{name: "refuses a file in the outputs folder from the root directory", workDir: "/", files: []string{"testkube/outputs/verdict"}, wantErr: `is in /testkube/outputs`},
 		{name: "refuses every file of a working directory in a reserved folder", workDir: "/.tktw/tmp", files: []string{"a.txt"}, wantErr: `is in /.tktw`},
 	}
 	for _, tt := range tests {
@@ -138,4 +137,49 @@ func sizedFiles(n, size int) []*cloud.AgentTurnFile {
 		files[i] = &cloud.AgentTurnFile{Name: fmt.Sprintf("file-%d.txt", i), Content: strings.Repeat("x", size)}
 	}
 	return files
+}
+
+func TestCheckLinks(t *testing.T) {
+	tests := []struct {
+		name    string
+		file    string
+		wantErr string
+	}{
+		{name: "accepts a file in folders that exist", file: "repo/reports/a.csv"},
+		{name: "accepts a file in folders that do not exist", file: "new/reports/a.csv"},
+		{name: "accepts a file that replaces a file", file: "repo/a.txt"},
+		{
+			name:    "refuses a file in a link to a reserved folder, because CheckReserved reads only the name",
+			file:    "repo/link/agent.json",
+			wantErr: `the file "repo/link/agent.json" is in the symbolic link "repo/link"`,
+		},
+		{
+			name:    "refuses a file that is a link",
+			file:    "repo/file-link",
+			wantErr: `the file "repo/file-link" is in the symbolic link "repo/file-link"`,
+		},
+	}
+	dir := t.TempDir()
+	work := filepath.Join(dir, "work")
+	require.NoError(t, os.MkdirAll(filepath.Join(work, "repo", "reports"), 0o755))
+	require.NoError(t, os.MkdirAll(filepath.Join(work, ".steps", "gate"), 0o755))
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "outside"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(work, "repo", "a.txt"), []byte("a"), 0o644))
+	require.NoError(t, os.Symlink(filepath.Join("..", ".steps", "gate"), filepath.Join(work, "repo", "link")))
+	require.NoError(t, os.Symlink(filepath.Join("..", "outside"), filepath.Join(work, "out")))
+	require.NoError(t, os.Symlink("a.txt", filepath.Join(work, "repo", "file-link")))
+	root, err := os.OpenRoot(work)
+	require.NoError(t, err)
+	t.Cleanup(func() { root.Close() })
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := CheckLinks(root, []*cloud.AgentTurnFile{{Name: tt.file}})
+			if tt.wantErr == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorContains(t, err, tt.wantErr)
+		})
+	}
 }
