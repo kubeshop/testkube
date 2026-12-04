@@ -170,7 +170,8 @@ type StepExecute struct {
 }
 
 type StepAgent struct {
-	// name of the AI Agent
+	// name of the AI Agent: a literal name or one config value of the workflow. The processor
+	// refuses other expressions, because the Control Plane checks the name in the stored workflow.
 	// +kubebuilder:validation:MinLength=1
 	Name string `json:"name" expr:"template"`
 
