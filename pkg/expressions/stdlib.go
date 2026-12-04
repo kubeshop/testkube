@@ -249,11 +249,16 @@ var stdFunctions = map[string]StdFunction{
 				return nil, fmt.Errorf(`"json" function argument should be a string`)
 			}
 			var v interface{}
-			err := json.Unmarshal([]byte(value[0].Value().(string)), &v)
+			decoder := json.NewDecoder(strings.NewReader(value[0].Value().(string)))
+			decoder.UseNumber()
+			err := decoder.Decode(&v)
+			if err == nil && decoder.More() {
+				err = errors.New("invalid character after top-level value")
+			}
 			if err != nil {
 				return nil, fmt.Errorf(`"json" function had problem unmarshalling: %w`, err)
 			}
-			return NewValue(v), nil
+			return NewValue(decodeJSONNumbers(v)), nil
 		}),
 	},
 	"toyaml": {
@@ -766,6 +771,32 @@ const (
 	intCastStdFn    = "int"
 	floatCastStdFn  = "float"
 )
+
+// decodeJSONNumbers turns the json.Number values of a decoded document into int64 when
+// they are whole numbers that fit, and into float64 otherwise. Decoding straight into
+// float64 rounded every integer above 2^53, like IDs and timestamps in nanoseconds,
+// while yaml() kept them exact.
+func decodeJSONNumbers(v interface{}) interface{} {
+	switch t := v.(type) {
+	case json.Number:
+		if i, err := t.Int64(); err == nil {
+			return i
+		}
+		f, _ := t.Float64()
+		return f
+	case map[string]interface{}:
+		for k := range t {
+			t[k] = decodeJSONNumbers(t[k])
+		}
+		return t
+	case []interface{}:
+		for i := range t {
+			t[i] = decodeJSONNumbers(t[i])
+		}
+		return t
+	}
+	return v
+}
 
 // stringifyYAMLKeys turns the maps with non-string keys, which YAML decodes for keys
 // like 200 or true, into maps with string keys. JSON can't encode the former, so the
