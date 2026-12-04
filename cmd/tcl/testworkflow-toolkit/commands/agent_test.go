@@ -172,6 +172,16 @@ func TestAgentStep_Run(t *testing.T) {
 			wantAnswer:  "Done.\n" + outputsBlock(`{"verdict": "go"}`),
 		},
 		{
+			name:      "fails for a file in a folder that the step keeps for its own data, and writes no file",
+			workFiles: map[string]string{"keep.txt": "keep"},
+			start: agentReply{turn: &cloud.AgentTurn{Id: "turn-1", State: completed, SessionId: "session-1", Answer: "Done.", Files: []*cloud.AgentTurnFile{
+				{Name: "ok.txt", Content: "ok"},
+				{Name: ".steps/ref-1/agent.json", Content: "{}"},
+			}}},
+			wantErr:    `the file ".steps/ref-1/agent.json" is in `,
+			wantAnswer: "Done.",
+		},
+		{
 			name:    "writes no file of a failed turn",
 			start:   agentReply{turn: &cloud.AgentTurn{Id: "turn-1", State: failed, SessionId: "session-1", Message: "The model stopped.", Files: []*cloud.AgentTurnFile{{Name: "ok.txt", Content: "ok"}}}},
 			wantErr: "the AI Agent failed: The model stopped.",
@@ -359,6 +369,7 @@ func TestAgentStep_Run(t *testing.T) {
 				outputsDir:   filepath.Join(dir, "outputs"),
 				resultsDir:   filepath.Join(dir, "results"),
 				workDir:      filepath.Join(dir, "work"),
+				reservedDirs: []string{filepath.Join(dir, "work", ".steps")},
 				pollInterval: time.Millisecond,
 				toolOutputs:  tt.toolOutputs,
 			}

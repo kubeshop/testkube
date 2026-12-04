@@ -24,6 +24,7 @@ import (
 	"github.com/spf13/cobra"
 
 	testworkflowsv1 "github.com/kubeshop/testkube/api/testworkflows/v1"
+	initconstants "github.com/kubeshop/testkube/cmd/testworkflow-init/constants"
 	"github.com/kubeshop/testkube/cmd/testworkflow-init/data"
 	toolkitcommon "github.com/kubeshop/testkube/cmd/testworkflow-toolkit/common"
 	"github.com/kubeshop/testkube/cmd/testworkflow-toolkit/env"
@@ -116,7 +117,10 @@ type agentStep struct {
 	resultsDir string
 	// workDir is the working directory of the step, where the step writes the files of the AI
 	// Agent. The artifacts of the step resolve their paths from the same directory.
-	workDir      string
+	workDir string
+	// reservedDirs are the folders where the workflow processes keep their own data. The step
+	// writes no file of the AI Agent in them.
+	reservedDirs []string
 	pollInterval time.Duration
 	// lastText is the last text of the AI Agent that the step printed.
 	lastText string
@@ -352,7 +356,15 @@ func (s *agentStep) writeFiles(files []*cloud.AgentTurnFile) error {
 	if len(files) == 0 {
 		return nil
 	}
-	if err := agentfiles.Check(files); err != nil {
+	workDir, err := filepath.Abs(s.workDir)
+	if err != nil {
+		return fmt.Errorf("cannot find the working directory of the step: %w", err)
+	}
+	err = agentfiles.Check(files)
+	if err == nil {
+		err = agentfiles.CheckReserved(workDir, files, s.reservedDirs)
+	}
+	if err != nil {
 		return fmt.Errorf("the AI Agent wrote files that the step cannot write: %w", err)
 	}
 	// The root keeps each write in the working directory, also when an earlier step made a
@@ -463,6 +475,7 @@ func NewAgentCmd() *cobra.Command {
 				stepRef:      config.Ref(),
 				outputsDir:   data.GetOutputsDir(),
 				workDir:      ".",
+				reservedDirs: []string{initconstants.InternalPath, data.GetOutputsDir(), data.GetStepResultsBase()},
 				pollInterval: agentPollInterval,
 				toolOutputs:  capabilities.Enabled(env.GetCapabilities(), capabilities.CapabilityAgentStepOutputs),
 			}
