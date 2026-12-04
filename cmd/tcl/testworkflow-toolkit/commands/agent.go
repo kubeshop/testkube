@@ -368,9 +368,16 @@ func (s *agentStep) writeFiles(files []*cloud.AgentTurnFile) error {
 		if err != nil {
 			return fmt.Errorf("cannot write the file %q of the AI Agent: %w", file.GetName(), err)
 		}
-		s.printf("File: %s (%d bytes)\n", file.GetName(), len(file.GetContent()))
+		s.printf("File: %s (%s)\n", file.GetName(), byteCount(len(file.GetContent())))
 	}
 	return nil
+}
+
+func byteCount(n int) string {
+	if n == 1 {
+		return "1 byte"
+	}
+	return fmt.Sprintf("%d bytes", n)
 }
 
 // removeTurnFiles removes the answer and the data of the turn of an earlier attempt. A retry of

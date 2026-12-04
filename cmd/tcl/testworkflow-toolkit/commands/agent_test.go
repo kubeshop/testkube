@@ -140,14 +140,16 @@ func TestAgentStep_Run(t *testing.T) {
 				{Name: "reports/a.csv", Content: "new"},
 				{Name: "reports/2024/b.csv", Content: "b,c\n"},
 				{Name: "summary.md", Content: "# Summary"},
+				{Name: "verdict.txt", Content: "y"},
 			}}},
-			wantLog:    []string{"File: reports/a.csv (3 bytes)\n", "File: reports/2024/b.csv (4 bytes)\n", "File: summary.md (9 bytes)\n"},
+			wantLog:    []string{"File: reports/a.csv (3 bytes)\n", "File: reports/2024/b.csv (4 bytes)\n", "File: summary.md (9 bytes)\n", "File: verdict.txt (1 byte)\n"},
 			wantAnswer: "Done.",
 			wantWorkFiles: map[string]string{
 				"keep.txt":           "keep",
 				"reports/a.csv":      "new",
 				"reports/2024/b.csv": "b,c\n",
 				"summary.md":         "# Summary",
+				"verdict.txt":        "y",
 			},
 		},
 		{
