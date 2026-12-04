@@ -12,6 +12,7 @@ import (
 	cloudwebhook "github.com/kubeshop/testkube/pkg/cloud/data/webhook"
 	"github.com/kubeshop/testkube/pkg/event/kind/common"
 	"github.com/kubeshop/testkube/pkg/log"
+	"github.com/kubeshop/testkube/pkg/maintenance"
 	"github.com/kubeshop/testkube/pkg/mapper/webhooks"
 	executorsclientv1 "github.com/kubeshop/testkube/pkg/operator/client/executors/v1"
 	"github.com/kubeshop/testkube/pkg/repository/testworkflow"
@@ -62,6 +63,14 @@ type WebhooksLoader struct {
 	agentID                       string
 	grpcClient                    cloud.TestKubeCloudAPIClient
 	apiKey                        string
+	maintenance                   maintenance.State
+}
+
+// WithMaintenance stops webhook deliveries while state is in drain or read-only.
+func WithMaintenance(state maintenance.State) WebhookLoaderOption {
+	return func(loader *WebhooksLoader) {
+		loader.maintenance = state
+	}
 }
 
 // WithTestWorkflowResultsRepository sets the test workflow results repository
@@ -200,6 +209,7 @@ func (r WebhooksLoader) Load() (listeners common.Listeners, err error) {
 			ListenerWithDashboardURI(r.dashboardURI),
 			ListenerWithOrgID(r.orgID),
 			ListenerWithEnvID(r.envID),
+			ListenerWithMaintenance(r.maintenance),
 		}
 
 		// Add gRPC client and API key if available for credential resolution

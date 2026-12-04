@@ -79,6 +79,10 @@ func (s *Service) match(ctx context.Context, e *watcherEvent) error {
 			}
 		}
 
+		if s.pausedByMaintenance(t, e) {
+			continue
+		}
+
 		// Concurrency policy
 		if t.ConcurrencyPolicy == concurrencyPolicyForbid {
 			if status.hasActiveTests() {

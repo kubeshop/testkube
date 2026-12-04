@@ -23,6 +23,7 @@ import (
 	"github.com/kubeshop/testkube/pkg/event/kind/common"
 	thttp "github.com/kubeshop/testkube/pkg/http"
 	"github.com/kubeshop/testkube/pkg/log"
+	"github.com/kubeshop/testkube/pkg/maintenance"
 	"github.com/kubeshop/testkube/pkg/repository/testworkflow"
 	"github.com/kubeshop/testkube/pkg/secret"
 	"github.com/kubeshop/testkube/pkg/utils"
@@ -88,6 +89,8 @@ type WebhookListener struct {
 	grpcClient cloud.TestKubeCloudAPIClient
 	apiKey     string
 	agentID    string
+	// maintenance, when it does not allow new work, stops every delivery.
+	maintenance maintenance.State
 
 	sendRetryCount     int
 	sendRetryBaseDelay time.Duration
@@ -187,6 +190,14 @@ func ListenerWithAgentID(agentID string) WebhookListenerOption {
 	}
 }
 
+// ListenerWithMaintenance stops deliveries while state is in drain or read-only. Events that
+// arrive meanwhile are not delivered later.
+func ListenerWithMaintenance(state maintenance.State) WebhookListenerOption {
+	return func(wl *WebhookListener) {
+		wl.maintenance = state
+	}
+}
+
 func (l *WebhookListener) Name() string {
 	return common.ListenerName(l.name)
 }
@@ -234,6 +245,9 @@ func (l *WebhookListener) Match(event testkube.Event) bool {
 	switch {
 	case l.disabled:
 		l.Log.With(event.Log()...).Debug("webhook listener is disabled")
+		return false
+	case !maintenance.AllowsNewWork(l.maintenance):
+		l.Log.With(event.Log()...).Debugw("webhook listener is paused by maintenance mode", "mode", maintenance.Current(l.maintenance).String())
 		return false
 	case event.TestExecution != nil && event.TestExecution.DisableWebhooks:
 		l.Log.With(event.Log()...).Debug("webhook listener is disabled for test execution")
@@ -317,8 +331,11 @@ func (l *WebhookListener) Notify(event testkube.Event) (result testkube.EventRes
 		if err != nil {
 			errorMessage = err.Error()
 		}
-		// Only collect telemetry if webhook actually executed
-		if !skippedBecomeEvent {
+		// Only collect telemetry if webhook actually executed. A read-only runner writes nothing to
+		// the Control Plane, even for a delivery that started before the mode changed.
+		if !skippedBecomeEvent && !maintenance.AllowsWrites(l.maintenance) {
+			log.Infow("webhook execution result not collected: maintenance mode", "mode", maintenance.Current(l.maintenance).String())
+		} else if !skippedBecomeEvent {
 			if err = l.webhookResultsRepository.CollectExecutionResult(context.Background(), event, l.name, errorMessage, statusCode); err != nil {
 				log.Errorw("webhook collecting execution result error", "error", err)
 			}
@@ -408,14 +425,23 @@ func (l *WebhookListener) Notify(event testkube.Event) (result testkube.EventRes
 	var respBody []byte
 	var sendErr error
 	for attempt := 0; attempt < l.sendRetryCount; attempt++ {
+		if attempt > 0 {
+			time.Sleep(time.Duration(attempt) * l.sendRetryBaseDelay)
+		}
+		// Drain and read-only send no webhooks. Match only stops deliveries that have not started,
+		// and the mode can change after it or during a retry delay, so check before every attempt.
+		// The check comes before the reset below, so a stopped retry keeps the subscriber's last
+		// response for the logs and the delivery result.
+		if mode := maintenance.Current(l.maintenance); !mode.AllowsNewWork() {
+			sendErr = fmt.Errorf("%w: the runner is in %s mode and sends no webhook", maintenance.ErrMaintenance, mode)
+			log.Infow("webhook delivery stopped: maintenance mode", "attempt", attempt, "mode", mode.String())
+			break
+		}
+
 		// Reset per-attempt state so a later transport failure does not pair with
 		// the previous attempt's response body or status code in logs and telemetry.
 		respBody = nil
 		statusCode = 0
-
-		if attempt > 0 {
-			time.Sleep(time.Duration(attempt) * l.sendRetryBaseDelay)
-		}
 
 		var req *http.Request
 		req, err = http.NewRequestWithContext(context.Background(), http.MethodPost, string(uri), bytes.NewReader(bodyBytes))
