@@ -7,9 +7,11 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
 	math2 "math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -511,9 +513,10 @@ var stdFunctions = map[string]StdFunction{
 			if err != nil {
 				return nil, fmt.Errorf(`"entries" function expects 1st argument to be a map, %s provided: %v`, value[0], err)
 			}
+			// Sorted by key, so the order is the same on every run, like in tojson().
 			list := make([]MapEntry, 0, len(dict))
-			for k, v := range dict {
-				list = append(list, MapEntry{Key: k, Value: v})
+			for _, k := range slices.Sorted(maps.Keys(dict)) {
+				list = append(list, MapEntry{Key: k, Value: dict[k]})
 			}
 			return NewValue(list), nil
 		}),
