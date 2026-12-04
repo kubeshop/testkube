@@ -22,6 +22,7 @@ You can read more about the differences between the two deployment modes in the 
   - [7. REST API](#7-rest-api)
   - [8. Prometheus Metrics Endpoint](#8-prometheus-metrics-endpoint)
   - [9. Health and Readiness Endpoints](#9-health-and-readiness-endpoints)
+    - [Maintenance Mode](#maintenance-mode)
   - [10. Logging and Telemetry](#10-logging-and-telemetry)
   - [11. Kubernetes Custom Resource Definitions (CRDs)](#11-kubernetes-custom-resource-definitions-crds)
 - [Kubernetes Deployment](#kubernetes-deployment)
@@ -225,6 +226,12 @@ The API server exposes Prometheus metrics at `/metrics` for monitoring and obser
 **Implementation**: [`pkg/server/readiness.go`](pkg/server/readiness.go); both endpoints are registered in [`pkg/server/httpserver.go`](pkg/server/httpserver.go).
 
 **Probes**: the `testkube-api` and `testkube-runner` charts point their readiness probes at `/ready`. Liveness stays on `/health` deliberately — a stalled poll loop usually means the control plane is unreachable, and restarting every runner in the fleet over that is worse than the stall.
+
+### Maintenance Mode
+
+**Location**: [`pkg/maintenance/`](pkg/maintenance/)
+
+The Control Plane has a maintenance mode for the whole install, and one for each runner: `none`, `drain` (no new executions, crons, triggers or webhooks; running executions finish and keep reporting) or `read-only` (drain, and the agent writes nothing to the Control Plane on its own account). Both arrive in `GetProContext` (`ProContextResponse.maintenance_mode`, `ProContextAgent.maintenance_mode`). The agent obeys the stricter of the two and re-reads them every `MAINTENANCE_POLL_INTERVAL` (default 15s) through `maintenance.Watcher`. The Control Plane holds back new starts: it dispatches no execution to a runner whose effective mode is `drain` or `read-only`, so the runner runs every start it receives. A start can arrive while the runner still has the previous mode, until its next poll; the runner then only logs it. The watcher is handed to every other place that starts new work or writes: the cron job, the trigger service, the webhook listener, the workflow executor behind the API and the TestWorkflowExecution controller (503 from the API), the GitOps sync store, the inventory push and the startup capability refresh (held back while read-only and sent once writes are allowed), and a middleware on the agent API that refuses changes when read-only. The Control Plane enforces the same modes on its side, because older agents ignore the fields. The CLI switches them: `testkube set maintenance-mode <mode>` (the whole Control Plane, `PUT /maintenance`, super admin) and `testkube update runner <name> --maintenance-mode <mode>`; `testkube get maintenance-mode` shows both.
 
 ### 10. Logging and Telemetry
 
