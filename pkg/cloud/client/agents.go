@@ -38,6 +38,8 @@ type AgentInput struct {
 	RunnerPolicy *RunnerPolicy      `json:"runnerPolicy,omitempty"`
 	Floating     bool               `json:"floating,omitempty"`
 	Capabilities []AgentCapability  `json:"capabilities"`
+	// MaintenanceMode is none, drain or read-only (pkg/maintenance). Nil leaves it as it is.
+	MaintenanceMode *string `json:"maintenanceMode,omitempty"`
 }
 
 type AgentCapability string
@@ -74,6 +76,9 @@ type Agent struct {
 	CreatedAt    time.Time          `json:"createdAt"`
 	SecretKey    string             `json:"secretKey"`
 	RunnerPolicy *RunnerPolicy      `json:"runnerPolicy,omitempty"`
+	// MaintenanceMode is none, drain or read-only (pkg/maintenance). A Control Plane without
+	// maintenance support leaves it empty, which means none.
+	MaintenanceMode string `json:"maintenanceMode,omitempty"`
 }
 
 type AgentEnvironment struct {

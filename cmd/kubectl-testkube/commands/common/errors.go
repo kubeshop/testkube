@@ -146,6 +146,13 @@ const (
 	// behind '--crd-only'. The data is good and only the presentation failed, so the hint points at the
 	// output flags rather than at the fetch.
 	TKErrOutputRenderFailed ErrorCode = "TKERR-1903"
+
+	// TKERR-20xx errors are related to the maintenance mode of the Control Plane (pkg/maintenance).
+
+	// TKErrMaintenanceGetFailed is returned when reading the maintenance mode of the Control Plane fails.
+	TKErrMaintenanceGetFailed ErrorCode = "TKERR-2001"
+	// TKErrMaintenanceSetFailed is returned when setting the maintenance mode of the Control Plane fails.
+	TKErrMaintenanceSetFailed ErrorCode = "TKERR-2002"
 )
 
 const helpUrl = "https://testkubeworkspace.slack.com"
@@ -164,6 +171,10 @@ const RunnerLookupHint = "Check the runner name or ID and that your credentials 
 // a runner on the control plane. The preamble is the same as a read, so what is
 // left to check is the permission to change it.
 const RunnerWriteHint = "Check that your credentials are valid and that your user can manage the runners of this organization"
+
+// MaintenanceHint is the recovery hint for a failure to read or set the maintenance mode of the
+// Control Plane. Setting it needs a super admin, and an older Control Plane does not have it.
+const MaintenanceHint = "Check that you are logged in to the Control Plane (`testkube login`), that your user is a super admin to set the mode, and that the Control Plane supports maintenance mode"
 
 // ClusterLookupHint is the recovery hint for a failure to read namespaces, pods
 // or CRDs from the cluster. It names the kubeconfig, because the CLI reads the
