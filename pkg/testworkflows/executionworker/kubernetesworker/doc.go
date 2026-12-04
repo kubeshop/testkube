@@ -9,6 +9,10 @@
 //     namespace. GITOPS_EXECUTE_IN_SOURCE_NAMESPACE sets ExecuteInSourceNamespace and is false by default.
 //  3. The default namespace of the runner.
 //
+// spec.job.namespace can be a template over the config, such as {{ config.namespace }}. ApplyWorkflowConfig of
+// testworkflowresolver resolves it before the worker reads it, and an expression that it cannot resolve, such as one
+// over the execution, still reaches the namespace check as text.
+//
 // A metadata.namespace that Cluster.Namespaces does not hold falls back to the default namespace without an error,
 // because the operator did not allow it on this runner. The worker cannot tell how a workflow was created, so a
 // workflow from the API or the CLI with a namespace also runs there when the flag is on. Execute refuses a namespace
