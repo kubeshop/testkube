@@ -87,9 +87,9 @@ func (list internalAgents) Table() (header []string, output [][]string) {
 
 func (list internalAgents) TableWithEnvironments(showEnvironments bool) (header []string, output [][]string) {
 	if showEnvironments {
-		header = []string{"Name", "Environment", "Capabilities", "Labels", "Runner Mode", "License", "Runner ID", "Version", "Last Seen"}
+		header = []string{"Name", "Environment", "Capabilities", "Labels", "Runner Mode", "Maintenance", "License", "Runner ID", "Version", "Last Seen"}
 	} else {
-		header = []string{"Name", "Capabilities", "Labels", "Runner Mode", "License", "Runner ID", "Version", "Last Seen"}
+		header = []string{"Name", "Capabilities", "Labels", "Runner Mode", "Maintenance", "License", "Runner ID", "Version", "Last Seen"}
 	}
 
 	for _, e := range list {
@@ -98,6 +98,7 @@ func (list internalAgents) TableWithEnvironments(showEnvironments bool) (header 
 		agentCapabilities := "-"
 		agentLabels := "-"
 		agentRunnerMode := "-"
+		agentMaintenance := "-"
 		agentLicense := "-"
 		agentID := e.AgentID.Value
 		agentVersion := "-"
@@ -138,6 +139,8 @@ func (list internalAgents) TableWithEnvironments(showEnvironments bool) (header 
 				agentLicense = getAgentLicenseType(e.Registered)
 			}
 
+			agentMaintenance = MaintenanceModeLabel(e.Registered.MaintenanceMode)
+
 			// Agent ID
 			agentID = e.Registered.ID
 
@@ -155,6 +158,7 @@ func (list internalAgents) TableWithEnvironments(showEnvironments bool) (header 
 				agentCapabilities,
 				agentLabels,
 				agentRunnerMode,
+				agentMaintenance,
 				agentLicense,
 				agentID,
 				agentVersion,
@@ -166,6 +170,7 @@ func (list internalAgents) TableWithEnvironments(showEnvironments bool) (header 
 				agentCapabilities,
 				agentLabels,
 				agentRunnerMode,
+				agentMaintenance,
 				agentLicense,
 				agentID,
 				agentVersion,
@@ -762,6 +767,15 @@ func CreateCRDsHelmOptions(
 	}
 }
 
+// MaintenanceModeLabel returns the maintenance mode as the CLI prints it. An empty mode, from a
+// Control Plane without maintenance support, is none.
+func MaintenanceModeLabel(mode string) string {
+	if mode == "" {
+		return "none"
+	}
+	return mode
+}
+
 func PrintControlPlaneAgent(agent cloudclient.Agent) {
 	agentSecretKey := agent.SecretKey
 	if agent.SecretKey == "" {
@@ -779,6 +793,7 @@ func PrintControlPlaneAgent(agent cloudclient.Agent) {
 		ui.Warn("Disabled:      ", "no")
 		ui.Warn("Secret Key:    ", agentSecretKey)
 	}
+	ui.Warn("Maintenance:   ", MaintenanceModeLabel(agent.MaintenanceMode))
 	if agent.AccessedAt == nil {
 		ui.Warn("Last Activity: ", ui.LightGray("never"))
 	} else {
