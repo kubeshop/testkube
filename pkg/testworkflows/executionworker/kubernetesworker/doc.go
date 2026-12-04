@@ -10,8 +10,8 @@
 //  3. The default namespace of the runner.
 //
 // spec.job.namespace can be a template over the config, such as {{ config.namespace }}. ApplyWorkflowConfig of
-// testworkflowresolver resolves it before the worker reads it, and an expression that it cannot resolve, such as one
-// over the execution, still reaches the namespace check as text.
+// testworkflowresolver resolves it before the worker reads it. An expression over the execution stays unresolved and
+// reaches the namespace check as text.
 //
 // A metadata.namespace that Cluster.Namespaces does not hold falls back to the default namespace without an error,
 // because the operator did not allow it on this runner. The worker cannot tell how a workflow was created, so a
