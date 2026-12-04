@@ -36,9 +36,10 @@
 // (pkg/event/kind/webhook), the workflow executor used by the API and the TestWorkflowExecution
 // controller (pkg/testworkflows/testworkflowexecutor, which returns ErrMaintenance), the GitOps
 // sync, the SuperAgent migration and its rollback (internal/sync.NewMaintenanceUpsertStore and
-// CheckMaintenanceWrites), the startup capability refresh (skipped while read-only; the agent then
-// uses the capabilities its own flags give, so a listener still starts the inventory push) and
-// the inventory push.
+// CheckMaintenanceWrites), the startup capability refresh (held back while read-only and sent once
+// the runner may write again, by RefreshWhenWritable in cmd/api-server/commons; meanwhile the
+// agent uses the capabilities its own flags give, so a listener still starts the inventory push)
+// and the inventory push.
 // A nil State means none, so code built without one behaves as before.
 //
 // A gate asks at every step that can outlive a mode change, not only once: the webhook listener

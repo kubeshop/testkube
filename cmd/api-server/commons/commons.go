@@ -441,17 +441,47 @@ func ReadProContext(ctx context.Context, cfg *config.Config, grpcClient cloud.Te
 // the set the agent's own flags give, so the capability gates (the inventory push among them) have
 // an answer even when the Control Plane cannot be asked; GetProContext does not return the stored
 // set. Then, unless the runner is read-only, it calls refresh (UpdateAgentCapabilitiesOnStartup,
-// which also writes labels and runner policy) and takes the set it returns. A read-only runner
-// writes nothing, so it keeps fallback; refresh logs its own errors.
-func ApplyStartupCapabilities(agent *config.ProContextAgent, fallback []cloud.AgentCapability, state maintenance.State, refresh func() ([]cloud.AgentCapability, error)) {
+// which also writes labels and runner policy) and takes the set it returns; refresh logs its own
+// errors. A read-only runner writes nothing, so it keeps fallback, and ApplyStartupCapabilities
+// returns true: the caller sends the refresh later with RefreshWhenWritable.
+func ApplyStartupCapabilities(agent *config.ProContextAgent, fallback []cloud.AgentCapability, state maintenance.State, refresh func() ([]cloud.AgentCapability, error)) (deferred bool) {
 	agent.Capabilities = fallback
 	if mode := maintenance.Current(state); !mode.AllowsWrites() {
-		log.DefaultLogger.Infow("skipping the startup capability refresh: maintenance mode; using the agent's own capabilities",
+		log.DefaultLogger.Infow("holding back the startup capability refresh until the maintenance ends; using the agent's own capabilities",
 			"mode", mode.String())
-		return
+		return true
 	}
 	if stored, err := refresh(); err == nil {
 		agent.Capabilities = stored
+	}
+	return false
+}
+
+// RefreshWhenWritable sends the startup refresh that ApplyStartupCapabilities held back, once the
+// runner may write again, so labels, runner policy and capabilities changed by a rollout during
+// maintenance still reach the Control Plane. It asks state every interval (DefaultPollInterval when
+// interval is not positive) and retries a failed refresh at the next check, so a mode that turns
+// read-only again in between costs only a retry. It returns nil once the refresh succeeds or ctx
+// ends. The set the refresh returns is not applied: the agent made its startup decisions from the
+// fallback set, and other goroutines read it.
+func RefreshWhenWritable(ctx context.Context, state maintenance.State, interval time.Duration, refresh func() ([]cloud.AgentCapability, error)) error {
+	if interval <= 0 {
+		interval = maintenance.DefaultPollInterval
+	}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		if maintenance.Current(state).AllowsWrites() {
+			if _, err := refresh(); err == nil {
+				log.DefaultLogger.Infow("sent the startup capability refresh held back during maintenance")
+				return nil
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-ticker.C:
+		}
 	}
 }
 

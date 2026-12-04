@@ -431,7 +431,7 @@ func main() {
 		// the Control Plane owns. Start from that list so the gates below have
 		// an answer even when the Control Plane cannot be asked (or the runner is
 		// read-only), and replace it with the stored set once the update succeeds.
-		commons.ApplyStartupCapabilities(&proContext.Agent, startupCapabilities, maintenanceState, func() ([]cloud.AgentCapability, error) {
+		refreshStartupCapabilities := func() ([]cloud.AgentCapability, error) {
 			updateCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 			updateCtx = metadata.NewOutgoingContext(updateCtx, metadata.New(map[string]string{
 				controlplaneclient.AgentSecretKeyMetadataName: proContext.APIKey,
@@ -503,7 +503,13 @@ func main() {
 				"capabilities", stringifyCapabilities(resp.Capabilities),
 			)
 			return resp.Capabilities, nil
-		})
+		}
+		if commons.ApplyStartupCapabilities(&proContext.Agent, startupCapabilities, maintenanceState, refreshStartupCapabilities) {
+			// Read-only at startup: send the refresh once the runner may write again.
+			g.Go(func() error {
+				return commons.RefreshWhenWritable(ctx, maintenanceState, cfg.MaintenancePollInterval, refreshStartupCapabilities)
+			})
+		}
 	}
 
 	testWorkflowResultsRepository := cloudtestworkflow.NewCloudRepository(grpcClient, &proContext)
