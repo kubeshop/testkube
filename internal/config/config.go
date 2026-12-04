@@ -229,6 +229,9 @@ type RunnerConfig struct {
 	// readiness check reports the runner as not ready. It must exceed
 	// RunnerCallTimeout + RunnerPollMaxBackoff so one slow poll cannot flap it.
 	RunnerPollStaleAfter time.Duration `envconfig:"RUNNER_POLL_STALE_AFTER" default:"2m"`
+	// MaintenancePollInterval is how often the agent asks the Control Plane for the
+	// maintenance mode of the Control Plane and of this runner. See pkg/maintenance.
+	MaintenancePollInterval time.Duration `envconfig:"MAINTENANCE_POLL_INTERVAL" default:"15s"`
 }
 
 type GitOpsSyncConfig struct {
