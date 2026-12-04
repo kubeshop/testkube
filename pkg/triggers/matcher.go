@@ -57,6 +57,13 @@ func (s *Service) match(ctx context.Context, e *watcherEvent) error {
 			continue
 		}
 
+		// An event received during maintenance is dropped before the condition and probe waits,
+		// which can outlast the maintenance; the check before the concurrency policy below catches a
+		// maintenance that starts during the waits.
+		if s.pausedByMaintenance(t, e) {
+			continue
+		}
+
 		// Condition matching
 		if t.Conditions != nil && len(t.Conditions.Items) > 0 && e.conditionsGetter != nil {
 			matched, err := s.matchInternalConditions(ctx, e, t, s.logger)

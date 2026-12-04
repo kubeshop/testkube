@@ -33,6 +33,8 @@ func TestMaintenanceMiddleware(t *testing.T) {
 		{name: "read-only refuses a run", mode: maintenance.ReadOnly, method: http.MethodPost, path: "/v1/test-workflows/wf/executions", want: http.StatusServiceUnavailable},
 		{name: "read-only allows validating a template", mode: maintenance.ReadOnly, method: http.MethodPut, path: "/v1/test-workflow-templates", want: http.StatusOK},
 		{name: "read-only allows a preview", mode: maintenance.ReadOnly, method: http.MethodPost, path: "/v1/preview-test-workflow", want: http.StatusOK},
+		{name: "read-only allows repository validation", mode: maintenance.ReadOnly, method: http.MethodPost, path: "/v1/repositories", want: http.StatusOK},
+		{name: "read-only refuses a path under repositories", mode: maintenance.ReadOnly, method: http.MethodPost, path: "/v1/repositories/x", want: http.StatusServiceUnavailable},
 		{name: "read-only allows aborting all executions of a workflow", mode: maintenance.ReadOnly, method: http.MethodPost, path: "/v1/test-workflows/wf/abort", want: http.StatusOK},
 		{name: "read-only allows pausing an execution", mode: maintenance.ReadOnly, method: http.MethodPost, path: "/v1/test-workflows/wf/executions/e1/pause", want: http.StatusOK},
 		{name: "read-only allows resuming an execution", mode: maintenance.ReadOnly, method: http.MethodPost, path: "/v1/test-workflow-executions/e1/resume", want: http.StatusOK},

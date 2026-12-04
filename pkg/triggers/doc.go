@@ -4,8 +4,10 @@
 // # Maintenance mode
 //
 // With WithMaintenance, no trigger fires while the agent is in drain or read-only (pkg/maintenance).
-// The check comes before the concurrency policy, so a Replace trigger does not abort running
-// executions either. Events that arrive meanwhile are dropped, not replayed afterwards.
+// The check runs before the condition and probe waits, so an event that arrives during maintenance
+// cannot wait it out and fire afterwards, and again before the concurrency policy, so a Replace
+// trigger does not abort running executions either. Events that arrive meanwhile are dropped, not
+// replayed afterwards.
 //
 // # HTTP content triggers
 //
