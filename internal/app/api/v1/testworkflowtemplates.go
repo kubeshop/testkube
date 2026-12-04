@@ -125,16 +125,15 @@ func (s *TestkubeAPI) CreateTestWorkflowTemplateHandler() fiber.Handler {
 		}
 		obj.Namespace = s.Namespace
 
-		// Get information about execution namespace
-		// TODO: Considering that the TestWorkflow may override it - should it create in all execution namespaces?
-		execNamespace := obj.Namespace
-		if obj.Spec.Job != nil && obj.Spec.Job.Namespace != "" {
-			execNamespace = obj.Spec.Job.Namespace
-		}
-
 		// Handle secrets auto-creation
 		secrets := s.SecretManager.Batch("tw-", obj.Name)
 		err = testworkflowresolver.ExtractCredentialsInTemplate(obj, secrets.Append)
+		if err != nil {
+			return s.BadRequest(c, errPrefix, "auto-creating secrets", err)
+		}
+
+		// Get information about execution namespace
+		execNamespace, err := secretsNamespace(obj.Namespace, obj.Spec.Job, secrets.HasData())
 		if err != nil {
 			return s.BadRequest(c, errPrefix, "auto-creating secrets", err)
 		}
@@ -246,16 +245,15 @@ func (s *TestkubeAPI) UpdateTestWorkflowTemplateHandler() fiber.Handler {
 		obj.Namespace = template.Namespace
 		obj.Name = template.Name
 
-		// Get information about execution namespace
-		// TODO: Considering that the TestWorkflow may override it - should it create in all execution namespaces?
-		execNamespace := obj.Namespace
-		if obj.Spec.Job != nil && obj.Spec.Job.Namespace != "" {
-			execNamespace = obj.Spec.Job.Namespace
-		}
-
 		// Handle secrets auto-creation
 		secrets := s.SecretManager.Batch("tw-", obj.Name)
 		err = testworkflowresolver.ExtractCredentialsInTemplate(obj, secrets.Append)
+		if err != nil {
+			return s.BadRequest(c, errPrefix, "auto-creating secrets", err)
+		}
+
+		// Get information about execution namespace
+		execNamespace, err := secretsNamespace(obj.Namespace, obj.Spec.Job, secrets.HasData())
 		if err != nil {
 			return s.BadRequest(c, errPrefix, "auto-creating secrets", err)
 		}
