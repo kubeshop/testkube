@@ -15,46 +15,33 @@ spec:
   execution:
     tags:
       releaseEnv: '{{ config.releaseEnv }}'
-  system:
-    pureByDefault: true
   container:
-    image: kubeshop/testkube-cli:latest
     resources:
       requests:
         cpu: 32m
         memory: 32Mi
-    env:
-      - name: apiKey
-        value: '{{ credential("release-envs-api-key-org-member-env-run") }}'
-      - name: organizationId
-        value: tkcorg_6273a008ca1866b6 # bootstrapped for release envs
-      - name: environmentId
-        value: tkcenv_d30fe05a2edfaf90 # bootstrapped for release envs
   steps:
-  - name: Disable telemetry (optional)
-    optional: true
-    shell: testkube disable telemetry
-  - name: Set context
-    shell: |
-      testkube set context \
-        --api-uri-override {{ shellquote("https://api-" + config.releaseEnv + ".testkube.xyz") }} \
-        --ui-uri-override {{ shellquote("https://app-" + config.releaseEnv + ".testkube.xyz") }} \
-        --api-key {{ shellquote(env.apiKey) }} \
-        --org-id {{ shellquote(env.organizationId) }} \
-        --env-id {{ shellquote(env.environmentId) }}
-  - name: Run cloud-ui-e2e
-    shell: |
-      testkube run tw cloud-ui-e2e --watch \
-        --tag {{ shellquote("releaseSuiteExecution=" + execution.id) }}
-  - name: Run tw-suite-full-smoke
-    shell: |
-      testkube run tw tw-suite-full-smoke --watch \
-        --tag {{ shellquote("releaseSuiteExecution=" + execution.id) }}
-  - name: Run edge-cases-special-cases-suite
-    shell: |
-      testkube run tw edge-cases-special-cases-suite --watch \
-        --tag {{ shellquote("releaseSuiteExecution=" + execution.id) }}
-  - name: Run edge-cases-expected-failure-suite
-    shell: |
-      testkube run tw edge-cases-expected-failure-suite --watch \
-        --tag {{ shellquote("releaseSuiteExecution=" + execution.id) }}
+  - name: Run release-cloud-ui-e2e
+    execute:
+      workflows:
+      - name: release-cloud-ui-e2e
+        config:
+          releaseEnv: '{{ config.releaseEnv }}'
+  - name: Run release-tw-suite-full-smoke
+    execute:
+      workflows:
+      - name: release-tw-suite-full-smoke
+        config:
+          releaseEnv: '{{ config.releaseEnv }}'
+  - name: Run release-edge-cases-special-cases-suite
+    execute:
+      workflows:
+      - name: release-edge-cases-special-cases-suite
+        config:
+          releaseEnv: '{{ config.releaseEnv }}'
+  - name: Run release-edge-cases-expected-failure-suite
+    execute:
+      workflows:
+      - name: release-edge-cases-expected-failure-suite
+        config:
+          releaseEnv: '{{ config.releaseEnv }}'
