@@ -21,27 +21,19 @@ spec:
         cpu: 32m
         memory: 32Mi
   steps:
-  - name: Run release-cloud-ui-e2e
+  - name: Run release workflows
     execute:
+      parallelism: 4
       workflows:
       - name: release-cloud-ui-e2e
         config:
           releaseEnv: '{{ config.releaseEnv }}'
-  - name: Run release-tw-suite-full-smoke
-    execute:
-      workflows:
       - name: release-tw-suite-full-smoke
         config:
           releaseEnv: '{{ config.releaseEnv }}'
-  - name: Run release-edge-cases-special-cases-suite
-    execute:
-      workflows:
       - name: release-edge-cases-special-cases-suite
         config:
           releaseEnv: '{{ config.releaseEnv }}'
-  - name: Run release-edge-cases-expected-failure-suite
-    execute:
-      workflows:
       - name: release-edge-cases-expected-failure-suite
         config:
           releaseEnv: '{{ config.releaseEnv }}'
