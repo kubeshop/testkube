@@ -99,3 +99,18 @@ func Check(files []*cloud.AgentTurnFile) error {
 	}
 	return nil
 }
+
+// CheckReserved returns an error when a file, written in the absolute directory workDir, is in
+// one of the reserved folders or is one of them. The workflow processes keep their own data in
+// these folders, and a working directory such as "/" contains them.
+func CheckReserved(workDir string, files []*cloud.AgentTurnFile, reserved []string) error {
+	for _, file := range files {
+		target := filepath.Join(workDir, filepath.FromSlash(file.GetName()))
+		for _, dir := range reserved {
+			if rel, err := filepath.Rel(dir, target); err == nil && filepath.IsLocal(rel) {
+				return fmt.Errorf("the file %q is in %s, which the step keeps for its own data: write the file in another folder", file.GetName(), dir)
+			}
+		}
+	}
+	return nil
+}
