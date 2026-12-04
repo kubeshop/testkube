@@ -220,6 +220,16 @@ enum PlanStatus {
     Blocked            = 9;
 }
 
+// MaintenanceMode is the maintenance level of the Control Plane or of one runner.
+// The levels are ordered: NONE < DRAIN < READ_ONLY. See pkg/maintenance/doc.go.
+enum MaintenanceMode {
+  MAINTENANCE_MODE_NONE = 0;
+  // No new executions, crons, triggers or webhooks; running executions finish.
+  MAINTENANCE_MODE_DRAIN = 1;
+  // As DRAIN, and nothing is written; only reads are served.
+  MAINTENANCE_MODE_READ_ONLY = 2;
+}
+
 message ProContextEnvironment {
   string id = 1;
   string name = 2;
@@ -234,6 +244,8 @@ message ProContextAgent {
   map<string, string> labels = 5;
   repeated ProContextEnvironment environments = 6;
   bool is_super_agent = 7;
+  // The maintenance mode set on this runner.
+  MaintenanceMode maintenance_mode = 8;
 }
 
 message ProContextResponse {
@@ -247,6 +259,8 @@ message ProContextResponse {
   PlanStatus status = 6;
   ProContextAgent agent = 7;
   string public_dashboard_url = 10;
+  // The maintenance mode of the whole Control Plane.
+  MaintenanceMode maintenance_mode = 11;
 }
 
 message Capability {
