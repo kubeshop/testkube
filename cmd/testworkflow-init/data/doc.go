@@ -15,6 +15,12 @@
 //
 // The <id> is the stable id of the step, and not the reference that Testkube generates for the execution.
 //
+// A step output is text that the step writes, and it can come from outside the workflow, for example from a response
+// or from an AI Agent. So the state keeps step outputs apart from the outputs of instructions. The output accessor
+// compiles each value of an instruction output as an expression, because an instruction stores its value as JSON.
+// It cannot reach a step output, so output.step.<id>.<key> has no value. step.<id>.outputs.<key> is the only name of
+// a step output, and it gives the text as a value that no expression runs.
+//
 // An accessor that has no value leaves the expression unresolved. A step that did not end has no status. A step that
 // a condition skipped has the status skipped but no exit code, because it ran no command. Without this rule the
 // skipped step reports the exit code 0, which reads as a success.
