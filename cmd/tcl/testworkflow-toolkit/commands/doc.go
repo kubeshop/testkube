@@ -22,8 +22,9 @@
 // agent.go runs the `agent` step: one turn of an AI Agent that runs in the control plane. The
 // command starts the turn, reads it until its end, prints its tool calls and text to the step
 // log, and writes the answer to a file. The log shows what the AI Agent returned, as it is: the
-// command adds one line for the start and one for each tool call, and no line for the answer
-// file or for the outputs. A later step reads those through expressions. The command also
+// command adds one line for the start, one for each tool call and one for each file of the AI
+// Agent, and no line for the answer file or for the outputs. A later step reads those through
+// expressions. The command also
 // writes the file agent.json in the results directory of the step, with the session and the
 // name of the AI Agent. The init process reads it for step.<id>.agent.session and
 // step.<id>.agent.name. The command writes it when the control plane first gives the session
@@ -72,6 +73,19 @@
 //     not read as a file, and for a default that its schema refuses. The processor refuses
 //     the same names when it processes the workflow, and also more than 32 outputs, and
 //     sensitive or format on an output, because neither has an effect on an output.
+//   - The command tells the control plane that it accepts files, and the control plane can then
+//     give the AI Agent a tool that writes files. The author asks for the files in the prompt,
+//     and keeps them with the artifacts of the step, as for any other step. The command writes
+//     the files of a completed turn to the working directory of the step, after the answer and
+//     before the outputs. The artifacts of the step read their paths from the same directory.
+//     A turn that does not complete writes no file.
+//   - The command checks all files with pkg/tcl/testworkflowstcl/agentfiles before it writes
+//     one. A name that is not a relative path in the working directory, or a breach of a limit,
+//     fails the step, and the step then writes no file. A file replaces a file with the same
+//     name. The command prints the name and the size of each file, because the author matches
+//     the names in the artifact paths. With no workingDir the step runs in the default directory
+//     of the container image, which the step often cannot write, so the author sets workingDir,
+//     for example to /data.
 //   - The processor gives an ID to each step, so each agent step has a results directory. When
 //     the step has no results directory, the command fails before it starts a turn.
 //   - The ID goes to the first stage of a step only, and the init process collects the outputs
