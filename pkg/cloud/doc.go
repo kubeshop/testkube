@@ -28,7 +28,8 @@
 // needs no capability.
 //
 // StartAgentTurnRequest.model, thinking and auto_approve carry the settings of the step for one
-// turn. Empty fields keep the settings of the AI Agent. auto_approve holds exact tool names. A
+// turn. Empty fields keep the settings of the AI Agent. thinking holds one of the reasoning
+// efforts in pkg/tcl/testworkflowstcl/agentsettings. auto_approve holds exact tool names. A
 // control plane that applies the fields publishes the capability "tw-agent-step-settings". A
 // control plane without the capability ignores them, so a step that sets one fails then.
 // The control plane compares the fields with the agent step of the stored workflow, as it does

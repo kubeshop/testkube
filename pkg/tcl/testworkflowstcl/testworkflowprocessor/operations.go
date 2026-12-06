@@ -22,6 +22,7 @@ import (
 	"github.com/kubeshop/testkube/pkg/expressions"
 	"github.com/kubeshop/testkube/pkg/tcl/expressionstcl"
 	"github.com/kubeshop/testkube/pkg/tcl/testworkflowstcl/agentoutputs"
+	"github.com/kubeshop/testkube/pkg/tcl/testworkflowstcl/agentsettings"
 	"github.com/kubeshop/testkube/pkg/testworkflows/testworkflowprocessor"
 	"github.com/kubeshop/testkube/pkg/testworkflows/testworkflowprocessor/constants"
 	"github.com/kubeshop/testkube/pkg/testworkflows/testworkflowprocessor/stage"
@@ -113,28 +114,13 @@ func ProcessAgent(_ testworkflowprocessor.InternalProcessor, layer testworkflowp
 	if step.Agent == nil {
 		return nil, nil
 	}
-	if step.Agent.Name == "" {
-		return nil, errors.New("no AI Agent name provided to the 'agent' step")
-	}
-	// The control plane compares the name with the stored workflow before it runs the AI Agent.
-	// This check runs after the config values resolve, so an expression that remains has a value
-	// only in the pod.
-	if !expressions.IsTemplateStringWithoutExpressions(step.Agent.Name) {
-		return nil, errors.Errorf("agent: name %q: the name of the AI Agent accepts a literal or a config value only", step.Agent.Name)
-	}
-	if err := checkAgentSettings(step.Agent); err != nil {
+	if err := checkAgentStep(step); err != nil {
 		return nil, err
-	}
-	if err := agentoutputs.CheckSchemas(step.Agent.Outputs); err != nil {
-		return nil, errors.Wrap(err, "agent: outputs")
-	}
-	if before := operationsBeforeAgent(step); len(before) > 0 {
-		return nil, errors.Errorf("agent: an agent step runs only the AI Agent. Move %s to an earlier step", strings.Join(before, ", "))
 	}
 	container = container.CreateChild()
 	stage := stage.NewContainerStage(layer.NextRef(), container)
 	stage.SetRetryPolicy(step.Retry)
-	stage.SetCategory("Run AI Agent")
+	stage.SetCategory(agentsettings.StageCategory)
 
 	// Allow to combine it within other containers
 	stage.SetPure(true)
@@ -157,8 +143,32 @@ func ProcessAgent(_ testworkflowprocessor.InternalProcessor, layer testworkflowp
 	return stage, nil
 }
 
-// thinkingLevels are the reasoning efforts that the AI service accepts for a turn.
-var thinkingLevels = []string{"none", "minimal", "low", "medium", "high", "xhigh", "max"}
+// checkAgentStep applies the rules of an agent step that need only the step itself, so it also
+// applies to the steps of a parallel spec before a worker starts.
+func checkAgentStep(step testworkflowsv1.Step) error {
+	if step.Agent == nil {
+		return nil
+	}
+	if step.Agent.Name == "" {
+		return errors.New("no AI Agent name provided to the 'agent' step")
+	}
+	// The control plane compares the name with the stored workflow before it runs the AI Agent.
+	// This check runs after the config values resolve, so an expression that remains has a value
+	// only in the pod.
+	if !expressions.IsTemplateStringWithoutExpressions(step.Agent.Name) {
+		return errors.Errorf("agent: name %q: the name of the AI Agent accepts a literal or a config value only", step.Agent.Name)
+	}
+	if err := checkAgentSettings(step.Agent); err != nil {
+		return err
+	}
+	if err := agentoutputs.CheckSchemas(step.Agent.Outputs); err != nil {
+		return errors.Wrap(err, "agent: outputs")
+	}
+	if before := operationsBeforeAgent(step); len(before) > 0 {
+		return errors.Errorf("agent: an agent step runs only the AI Agent. Move %s to an earlier step", strings.Join(before, ", "))
+	}
+	return nil
+}
 
 // checkAgentSettings checks the model, the reasoning effort and the tool approvals of a step.
 // The control plane compares them with the stored workflow, as it does the name, so each one
@@ -169,8 +179,8 @@ func checkAgentSettings(agent *testworkflowsv1.StepAgent) error {
 			return errors.Errorf("agent: %s %q: accepts a literal or a config value only", setting[0], setting[1])
 		}
 	}
-	if agent.Thinking != "" && !slices.Contains(thinkingLevels, agent.Thinking) {
-		return errors.Errorf("agent: thinking %q: use one of %s", agent.Thinking, strings.Join(thinkingLevels, ", "))
+	if agent.Thinking != "" && !slices.Contains(agentsettings.ReasoningEfforts, agent.Thinking) {
+		return errors.Errorf("agent: thinking %q: use one of %s", agent.Thinking, strings.Join(agentsettings.ReasoningEfforts, ", "))
 	}
 	seen := make(map[string]bool, len(agent.AutoApprove))
 	for _, tool := range agent.AutoApprove {
@@ -228,9 +238,51 @@ func operationsBeforeAgent(step testworkflowsv1.Step) []string {
 	return before
 }
 
+// checkParallelAgentSteps applies checkAgentStep to each step that a worker of the parallel spec
+// runs. A worker processes its spec after it resolves its own values, such as the matrix, so an
+// agent setting with such an expression passes in the worker. The control plane compares the
+// settings with the stored workflow, which keeps the expression, and refuses the turn. This check
+// fails the execution before a worker starts.
+func checkParallelAgentSteps(parallel *testworkflowsv1.StepParallel) error {
+	// A worker runs the operations of the parallel spec as one step before its other steps, so the
+	// rules of an agent step apply to them together.
+	first := testworkflowsv1.Step{StepControl: parallel.StepControl, StepOperations: parallel.StepOperations}
+	for _, steps := range [][]testworkflowsv1.Step{parallel.Setup, {first}, parallel.Steps, parallel.After} {
+		if err := checkNestedAgentSteps(steps); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// checkNestedAgentSteps applies checkAgentStep to the steps, to their child steps and to the steps
+// of their parallel specs.
+func checkNestedAgentSteps(steps []testworkflowsv1.Step) error {
+	for _, step := range steps {
+		if err := checkAgentStep(step); err != nil {
+			return err
+		}
+		if err := checkNestedAgentSteps(step.Setup); err != nil {
+			return err
+		}
+		if err := checkNestedAgentSteps(step.Steps); err != nil {
+			return err
+		}
+		if step.Parallel != nil {
+			if err := checkParallelAgentSteps(step.Parallel); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 func ProcessParallel(_ testworkflowprocessor.InternalProcessor, layer testworkflowprocessor.Intermediate, container stage.Container, step testworkflowsv1.Step) (stage.Stage, error) {
 	if step.Parallel == nil {
 		return nil, nil
+	}
+	if err := checkParallelAgentSteps(step.Parallel); err != nil {
+		return nil, errors.Wrap(err, "parallel")
 	}
 
 	stage := stage.NewContainerStage(layer.NextRef(), container.CreateChild())
