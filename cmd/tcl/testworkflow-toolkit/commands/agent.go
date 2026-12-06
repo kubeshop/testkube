@@ -71,14 +71,22 @@ func plainText(s string) string {
 	return strings.ReplaceAll(s, instructionStart, "")
 }
 
-// agentCapabilityError returns an error when the control plane cannot run the agent step.
-func agentCapabilityError(published []*cloud.Capability) error {
-	if capabilities.Enabled(published, capabilities.CapabilityAgentStep) {
-		return nil
+// agentCapabilityError returns an error when the control plane cannot run the agent step as the
+// spec asks. A control plane with no support for the settings of a step ignores them, and the turn
+// then runs with the settings of the AI Agent. So the step fails before it starts the turn.
+func agentCapabilityError(published []*cloud.Capability, spec testworkflowsv1.StepAgent) error {
+	if !capabilities.Enabled(published, capabilities.CapabilityAgentStep) {
+		return fmt.Errorf("this control plane cannot run the agent step: it does not publish the %q capability. "+
+			"Upgrade the control plane to a version that has AI Agent steps, and enable them",
+			string(capabilities.CapabilityAgentStep))
 	}
-	return fmt.Errorf("this control plane cannot run the agent step: it does not publish the %q capability. "+
-		"Upgrade the control plane to a version that has AI Agent steps, and enable them",
-		string(capabilities.CapabilityAgentStep))
+	hasSettings := spec.Model != "" || spec.Thinking != "" || len(spec.AutoApprove) > 0
+	if hasSettings && !capabilities.Enabled(published, capabilities.CapabilityAgentStepSettings) {
+		return fmt.Errorf("this control plane cannot apply model, thinking or autoApprove of an agent step: it does not publish the %q capability. "+
+			"Remove these settings from the step, or upgrade the control plane",
+			string(capabilities.CapabilityAgentStepSettings))
+	}
+	return nil
 }
 
 // agentMachine returns the values that the spec of the step can read. These are the values of the
@@ -104,9 +112,11 @@ func resolveAgentSpec(spec testworkflowsv1.StepAgent, machines ...expressions.Ma
 type agentStep struct {
 	// connect returns the client of the control plane. The step calls it after it writes the
 	// default outputs, so a step that cannot reach the control plane also leaves them.
-	connect func() (controlplaneclient.AgentTurnClient, error)
-	client  controlplaneclient.AgentTurnClient
-	out     io.Writer
+	connect         func() (controlplaneclient.AgentTurnClient, error)
+	client          controlplaneclient.AgentTurnClient
+	capabilities    []*cloud.Capability
+	capabilitiesErr error
+	out             io.Writer
 	// requestID identifies this attempt of the step. Each start call of the process sends it, so
 	// a retry of the call returns the turn that the first call started.
 	requestID string
@@ -124,9 +134,6 @@ type agentStep struct {
 	pollInterval time.Duration
 	// lastText is the last text of the AI Agent that the step printed.
 	lastText string
-	// toolOutputs is whether the control plane gives the AI Agent a tool for the declared
-	// outputs. Without it the prompt asks for them as a block in the answer.
-	toolOutputs bool
 }
 
 // run runs the turn and gives the declared outputs a value. When the turn gives no valid
@@ -175,12 +182,20 @@ func (s *agentStep) runTurn(ctx context.Context, spec testworkflowsv1.StepAgent)
 	if err := s.writeOutputs(agentOutputDefaults(spec.Outputs)); err != nil {
 		return err
 	}
+	// A failed read is not a control plane with no support for the step, so the error does not
+	// tell the author to upgrade it.
+	if s.capabilitiesErr != nil {
+		return fmt.Errorf("cannot read the capabilities of the control plane, so the step cannot check that it runs AI Agent steps: %w", s.capabilitiesErr)
+	}
+	if err := agentCapabilityError(s.capabilities, spec); err != nil {
+		return err
+	}
 	schema, err := agentoutputs.SchemaJSON(spec.Outputs)
 	if err != nil {
 		return &DefinitionError{Subject: agentSubject, Err: err}
 	}
 	prompt := spec.Prompt
-	if !s.toolOutputs {
+	if !s.toolOutputs() {
 		prompt += agentOutputsContract(spec.Outputs)
 	}
 	client, err := s.connect()
@@ -198,6 +213,9 @@ func (s *agentStep) runTurn(ctx context.Context, spec testworkflowsv1.StepAgent)
 			// This toolkit writes the files of a completed turn. A control plane that does not
 			// know the field ignores it and returns no files.
 			AcceptsFiles: true,
+			Model:        spec.Model,
+			Thinking:     spec.Thinking,
+			AutoApprove:  spec.AutoApprove,
 		})
 	})
 	if err != nil {
@@ -335,7 +353,7 @@ func (s *agentStep) writeAnswer(turn *cloud.AgentTurn, outputs map[string]testwo
 	}
 	var values map[string]string
 	if len(outputs) > 0 {
-		fields, err := agentOutputFields(s.toolOutputs, turn.GetOutputs(), answer)
+		fields, err := agentOutputFields(s.toolOutputs(), turn.GetOutputs(), answer)
 		if err == nil {
 			values, err = resolveAgentOutputs(outputs, fields)
 		}
@@ -468,6 +486,12 @@ func (s *agentStep) writeOutputs(values map[string]string) error {
 	return nil
 }
 
+// toolOutputs reports whether the control plane gives the AI Agent a tool for the declared
+// outputs. Without it the prompt asks for them as a block in the answer.
+func (s *agentStep) toolOutputs() bool {
+	return capabilities.Enabled(s.capabilities, capabilities.CapabilityAgentStepOutputs)
+}
+
 func (s *agentStep) printf(format string, args ...any) {
 	fmt.Fprintf(s.out, format, args...)
 }
@@ -501,25 +525,23 @@ func NewAgentCmd() *cobra.Command {
 				toolkitcommon.Fail(&DefinitionError{Subject: agentSubject, Err: err})
 			}
 
-			if err := agentCapabilityError(env.GetCapabilities()); err != nil {
-				toolkitcommon.Fail(err)
-			}
-
 			machine := agentMachine(data.ExecutionDataMachine())
+			published, capabilitiesErr := env.ReadCapabilities()
 			// The expression has no value for a step with no ID.
 			resultsDir, _ := expressions.EvalExpression("step.results", machine)
 			step := &agentStep{
 				connect: func() (controlplaneclient.AgentTurnClient, error) {
 					return env.Cloud()
 				},
-				out:          os.Stdout,
-				requestID:    uuid.NewString(),
-				stepRef:      config.Ref(),
-				outputsDir:   data.GetOutputsDir(),
-				workDir:      ".",
-				reservedDirs: []string{initconstants.InternalPath, data.GetOutputsDir(), data.GetStepResultsBase()},
-				pollInterval: agentPollInterval,
-				toolOutputs:  capabilities.Enabled(env.GetCapabilities(), capabilities.CapabilityAgentStepOutputs),
+				out:             os.Stdout,
+				requestID:       uuid.NewString(),
+				stepRef:         config.Ref(),
+				outputsDir:      data.GetOutputsDir(),
+				workDir:         ".",
+				reservedDirs:    []string{initconstants.InternalPath, data.GetOutputsDir(), data.GetStepResultsBase()},
+				pollInterval:    agentPollInterval,
+				capabilities:    published,
+				capabilitiesErr: capabilitiesErr,
 			}
 			if resultsDir != nil {
 				step.resultsDir, _ = resultsDir.StringValue()

@@ -11,6 +11,7 @@ package testworkflowprocessor
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/pkg/errors"
@@ -121,6 +122,9 @@ func ProcessAgent(_ testworkflowprocessor.InternalProcessor, layer testworkflowp
 	if !expressions.IsTemplateStringWithoutExpressions(step.Agent.Name) {
 		return nil, errors.Errorf("agent: name %q: the name of the AI Agent accepts a literal or a config value only", step.Agent.Name)
 	}
+	if err := checkAgentSettings(step.Agent); err != nil {
+		return nil, err
+	}
 	if err := agentoutputs.CheckSchemas(step.Agent.Outputs); err != nil {
 		return nil, errors.Wrap(err, "agent: outputs")
 	}
@@ -151,6 +155,41 @@ func ProcessAgent(_ testworkflowprocessor.InternalProcessor, layer testworkflowp
 		EnableToolkit(stage.Ref())
 
 	return stage, nil
+}
+
+// thinkingLevels are the reasoning efforts that the AI service accepts for a turn.
+var thinkingLevels = []string{"none", "minimal", "low", "medium", "high", "xhigh", "max"}
+
+// checkAgentSettings checks the model, the reasoning effort and the tool approvals of a step.
+// The control plane compares them with the stored workflow, as it does the name, so each one
+// accepts a literal or a config value only.
+func checkAgentSettings(agent *testworkflowsv1.StepAgent) error {
+	for _, setting := range [][2]string{{"model", agent.Model}, {"thinking", agent.Thinking}} {
+		if !expressions.IsTemplateStringWithoutExpressions(setting[1]) {
+			return errors.Errorf("agent: %s %q: accepts a literal or a config value only", setting[0], setting[1])
+		}
+	}
+	if agent.Thinking != "" && !slices.Contains(thinkingLevels, agent.Thinking) {
+		return errors.Errorf("agent: thinking %q: use one of %s", agent.Thinking, strings.Join(thinkingLevels, ", "))
+	}
+	seen := make(map[string]bool, len(agent.AutoApprove))
+	for _, tool := range agent.AutoApprove {
+		switch {
+		case strings.TrimSpace(tool) == "":
+			return errors.New("agent: autoApprove: a tool name is empty")
+		case strings.TrimSpace(tool) != tool:
+			// The control plane compares exact names, so a space makes an approval that applies to no tool.
+			return errors.Errorf("agent: autoApprove %q: remove the spaces around the tool name", tool)
+		case !expressions.IsTemplateStringWithoutExpressions(tool):
+			return errors.Errorf("agent: autoApprove %q: accepts a literal or a config value only", tool)
+		case strings.Contains(tool, "*"):
+			return errors.Errorf("agent: autoApprove %q: give the exact name of the tool, with no wildcard", tool)
+		case seen[tool]:
+			return errors.Errorf("agent: autoApprove %q: the tool is in the list twice", tool)
+		}
+		seen[tool] = true
+	}
+	return nil
 }
 
 // operationsBeforeAgent lists the operations of the step that make a stage before the agent

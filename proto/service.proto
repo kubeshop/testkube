@@ -1210,6 +1210,12 @@ message StartAgentTurnRequest {
   // The step writes the files of a completed turn, so the control plane may give the AI Agent
   // a tool that writes files.
   bool accepts_files = 6;
+  // The model and the reasoning effort for the turn. Empty means the setting of the AI Agent.
+  // A control plane with the capability tw-agent-step-settings applies them.
+  string model = 7;
+  string thinking = 8;
+  // The exact names of the tools that run with no approval in this turn only.
+  repeated string auto_approve = 9;
 }
 
 message GetAgentTurnRequest {

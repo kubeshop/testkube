@@ -593,10 +593,11 @@ func TestMapPodConfigResourcesRoundTrip(t *testing.T) {
 
 func TestMapStepAgentRoundTrips(t *testing.T) {
 	agent := &testworkflowsv1.StepAgent{
-		Name:     "failure-triage",
-		Prompt:   "Find the cause in {{ execution.id }}.",
-		Model:    "{{ config.model }}",
-		Thinking: "high",
+		Name:        "failure-triage",
+		Prompt:      "Find the cause in {{ execution.id }}.",
+		Model:       "{{ config.model }}",
+		Thinking:    "high",
+		AutoApprove: []string{"create_issue", "{{ config.tool }}"},
 		Outputs: map[string]testworkflowsv1.ParameterSchema{
 			"verdict": {Type: testworkflowsv1.ParameterTypeString, Enum: []string{"go", "no-go"}},
 		},

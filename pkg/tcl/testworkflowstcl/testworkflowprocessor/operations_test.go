@@ -95,6 +95,69 @@ func TestProcessAgent(t *testing.T) {
 			wantErr: `agent: outputs: the output name "../verdict" is not valid`,
 		},
 		{
+			name: "gives the toolkit the model, the reasoning effort and the tool approvals",
+			step: testworkflowsv1.Step{StepOperations: testworkflowsv1.StepOperations{
+				Agent: &testworkflowsv1.StepAgent{Name: "failure-triage", Model: "fast-model", Thinking: "low", AutoApprove: []string{"create_issue"}},
+			}},
+			wantSpec: &testworkflowsv1.StepAgent{Name: "failure-triage", Model: "fast-model", Thinking: "low", AutoApprove: []string{"create_issue"}},
+		},
+		{
+			name: "fails when the model has an expression",
+			step: testworkflowsv1.Step{StepOperations: testworkflowsv1.StepOperations{
+				Agent: &testworkflowsv1.StepAgent{Name: "failure-triage", Model: "{{ env.MODEL }}"},
+			}},
+			wantErr: `agent: model "{{ env.MODEL }}": accepts a literal or a config value only`,
+		},
+		{
+			name: "fails for a reasoning effort that is not in the list",
+			step: testworkflowsv1.Step{StepOperations: testworkflowsv1.StepOperations{
+				Agent: &testworkflowsv1.StepAgent{Name: "failure-triage", Thinking: "extreme"},
+			}},
+			wantErr: `agent: thinking "extreme": use one of none, minimal, low, medium, high, xhigh, max`,
+		},
+		{
+			name: "fails when a tool approval has an expression",
+			step: testworkflowsv1.Step{StepOperations: testworkflowsv1.StepOperations{
+				Agent: &testworkflowsv1.StepAgent{Name: "failure-triage", AutoApprove: []string{"{{ step.pick.outputs.tool }}"}},
+			}},
+			wantErr: `agent: autoApprove "{{ step.pick.outputs.tool }}": accepts a literal or a config value only`,
+		},
+		{
+			name: "fails for a wildcard in a tool approval",
+			step: testworkflowsv1.Step{StepOperations: testworkflowsv1.StepOperations{
+				Agent: &testworkflowsv1.StepAgent{Name: "failure-triage", AutoApprove: []string{"create_*"}},
+			}},
+			wantErr: `agent: autoApprove "create_*": give the exact name of the tool, with no wildcard`,
+		},
+		{
+			name: "fails for an empty tool approval",
+			step: testworkflowsv1.Step{StepOperations: testworkflowsv1.StepOperations{
+				Agent: &testworkflowsv1.StepAgent{Name: "failure-triage", AutoApprove: []string{" "}},
+			}},
+			wantErr: "agent: autoApprove: a tool name is empty",
+		},
+		{
+			name: "fails for a tool approval with spaces around the name, which matches no tool",
+			step: testworkflowsv1.Step{StepOperations: testworkflowsv1.StepOperations{
+				Agent: &testworkflowsv1.StepAgent{Name: "failure-triage", AutoApprove: []string{"create_issue "}},
+			}},
+			wantErr: `agent: autoApprove "create_issue ": remove the spaces around the tool name`,
+		},
+		{
+			name: "fails when the reasoning effort has an expression",
+			step: testworkflowsv1.Step{StepOperations: testworkflowsv1.StepOperations{
+				Agent: &testworkflowsv1.StepAgent{Name: "failure-triage", Thinking: "{{ env.EFFORT }}"},
+			}},
+			wantErr: `agent: thinking "{{ env.EFFORT }}": accepts a literal or a config value only`,
+		},
+		{
+			name: "fails for a tool approval that is in the list twice",
+			step: testworkflowsv1.Step{StepOperations: testworkflowsv1.StepOperations{
+				Agent: &testworkflowsv1.StepAgent{Name: "failure-triage", AutoApprove: []string{"create_issue", "create_issue"}},
+			}},
+			wantErr: `agent: autoApprove "create_issue": the tool is in the list twice`,
+		},
+		{
 			name: "accepts a step with no prompt",
 			step: testworkflowsv1.Step{StepOperations: testworkflowsv1.StepOperations{
 				Agent: &testworkflowsv1.StepAgent{Name: "failure-triage"},

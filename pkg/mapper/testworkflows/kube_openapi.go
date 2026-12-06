@@ -1065,11 +1065,12 @@ func MapStepExecuteKubeToAPI(v testworkflowsv1.StepExecute) testkube.TestWorkflo
 
 func MapStepAgentKubeToAPI(v testworkflowsv1.StepAgent) testkube.TestWorkflowStepAgent {
 	return testkube.TestWorkflowStepAgent{
-		Name:     v.Name,
-		Prompt:   v.Prompt,
-		Model:    v.Model,
-		Thinking: v.Thinking,
-		Outputs:  common.MapMap(v.Outputs, MapParameterSchemaKubeToAPI),
+		Name:        v.Name,
+		Prompt:      v.Prompt,
+		Model:       v.Model,
+		Thinking:    v.Thinking,
+		AutoApprove: v.AutoApprove,
+		Outputs:     common.MapMap(v.Outputs, MapParameterSchemaKubeToAPI),
 	}
 }
 

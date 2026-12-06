@@ -34,6 +34,11 @@ const CapabilityAgentStep Capability = "tw-agent-step"
 // as a block in the answer.
 const CapabilityAgentStepOutputs Capability = "tw-agent-step-outputs"
 
+// CapabilityAgentStepSettings is whether the control plane applies the model, the reasoning
+// effort and the tool approvals that an `agent` step sets. Without it the step refuses these
+// settings, because the turn would run with the settings of the AI Agent and give no error.
+const CapabilityAgentStepSettings Capability = "tw-agent-step-settings"
+
 // CapabilitySourceOfTruth is whether the control plane is ready to act as source of truth.
 // When this capability is present, newer versions of the agent MUST migrate which entails
 // pushing data to the control plane and handing over control to let the control plane be the new source of truth.
