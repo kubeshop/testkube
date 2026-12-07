@@ -23,7 +23,8 @@ true false              // Booleans
 ### Operators (by precedence)
 ```
 !expr -expr             // Logical NOT, negation
-* /                     // Multiply, divide
+**                      // Power
+* / %                   // Multiply, divide, modulo
 + -                     // Add, subtract  
 == != < <= > >=         // Comparison
 &&                      // Logical AND

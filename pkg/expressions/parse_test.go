@@ -114,6 +114,10 @@ func TestCompileMathOperationsPrecedence(t *testing.T) {
 	assert.Equal(t, int64(0), must(MustCompile(`1 && 0 && 2`).Static().IntValue()))
 	assert.Equal(t, int64(2), must(MustCompile(`1 && 0 || 2`).Static().IntValue()))
 	assert.Equal(t, int64(1), must(MustCompile(`1 || 0 || 2`).Static().IntValue()))
+	// && binds tighter than ||, so these group as a || (b && c), not (a || b) && c.
+	assert.Equal(t, true, must(MustCompile(`true || false && false`).Static().BoolValue()))
+	assert.Equal(t, true, must(MustCompile(`true || true && false`).Static().BoolValue()))
+	assert.Equal(t, true, must(MustCompile(`false || true || false && false`).Static().BoolValue()))
 
 	assert.Equal(t, true, must(MustCompile(`10 > 2 && 5 <= 5`).Static().BoolValue()))
 	assert.Equal(t, false, must(MustCompile(`10 > 2 && 5 < 5`).Static().BoolValue()))
@@ -141,7 +145,8 @@ func TestCompileMathKeepsGroupingOnTheRight(t *testing.T) {
 		{expr: `a * (b / c)`, want: `a*(b/c)`},
 		{expr: `a == (b == c)`, want: `a==(b==c)`},
 		{expr: `a && (b || c)`, want: `a&&(b||c)`},
-		{expr: `a || (b && c)`, want: `a||(b&&c)`},
+		{expr: `a || (b && c)`, want: `a||b&&c`},
+		{expr: `(a || b) && c`, want: `(a||b)&&c`},
 		{expr: `(a - b) - c`, want: `a-b-c`},
 		{expr: `a * (b * c)`, want: `a*b*c`},
 		{expr: `a && (b && c)`, want: `a&&b&&c`},
