@@ -1,0 +1,18 @@
+kind: TestWorkflow
+apiVersion: testworkflows.testkube.io/v1
+metadata:
+  name: release-edge-cases-expected-failure-suite
+  labels:
+    release-quality-gate: "true"
+description: "Runs edge-cases-expected-failure-suite against the target release environment"
+spec:
+  config:
+    releaseEnv:
+      type: string
+      description: Release environment suffix, for example 2-16.
+      pattern: '^[0-9]+-[0-9]+$'
+  use:
+  - name: release-workflow-template
+    config:
+      releaseEnv: '{{ config.releaseEnv }}'
+      workflowName: edge-cases-expected-failure-suite

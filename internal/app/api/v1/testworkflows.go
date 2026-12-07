@@ -201,16 +201,15 @@ func (s *TestkubeAPI) CreateTestWorkflowHandler() fiber.Handler {
 		}
 		obj.Namespace = s.Namespace
 
-		// Get information about execution namespace
-		// TODO: Think what to do when it is dynamic - create in all execution namespaces?
-		execNamespace := obj.Namespace
-		if obj.Spec.Job != nil && obj.Spec.Job.Namespace != "" {
-			execNamespace = obj.Spec.Job.Namespace
-		}
-
 		// Handle secrets auto-creation
 		secrets := s.SecretManager.Batch("tw-", obj.Name)
 		err = testworkflowresolver.ExtractCredentialsInWorkflow(obj, secrets.Append)
+		if err != nil {
+			return s.BadRequest(c, errPrefix, "auto-creating secrets", err)
+		}
+
+		// Get information about execution namespace
+		execNamespace, err := secretsNamespace(obj.Namespace, obj.Spec.Job, secrets.HasData())
 		if err != nil {
 			return s.BadRequest(c, errPrefix, "auto-creating secrets", err)
 		}
@@ -323,16 +322,15 @@ func (s *TestkubeAPI) UpdateTestWorkflowHandler() fiber.Handler {
 		obj.Namespace = workflow.Namespace
 		obj.Name = workflow.Name
 
-		// Get information about execution namespace
-		// TODO: Think what to do when it is dynamic - create in all execution namespaces?
-		execNamespace := obj.Namespace
-		if obj.Spec.Job != nil && obj.Spec.Job.Namespace != "" {
-			execNamespace = obj.Spec.Job.Namespace
-		}
-
 		// Handle secrets auto-creation
 		secrets := s.SecretManager.Batch("tw-", obj.Name)
 		err = testworkflowresolver.ExtractCredentialsInWorkflow(obj, secrets.Append)
+		if err != nil {
+			return s.BadRequest(c, errPrefix, "auto-creating secrets", err)
+		}
+
+		// Get information about execution namespace
+		execNamespace, err := secretsNamespace(obj.Namespace, obj.Spec.Job, secrets.HasData())
 		if err != nil {
 			return s.BadRequest(c, errPrefix, "auto-creating secrets", err)
 		}

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	math2 "math"
 	"reflect"
 	"strconv"
 	"strings"
@@ -20,6 +21,12 @@ func toString(s interface{}) (string, error) {
 	}
 	// Convert
 	if isNumber(s) {
+		switch v := s.(type) {
+		case float64:
+			return formatFloat(v, 64), nil
+		case float32:
+			return formatFloat(float64(v), 32), nil
+		}
 		return fmt.Sprintf("%v", s), nil
 	}
 	if isSlice(s) {
@@ -44,6 +51,17 @@ func toString(s interface{}) (string, error) {
 		return "{}", nil
 	}
 	return r, nil
+}
+
+// formatFloat prints a number in plain digits, like JSON does, and only falls back
+// to the exponent form for very large or very small values. %v printed 1000000 as
+// 1e+06, and numbers come out of the parser and math operations as float64.
+func formatFloat(f float64, bitSize int) string {
+	abs := math2.Abs(f)
+	if abs != 0 && (abs < 1e-6 || abs >= 1e21) {
+		return strconv.FormatFloat(f, 'g', -1, bitSize)
+	}
+	return strconv.FormatFloat(f, 'f', -1, bitSize)
 }
 
 func toFloat(s interface{}) (float64, error) {
@@ -79,8 +97,18 @@ func toInt(s interface{}) (int64, error) {
 	if v, ok := s.(int); ok {
 		return int64(v), nil
 	}
+	if v, ok := s.(float64); ok {
+		return int64(v), nil
+	}
 	if isNone(s) {
 		return 0, nil
+	}
+	// Whole numbers are parsed as they are. A float64 holds only 53 bits, so going
+	// through it rounded anything above 2^53, like a timestamp in nanoseconds.
+	if str, err := toString(s); err == nil {
+		if v, err := strconv.ParseInt(str, 10, 64); err == nil {
+			return v, nil
+		}
 	}
 	// Convert
 	v, err := toFloat(s)

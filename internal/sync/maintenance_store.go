@@ -26,8 +26,8 @@ type Store interface {
 	DeleteWebhook(context.Context, Target, string) error
 	UpdateOrCreateWebhookTemplate(context.Context, Target, executorv1.WebhookTemplate) error
 	DeleteWebhookTemplate(context.Context, Target, string) error
-	UpdateOrCreateControlPlaneResource(ctx context.Context, obj declarative.Object) error
-	DeleteControlPlaneResource(ctx context.Context, kind declarative.Kind, name string) error
+	UpdateOrCreateControlPlaneResource(ctx context.Context, target Target, obj declarative.Object) error
+	DeleteControlPlaneResource(ctx context.Context, target Target, kind declarative.Kind, name string) error
 }
 
 // MaintenanceStore holds back every write while the maintenance mode is read-only. It returns an
@@ -194,16 +194,16 @@ func (s *MaintenanceStore) DeleteWebhookTemplate(ctx context.Context, t Target, 
 	return s.inner.DeleteWebhookTemplate(ctx, t, name)
 }
 
-func (s *MaintenanceStore) UpdateOrCreateControlPlaneResource(ctx context.Context, obj declarative.Object) error {
+func (s *MaintenanceStore) UpdateOrCreateControlPlaneResource(ctx context.Context, target Target, obj declarative.Object) error {
 	if err := s.check(); err != nil {
 		return err
 	}
-	return s.inner.UpdateOrCreateControlPlaneResource(ctx, obj)
+	return s.inner.UpdateOrCreateControlPlaneResource(ctx, target, obj)
 }
 
-func (s *MaintenanceStore) DeleteControlPlaneResource(ctx context.Context, kind declarative.Kind, name string) error {
+func (s *MaintenanceStore) DeleteControlPlaneResource(ctx context.Context, target Target, kind declarative.Kind, name string) error {
 	if err := s.check(); err != nil {
 		return err
 	}
-	return s.inner.DeleteControlPlaneResource(ctx, kind, name)
+	return s.inner.DeleteControlPlaneResource(ctx, target, kind, name)
 }

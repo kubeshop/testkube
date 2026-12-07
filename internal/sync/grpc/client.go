@@ -25,6 +25,11 @@ type Client struct {
 	OrganizationId string
 	// EnvironmentId is the Environment of the agent token, where a resource syncs by default.
 	EnvironmentId string
+	// SendTokenEnvironment sends the environment-id header on every call, EnvironmentId when the
+	// target has no other Environment. Set it only when the Control Plane has the
+	// sync-multi-namespace capability: an agent of several Environments must name one on every
+	// call, and a Control Plane without the capability refuses the header.
+	SendTokenEnvironment bool
 
 	client      syncv1.SyncServiceClient
 	logger      *zap.SugaredLogger
@@ -67,14 +72,21 @@ func NewClient(conn grpc.ClientConnInterface, logger *zap.SugaredLogger, apiToke
 // callContext returns the context of one call to the Control Plane: the call timeout of the client,
 // so that a call cannot stall, and the metadata of the target.
 //
-// The environment-id header goes out only for an Environment other than the one of the agent
-// token. The Control Plane already syncs into the token Environment without it, and a Control
-// Plane without the sync-multi-namespace capability refuses the header.
+// The environment-id header goes out for an Environment other than the one of the agent token,
+// and, with SendTokenEnvironment, for the token Environment too. Without SendTokenEnvironment the
+// Control Plane syncs into the token Environment without the header, which keeps working with a
+// Control Plane that lacks the sync-multi-namespace capability and refuses the header. An agent of
+// several Environments needs the header on every call, as the Control Plane cannot tell which of
+// them a call is for.
 func (c Client) callContext(ctx context.Context, target syncagent.Target) (context.Context, context.CancelFunc) {
 	callCtx, cancel := context.WithTimeout(ctx, c.callTimeout)
 	callCtx = metadata.AppendToOutgoingContext(callCtx, "organization-id", c.OrganizationId)
-	if target.EnvironmentID != "" && target.EnvironmentID != c.EnvironmentId {
-		callCtx = metadata.AppendToOutgoingContext(callCtx, controlplaneclient.EnvironmentIdMetadataName, target.EnvironmentID)
+	envID := target.EnvironmentID
+	if envID == "" && c.SendTokenEnvironment {
+		envID = c.EnvironmentId
+	}
+	if envID != "" && (envID != c.EnvironmentId || c.SendTokenEnvironment) {
+		callCtx = metadata.AppendToOutgoingContext(callCtx, controlplaneclient.EnvironmentIdMetadataName, envID)
 	}
 	return callCtx, cancel
 }

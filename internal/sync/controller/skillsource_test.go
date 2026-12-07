@@ -73,7 +73,7 @@ func TestSyncedControlPlaneKinds_Skills(t *testing.T) {
 	assert.False(t, readsSkillSources(syncedKind(t, "mcpservers")))
 }
 
-// A Skill reading its SKILL.md from a ConfigMap in the runner's namespace is sent as if it were
+// A Skill reading its SKILL.md from a ConfigMap in its namespace is sent as if it were
 // written inline, since the Control Plane cannot read the cluster.
 func TestControlPlaneResourceSyncReconciler_SkillFromConfigMap(t *testing.T) {
 	scheme := skillScheme(t)
@@ -81,7 +81,7 @@ func TestControlPlaneResourceSyncReconciler_SkillFromConfigMap(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{Name: "k6-load-testing", Namespace: "testkube"},
 		Spec:       aiv1.SkillSpec{SkillFrom: skillFrom("skills", "SKILL.md"), Testkube: &aiv1.SkillTestkubeSettings{AlwaysInclude: true}},
 	}
-	resources := fake.NewClientBuilder().WithScheme(scheme).WithObjects(skill).Build()
+	resources := indexedResources(scheme, skill)
 	cms := fake.NewClientBuilder().WithScheme(scheme).WithObjects(configMap("skills", map[string]string{"SKILL.md": skillMarkdown})).Build()
 	store := &fakeControlPlaneResourceStore{}
 
@@ -113,7 +113,7 @@ func TestControlPlaneResourceSyncReconciler_AIAgentOwnSkillFromConfigMap(t *test
 			SkillRefs:    []aiv1.AIAgentSkillRef{{Name: "company-style", Scope: aiv1.SkillScopeOrganization}},
 		},
 	}
-	resources := fake.NewClientBuilder().WithScheme(scheme).WithObjects(agent).Build()
+	resources := indexedResources(scheme, agent)
 	cms := fake.NewClientBuilder().WithScheme(scheme).WithObjects(configMap("skills", map[string]string{"k6.md": skillMarkdown})).Build()
 	store := &fakeControlPlaneResourceStore{}
 
@@ -153,7 +153,7 @@ func TestControlPlaneResourceSyncReconciler_SkillFromErrors(t *testing.T) {
 		"inline field":      {withDescription, cms, true, "spec.description: Forbidden: comes from the SKILL.md that skillFrom reads"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			resources := fake.NewClientBuilder().WithScheme(scheme).WithObjects(tc.skill).Build()
+			resources := indexedResources(scheme, tc.skill)
 			store := &fakeControlPlaneResourceStore{}
 			_, err := controlPlaneResourceSyncReconciler(resources, tc.cms, store, syncedKind(t, "skills"), newPausedResources(), nil).Reconcile(t.Context(), request(tc.skill.Name))
 			require.Error(t, err)
@@ -169,7 +169,7 @@ func TestControlPlaneResourceSyncReconciler_SkillFromErrors(t *testing.T) {
 func TestControlPlaneResourceSyncReconciler_SkillFromFailureNotCountedAsSynced(t *testing.T) {
 	scheme := skillScheme(t)
 	skill := &aiv1.Skill{ObjectMeta: metav1.ObjectMeta{Name: "k6-load-testing", Namespace: "testkube"}, Spec: aiv1.SkillSpec{SkillFrom: skillFrom("skills", "SKILL.md")}}
-	resources := fake.NewClientBuilder().WithScheme(scheme).WithObjects(skill).Build()
+	resources := indexedResources(scheme, skill)
 	renamed := strings.Replace(skillMarkdown, "name: k6-load-testing", "name: other", 1)
 
 	for name, tc := range map[string]struct {
@@ -204,7 +204,7 @@ func TestSkillSourceReaders(t *testing.T) {
 		&aiv1.Skill{ObjectMeta: metav1.ObjectMeta{Name: "inline", Namespace: "testkube"}, Spec: aiv1.SkillSpec{Description: "D.", Content: "C."}},
 		&aiv1.Skill{ObjectMeta: metav1.ObjectMeta{Name: "elsewhere", Namespace: "other"}, Spec: aiv1.SkillSpec{SkillFrom: skillFrom("skills", "SKILL.md")}},
 	}
-	reader := fake.NewClientBuilder().WithScheme(scheme).WithObjects(skills...).Build()
+	reader := indexedResources(scheme, skills...)
 	list, err := newList(scheme, syncedKind(t, "skills"))
 	require.NoError(t, err)
 

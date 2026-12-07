@@ -114,6 +114,10 @@ func TestCompileMathOperationsPrecedence(t *testing.T) {
 	assert.Equal(t, int64(0), must(MustCompile(`1 && 0 && 2`).Static().IntValue()))
 	assert.Equal(t, int64(2), must(MustCompile(`1 && 0 || 2`).Static().IntValue()))
 	assert.Equal(t, int64(1), must(MustCompile(`1 || 0 || 2`).Static().IntValue()))
+	// && binds tighter than ||, so these group as a || (b && c), not (a || b) && c.
+	assert.Equal(t, true, must(MustCompile(`true || false && false`).Static().BoolValue()))
+	assert.Equal(t, true, must(MustCompile(`true || true && false`).Static().BoolValue()))
+	assert.Equal(t, true, must(MustCompile(`false || true || false && false`).Static().BoolValue()))
 
 	assert.Equal(t, true, must(MustCompile(`10 > 2 && 5 <= 5`).Static().BoolValue()))
 	assert.Equal(t, false, must(MustCompile(`10 > 2 && 5 < 5`).Static().BoolValue()))
@@ -141,7 +145,8 @@ func TestCompileMathKeepsGroupingOnTheRight(t *testing.T) {
 		{expr: `a * (b / c)`, want: `a*(b/c)`},
 		{expr: `a == (b == c)`, want: `a==(b==c)`},
 		{expr: `a && (b || c)`, want: `a&&(b||c)`},
-		{expr: `a || (b && c)`, want: `a||(b&&c)`},
+		{expr: `a || (b && c)`, want: `a||b&&c`},
+		{expr: `(a || b) && c`, want: `(a||b)&&c`},
 		{expr: `(a - b) - c`, want: `a-b-c`},
 		{expr: `a * (b * c)`, want: `a*b*c`},
 		{expr: `a && (b && c)`, want: `a&&b&&c`},
@@ -427,9 +432,24 @@ func TestCompileStandardLib(t *testing.T) {
 	assert.Equal(t, `500`, MustCompile(`int(500)`).String())
 	assert.Equal(t, `500`, MustCompile(`int(500.888)`).String())
 	assert.Equal(t, `500`, MustCompile(`int("500")`).String())
+	// Integers above 2^53 keep every digit instead of rounding through a float.
+	assert.Equal(t, `9007199254740993`, MustCompile(`int("9007199254740993")`).String())
+	assert.Equal(t, `-1700000000123456789`, MustCompile(`int("-1700000000123456789")`).String())
+	assert.Equal(t, `"1700000000123456789"`, MustCompile(`string(int("1700000000123456789"))`).String())
+	assert.Equal(t, `500`, MustCompile(`int("500.888")`).String())
 	assert.Equal(t, `500.44`, MustCompile(`float("500.44")`).String())
 	assert.Equal(t, `500`, MustCompile(`json("500")`).String())
 	assert.Equal(t, `{"a":500}`, MustCompile(`json("{\"a\": 500}")`).String())
+	// Integers above 2^53 keep every digit instead of rounding through a float.
+	assert.Equal(t, `{"id":9007199254740993}`, MustCompile(`json("{\"id\": 9007199254740993}")`).String())
+	assert.Equal(t, `"1700000000123456789"`, MustCompile(`string(at(json("[1700000000123456789]"), 0))`).String())
+	assert.Equal(t, `"{\"a\":[1,2.5,1e+30]}"`, MustCompile(`tojson(json("{\"a\": [1, 2.5, 1e30]}"))`).String())
+	assert.Error(t, errOnly(Compile(`json("1 2")`)))
+	assert.Error(t, errOnly(Compile(`json("1]")`)))
+	assert.Error(t, errOnly(Compile(`json("{} }")`)))
+	assert.Error(t, errOnly(Compile(`json("{\"id\": 1, \"value\": 1e400}")`)))
+	assert.Equal(t, `{"a":1}`, MustCompile(`json(" {\"a\": 1} 
+")`).String())
 	assert.Equal(t, `"{\"a\":500}"`, MustCompile(`tojson({"a": 500})`).String())
 	assert.Equal(t, `"500.8"`, MustCompile(`tojson(500.8)`).String())
 	assert.Equal(t, `"\"500.8\""`, MustCompile(`tojson("500.8")`).String())
@@ -458,6 +478,14 @@ a:
 - b
 - v
 ")`).String())
+	// YAML allows keys that are not strings, like status codes. They come out as
+	// strings, so the value can still be printed, read and passed to tojson.
+	assert.Equal(t, `{"200":"ok","404":"missing"}`, MustCompile(`yaml("200: ok\n404: missing")`).String())
+	assert.Equal(t, `{"codes":[{"1.5":"x","true":"y"}]}`, MustCompile(`yaml("codes:\n- 1.5: x\n  true: y")`).String())
+	assert.Equal(t, `"ok"`, MustCompile(`at(yaml("200: ok"), "200")`).String())
+	assert.Equal(t, `"{\"200\":\"ok\"}"`, MustCompile(`tojson(yaml("200: ok"))`).String())
+	// Keys that end up the same as strings are rejected rather than one silently overwriting the other.
+	assert.ErrorContains(t, errOnly(Compile(`yaml("1: integer\n1.0: float")`)), "duplicate key")
 	assert.Equal(t, `["a",10,["a",4]]`, MustCompile(`list("a", 10, ["a", 4])`).String())
 	assert.Equal(t, `"a,10,a,4"`, MustCompile(`join(["a",10,["a",4]])`).String())
 	assert.Equal(t, `"a---10---a,4"`, MustCompile(`join(["a",10,["a",4]], "---")`).String())
@@ -465,6 +493,10 @@ a:
 	assert.Equal(t, `["a","b","c"]`, MustCompile(`split("a,b,c")`).String())
 	assert.Equal(t, `["a","b","c"]`, MustCompile(`split("a---b---c", "---")`).String())
 	assert.Equal(t, `5`, MustCompile(`len("abcde")`).String())
+	// Multibyte characters count once, so the last index is len() - 1 like for at().
+	assert.Equal(t, `5`, MustCompile(`len("héllo")`).String())
+	assert.Equal(t, `3`, MustCompile(`len("日本語")`).String())
+	assert.Equal(t, `"語"`, MustCompile(`at("日本語", len("日本語") - 1)`).String())
 	assert.Equal(t, `2`, MustCompile(`len(["a", "b"])`).String())
 	assert.Equal(t, `2`, MustCompile(`len({"a": "b", "b": "c"})`).String())
 	assert.Equal(t, `2`, MustCompile(`floor(2.6)`).String())
@@ -477,7 +509,11 @@ a:
 	assert.Equal(t, `[0,2,4,6,8]`, MustCompile(`map([10,20,30,40,50], "_.index * 2")`).String())
 	assert.Equal(t, `[2,4,6,8,10]`, MustCompile(`map([1,2,3,4,5], "_.value * 2")`).String())
 	assert.Equal(t, `[0,2,4,6,8]`, MustCompile(`map([10,20,30,40,50], "_.index * 2")`).String())
-	assert.ElementsMatch(t, []interface{}{MapEntry{Key: "A", Value: "B"}, MapEntry{Key: "C", Value: 5.0}}, must(MustCompile(`entries({"A": "B", "C": 5})`).Static().SliceValue()))
+	assert.Equal(t, []interface{}{MapEntry{Key: "A", Value: "B"}, MapEntry{Key: "C", Value: 5.0}}, must(MustCompile(`entries({"A": "B", "C": 5})`).Static().SliceValue()))
+	// The entries come sorted by key, so the order doesn't change between runs.
+	for i := 0; i < 20; i++ {
+		assert.Equal(t, `"a,b,c,d,e,f,g,h,i,j"`, MustCompile(`join(map(entries({"j":1,"i":1,"h":1,"g":1,"f":1,"e":1,"d":1,"c":1,"b":1,"a":1}), "_.value.key"))`).String())
+	}
 	assert.Equal(t, `[3,4,5]`, MustCompile(`filter([1,2,3,4,5], "_.value > 2")`).String())
 	assert.Equal(t, `[5]`, MustCompile(`jq([1,2,3,4,5], ". | max")`).String())
 	assert.Equal(t, `[{"b":{"v":2}}]`, MustCompile(`jq([{"a":{"v": 1}},{"b":{"v": 2}}], ". | max_by(.v)")`).String())

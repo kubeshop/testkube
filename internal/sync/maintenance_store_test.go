@@ -28,11 +28,11 @@ func (s *countingStore) DeleteTestWorkflow(context.Context, Target, string) erro
 	return nil
 }
 
-func (s *countingStore) UpdateOrCreateControlPlaneResource(context.Context, declarative.Object) error {
+func (s *countingStore) UpdateOrCreateControlPlaneResource(context.Context, Target, declarative.Object) error {
 	return nil
 }
 
-func (s *countingStore) DeleteControlPlaneResource(context.Context, declarative.Kind, string) error {
+func (s *countingStore) DeleteControlPlaneResource(context.Context, Target, declarative.Kind, string) error {
 	return nil
 }
 

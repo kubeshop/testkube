@@ -7,11 +7,15 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
+	"maps"
 	math2 "math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/itchyny/gojq"
 	"github.com/kballard/go-shellquote"
@@ -246,7 +250,21 @@ var stdFunctions = map[string]StdFunction{
 				return nil, fmt.Errorf(`"json" function argument should be a string`)
 			}
 			var v interface{}
-			err := json.Unmarshal([]byte(value[0].Value().(string)), &v)
+			decoder := json.NewDecoder(strings.NewReader(value[0].Value().(string)))
+			decoder.UseNumber()
+			err := decoder.Decode(&v)
+			if err == nil {
+				// Anything after the value is an error, like json.Unmarshal reports it.
+				var extra interface{}
+				if err = decoder.Decode(&extra); err == io.EOF {
+					err = nil
+				} else if err == nil {
+					err = errors.New("invalid character after top-level value")
+				}
+			}
+			if err == nil {
+				v, err = decodeJSONNumbers(v)
+			}
 			if err != nil {
 				return nil, fmt.Errorf(`"json" function had problem unmarshalling: %w`, err)
 			}
@@ -278,6 +296,10 @@ var stdFunctions = map[string]StdFunction{
 			err := yaml.Unmarshal([]byte(value[0].Value().(string)), &v)
 			if err != nil {
 				return nil, fmt.Errorf(`"yaml" function had problem unmarshalling: %w`, err)
+			}
+			v, err = stringifyYAMLKeys(v)
+			if err != nil {
+				return nil, fmt.Errorf(`"yaml" function had problem reading the keys: %w`, err)
 			}
 			return NewValue(v), nil
 		}),
@@ -369,8 +391,9 @@ var stdFunctions = map[string]StdFunction{
 				return NewValue(int64(len(v))), err
 			}
 			if value[0].IsString() {
+				// Count characters, not bytes, so it matches the indexes at() takes.
 				v, err := value[0].StringValue()
-				return NewValue(int64(len(v))), err
+				return NewValue(int64(utf8.RuneCountInString(v))), err
 			}
 			if value[0].IsMap() {
 				v, err := value[0].MapValue()
@@ -507,9 +530,10 @@ var stdFunctions = map[string]StdFunction{
 			if err != nil {
 				return nil, fmt.Errorf(`"entries" function expects 1st argument to be a map, %s provided: %v`, value[0], err)
 			}
+			// Sorted by key, so the order is the same on every run, like in tojson().
 			list := make([]MapEntry, 0, len(dict))
-			for k, v := range dict {
-				list = append(list, MapEntry{Key: k, Value: v})
+			for _, k := range slices.Sorted(maps.Keys(dict)) {
+				list = append(list, MapEntry{Key: k, Value: dict[k]})
 			}
 			return NewValue(list), nil
 		}),
@@ -758,6 +782,85 @@ const (
 	floatCastStdFn  = "float"
 )
 
+// decodeJSONNumbers turns the json.Number values of a decoded document into int64 when
+// they are whole numbers that fit, and into float64 otherwise. Decoding straight into
+// float64 rounded every integer above 2^53, like IDs and timestamps in nanoseconds,
+// while yaml() kept them exact.
+func decodeJSONNumbers(v interface{}) (interface{}, error) {
+	var err error
+	switch t := v.(type) {
+	case json.Number:
+		if i, err := t.Int64(); err == nil {
+			return i, nil
+		}
+		// Out of range for a float64 too, like 1e400, which json.Unmarshal rejected.
+		f, err := t.Float64()
+		if err != nil {
+			return nil, err
+		}
+		return f, nil
+	case map[string]interface{}:
+		for k := range t {
+			if t[k], err = decodeJSONNumbers(t[k]); err != nil {
+				return nil, err
+			}
+		}
+		return t, nil
+	case []interface{}:
+		for i := range t {
+			if t[i], err = decodeJSONNumbers(t[i]); err != nil {
+				return nil, err
+			}
+		}
+		return t, nil
+	}
+	return v, nil
+}
+
+// stringifyYAMLKeys turns the maps with non-string keys, which YAML decodes for keys
+// like 200 or true, into maps with string keys. JSON can't encode the former, so the
+// value printed as null and tojson() failed on it.
+func stringifyYAMLKeys(v interface{}) (interface{}, error) {
+	switch t := v.(type) {
+	case map[string]interface{}:
+		for k := range t {
+			item, err := stringifyYAMLKeys(t[k])
+			if err != nil {
+				return nil, err
+			}
+			t[k] = item
+		}
+		return t, nil
+	case map[interface{}]interface{}:
+		res := make(map[string]interface{}, len(t))
+		for k := range t {
+			key, err := toString(k)
+			if err != nil {
+				return nil, err
+			}
+			if _, ok := res[key]; ok {
+				return nil, fmt.Errorf("duplicate key %q after converting the keys to strings", key)
+			}
+			item, err := stringifyYAMLKeys(t[k])
+			if err != nil {
+				return nil, err
+			}
+			res[key] = item
+		}
+		return res, nil
+	case []interface{}:
+		for i := range t {
+			item, err := stringifyYAMLKeys(t[i])
+			if err != nil {
+				return nil, err
+			}
+			t[i] = item
+		}
+		return t, nil
+	}
+	return v, nil
+}
+
 type MapEntry struct {
 	Key   string      `json:"key"`
 	Value interface{} `json:"value"`
@@ -790,7 +893,7 @@ func CastToFloat(v Expression) Expression {
 	if v.Type() == TypeFloat64 {
 		return v
 	}
-	return newCall(intCastStdFn, []CallArgument{{Expression: v}})
+	return newCall(floatCastStdFn, []CallArgument{{Expression: v}})
 }
 
 func IsStdFunction(name string) bool {
