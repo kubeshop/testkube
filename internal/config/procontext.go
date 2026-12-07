@@ -63,7 +63,9 @@ type ProContext struct {
 	// TokenEnvID is the Environment of the agent token, as the Control Plane returns it. A call
 	// without the environment-id header goes there, also when TESTKUBE_PRO_ENV_ID sets another EnvID.
 	TokenEnvID string
-	Agent      ProContextAgent
+	// MaintenanceMode is the mode of the whole Control Plane at startup; pkg/maintenance follows later changes.
+	MaintenanceMode cloud.MaintenanceMode
+	Agent           ProContextAgent
 }
 
 func (p *ProContext) GetEnvSlug(id string) string {
@@ -95,6 +97,8 @@ type ProContextAgent struct {
 	// the set the Control Plane stored, or the agent's own flag-derived set when
 	// the Control Plane could not be asked. Empty in standalone mode.
 	Capabilities []cloud.AgentCapability
+	// MaintenanceMode is the mode set on this runner at startup; pkg/maintenance follows later changes.
+	MaintenanceMode cloud.MaintenanceMode
 }
 
 func (a *ProContextAgent) HasCapability(capability cloud.AgentCapability) bool {
