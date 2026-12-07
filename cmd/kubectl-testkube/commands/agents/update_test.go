@@ -3,8 +3,10 @@ package agents
 import (
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/kubeshop/testkube/internal/common"
 	"github.com/kubeshop/testkube/pkg/cloud/client"
 )
 
@@ -60,4 +62,34 @@ func TestBuildUpdateAgentInputSetsGroupName(t *testing.T) {
 	require.Equal(t, "payments", (*input.Labels)["group"])
 	require.NotNil(t, input.RunnerPolicy)
 	require.Equal(t, []string{"group"}, input.RunnerPolicy.RequiredMatch)
+}
+
+func TestParseMaintenanceModeFlag(t *testing.T) {
+	cases := []struct {
+		name    string
+		args    []string
+		want    *string
+		wantErr bool
+	}{
+		{name: "not given leaves the mode", args: nil, want: nil},
+		{name: "drain", args: []string{"--maintenance-mode", "drain"}, want: common.Ptr("drain")},
+		{name: "normalized", args: []string{"--maintenance-mode", "readonly"}, want: common.Ptr("read-only")},
+		{name: "empty clears it", args: []string{"--maintenance-mode", ""}, want: common.Ptr("none")},
+		{name: "invalid", args: []string{"--maintenance-mode", "off"}, wantErr: true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			cmd := NewUpdateAgentCommand()
+			require.NoError(t, cmd.ParseFlags(c.args))
+
+			got, err := parseMaintenanceModeFlag(cmd, cmd.Flag("maintenance-mode").Value.String())
+
+			if c.wantErr {
+				assert.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, c.want, got)
+		})
+	}
 }
