@@ -115,6 +115,9 @@ func (s *Service) matchGitTriggerBySource(ctx context.Context, triggerName, name
 // fireContentTrigger runs a matched synthetic content event: it applies the trigger's
 // concurrency policy, counts the event and hands it to the executor.
 func (s *Service) fireContentTrigger(ctx context.Context, event *watcherEvent, trigger *internalTrigger, status *triggerStatus) error {
+	if s.pausedByMaintenance(trigger, event) {
+		return nil
+	}
 	if trigger.ConcurrencyPolicy == concurrencyPolicyForbid && status.hasActiveTests() {
 		return nil
 	}

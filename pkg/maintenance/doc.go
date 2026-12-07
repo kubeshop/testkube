@@ -31,16 +31,16 @@
 // # Gates
 //
 // Each place that starts new work or writes takes a State through its options and asks it right
-// before acting: the cron job
-// (internal/cronjob/robfig), the trigger executor (pkg/triggers), the webhook listener
-// (pkg/event/kind/webhook), the workflow executor used by the API and the TestWorkflowExecution
-// controller (pkg/testworkflows/testworkflowexecutor, which returns ErrMaintenance), the GitOps
-// sync, the SuperAgent migration and its rollback (internal/sync.NewMaintenanceUpsertStore and
-// CheckMaintenanceWrites), the startup capability refresh (held back while read-only and sent once
-// the runner may write again, by RefreshWhenWritable in cmd/api-server/commons; meanwhile the
-// agent uses the capabilities its own flags give, so a listener still starts the inventory push)
-// and the inventory push.
-// A nil State means none, so code built without one behaves as before.
+// before acting: the cron job (internal/cronjob/robfig), the trigger executor (pkg/triggers), the
+// webhook listener (pkg/event/kind/webhook), the workflow executor used by the API and the
+// TestWorkflowExecution controller (pkg/testworkflows/testworkflowexecutor, which returns
+// ErrMaintenance; the controller in pkg/controller asks again until the maintenance ends instead of
+// marking the execution done), the GitOps sync, the SuperAgent migration and its rollback
+// (internal/sync.NewMaintenanceUpsertStore and CheckMaintenanceWrites), the startup capability
+// refresh (held back while read-only and sent once the runner may write again, by
+// RefreshWhenWritable in cmd/api-server/commons; meanwhile the agent uses the capabilities its own
+// flags give, so a listener still starts the inventory push) and the inventory push. A nil State
+// means none, so code built without one behaves as before.
 //
 // A gate asks at every step that can outlive a mode change, not only once: the webhook listener
 // before each delivery attempt and before saving its result.

@@ -18,6 +18,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	testworkflowsv1 "github.com/kubeshop/testkube/api/testworkflows/v1"
+	"github.com/kubeshop/testkube/pkg/maintenance"
 	executionv1 "github.com/kubeshop/testkube/pkg/proto/testkube/testworkflow/execution/v1"
 	testworkflowv1 "github.com/kubeshop/testkube/pkg/proto/testkube/testworkflow/v1"
 	"github.com/kubeshop/testkube/pkg/testworkflows/executionworker/executionworkertypes"
@@ -351,4 +352,36 @@ func TestExecuteResponse_DoesNotAbortOnATransientAcceptFailure(t *testing.T) {
 
 	assert.Empty(t, runner.abortedIds(),
 		"a transient acceptance failure must not destroy a running execution")
+}
+
+// Requirement: the Control Plane decides what to dispatch, and it learns a mode change before the
+// runner does. A start that arrives while the runner's last known mode is drain or read-only is
+// the Control Plane ending the maintenance, so it runs: declining it would abort an execution the
+// maintenance kept in the queue (seen on the local stack, setting a drained runner back to none).
+func TestExecuteResponse_StartsDispatchedExecutionsInMaintenance(t *testing.T) {
+	for _, mode := range []maintenance.Mode{maintenance.Drain, maintenance.ReadOnly} {
+		t.Run(mode.String(), func(t *testing.T) {
+			stub := newStubStartsClient()
+			runner := &countingRunner{}
+			c := newStartsClient(stub, runner, 4)
+			WithMaintenance(maintenance.Static(mode))(c)
+
+			c.executeResponse(context.Background(), startsResponse(2))
+
+			assert.ElementsMatch(t, []string{"exec-0", "exec-1"}, runner.startedIds())
+			assert.Empty(t, stub.declines(), "nothing is declined because of a stale mode")
+		})
+	}
+}
+
+func TestExecuteResponse_StartsWhenMaintenanceIsNone(t *testing.T) {
+	stub := newStubStartsClient()
+	runner := &countingRunner{}
+	c := newStartsClient(stub, runner, 4)
+	WithMaintenance(maintenance.Static(maintenance.None))(c)
+
+	c.executeResponse(context.Background(), startsResponse(2))
+
+	assert.Len(t, runner.startedIds(), 2)
+	assert.Empty(t, stub.declines())
 }

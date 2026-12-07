@@ -567,7 +567,7 @@ func (s *TestkubeAPI) ExecuteTestWorkflowHandler() fiber.Handler {
 		})
 
 		if err != nil {
-			return s.InternalError(c, errPrefix, "execution error", err)
+			return s.ExecutionError(c, errPrefix, err)
 		}
 
 		s.Log.Debugw("executing test workflow", "name", name, "selector", selector)
@@ -725,7 +725,7 @@ func (s *TestkubeAPI) ReRunTestWorkflowExecutionHandler() fiber.Handler {
 		})
 
 		if err != nil {
-			return s.InternalError(c, errPrefix, "execution error", err)
+			return s.ExecutionError(c, errPrefix, err)
 		}
 
 		s.Log.Debugw("rerunning test workflow execution", "id", executionID, "latest", latest)

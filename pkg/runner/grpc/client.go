@@ -24,6 +24,7 @@ import (
 	testworkflowsv1 "github.com/kubeshop/testkube/api/testworkflows/v1"
 	"github.com/kubeshop/testkube/pkg/api/v1/testkube"
 	"github.com/kubeshop/testkube/pkg/grpcutils"
+	"github.com/kubeshop/testkube/pkg/maintenance"
 	executionv1 "github.com/kubeshop/testkube/pkg/proto/testkube/testworkflow/execution/v1"
 	signaturev1 "github.com/kubeshop/testkube/pkg/proto/testkube/testworkflow/signature/v1"
 	"github.com/kubeshop/testkube/pkg/testworkflows/executionworker/executionworkertypes"
@@ -86,6 +87,9 @@ type Client struct {
 	pollInterval     time.Duration
 	maxPollBackoff   time.Duration
 	startConcurrency int
+	// maintenance is the runner's last known maintenance mode. It only annotates the log of a start:
+	// the Control Plane decides what to dispatch (see startExecution).
+	maintenance maintenance.State
 
 	// lastPollOK is the unix nano timestamp of the last successful poll. Read by
 	// the readiness check from another goroutine, so it is atomic.
@@ -132,6 +136,15 @@ func WithStartConcurrency(n int) Option {
 		if n > 0 {
 			c.startConcurrency = n
 		}
+	}
+}
+
+// WithMaintenance gives the client the runner's maintenance mode. The client starts every start
+// the Control Plane dispatches, and logs one that arrives while its last known mode is drain or
+// read-only (see startExecution).
+func WithMaintenance(state maintenance.State) Option {
+	return func(c *Client) {
+		c.maintenance = state
 	}
 }
 
@@ -410,6 +423,17 @@ func (c *Client) executeResponse(ctx context.Context, response *executionv1.GetE
 // startExecution fetches the workflow for one dispatched execution and hands it
 // to the runner, reporting the outcome back to the control plane.
 func (c *Client) startExecution(ctx context.Context, start *executionv1.ExecutionStart) {
+	// The Control Plane decides what to dispatch: it hands no start to a runner in maintenance, and
+	// it already knows a mode change the runner sees only at its next poll. So a start that arrives
+	// while the runner's last known mode is drain or read-only is the Control Plane ending the
+	// maintenance (or dispatching just before it began), and it runs. Declining it would abort an
+	// execution that the maintenance kept in the queue.
+	if err := maintenance.CheckNewWork(c.maintenance); err != nil {
+		c.logger.Infow("Starting an execution the Control Plane dispatched while this runner's last known mode is maintenance; the Control Plane decides.",
+			"executionId", start.GetExecutionId(),
+			"workflowName", start.GetWorkflowName(),
+			"mode", maintenance.Current(c.maintenance).String())
+	}
 	// Execute with our own call timeout context to prevent stalling out.
 	callCtx, cancel := context.WithTimeout(ctx, c.callTimeout)
 	// Add required metadata to the call.
