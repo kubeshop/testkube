@@ -18,6 +18,7 @@ import (
 	syncagent "github.com/kubeshop/testkube/internal/sync"
 	"github.com/kubeshop/testkube/pkg/cloud"
 	"github.com/kubeshop/testkube/pkg/controlplaneclient"
+	"github.com/kubeshop/testkube/pkg/maintenance"
 )
 
 type superAgentMigrationLogger interface {
@@ -85,7 +86,7 @@ type superAgentMigrationSyncStore interface {
 // - The current Agent is being held back as a Super Agent by an override.
 // As with forward migration this function will block until the rollback is successful and then will
 // exit the entire program.
-func migrateSuperAgent(ctx context.Context, log superAgentMigrationLogger, cfg superAgentMigrationConfig, grpcClient superAgentMigrationGRPCClient, kubeClient superAgentMigrationKubernetesResourceLister, syncStore superAgentMigrationSyncStore) {
+func migrateSuperAgent(ctx context.Context, log superAgentMigrationLogger, cfg superAgentMigrationConfig, grpcClient superAgentMigrationGRPCClient, kubeClient superAgentMigrationKubernetesResourceLister, syncStore superAgentMigrationSyncStore, state maintenance.State) {
 	// Add additional metadata to gRPC context.
 	ctx = metadata.NewOutgoingContext(ctx, metadata.Pairs(controlplaneclient.AgentSecretKeyMetadataName, cfg.apiKey))
 
@@ -108,6 +109,9 @@ func migrateSuperAgent(ctx context.Context, log superAgentMigrationLogger, cfg s
 			_ = os.WriteFile(cfg.terminationLogPath, []byte("Insecure TLS settings configured"), os.ModePerm) //nolint:govet // This code is unreachable on purpose to enable simpler migration to enforced TLS and migrations in the future
 			os.Exit(1)                                                                                        //nolint:govet // This code is unreachable on purpose to enable simpler migration to enforced TLS and migrations in the future
 		}
+		// A read-only runner writes nothing to the Control Plane: every write below fails while it
+		// is, and is retried with the backoff until the mode allows writes again.
+		syncStore = syncagent.NewMaintenanceUpsertStore(syncStore, state)
 		b := backoff.New(0, 0)
 		// The eventual migration call itself requires its own backoff as the other backoff is
 		// regularly reset to avoid overloading other systems during errors preparing for the
@@ -277,6 +281,14 @@ func migrateSuperAgent(ctx context.Context, log superAgentMigrationLogger, cfg s
 			b.Reset()
 
 			// Inform the Control Plane that we have synchronised and can now safely migrate.
+			if err := syncagent.CheckMaintenanceWrites(state); err != nil {
+				retryAfter := migrationBackoff.Duration()
+				log.Errorw("Not migrating SuperAgent in maintenance mode, will retry after backoff.",
+					"backoff", retryAfter,
+					"error", err)
+				time.Sleep(retryAfter)
+				continue
+			}
 			if _, err := grpcClient.MigrateSuperAgent(ctx, &cloud.MigrateSuperAgentRequest{}); err != nil { //nolint:staticcheck // Marked as deprecated so nobody else is tempted to use it.
 				// On a failure log and retry with a backoff just in case.
 				retryAfter := migrationBackoff.Duration()
@@ -302,6 +314,16 @@ func migrateSuperAgent(ctx context.Context, log superAgentMigrationLogger, cfg s
 		// As with forward migration, we need this migration to go through before anything else can
 		// start up, so keep retrying until the migration is accepted.
 		for {
+			// The rollback changes the agent's identity in the Control Plane, so a read-only runner
+			// waits for maintenance to end, as forward migration does.
+			if err := syncagent.CheckMaintenanceWrites(state); err != nil {
+				retryAfter := b.Duration()
+				log.Errorw("Not rolling back Agent to SuperAgent in maintenance mode, will retry after backoff.",
+					"backoff", retryAfter,
+					"error", err)
+				time.Sleep(retryAfter)
+				continue
+			}
 			if _, err := grpcClient.MigrateSuperAgent(ctx, &cloud.MigrateSuperAgentRequest{Rollback: true}); err != nil { //nolint:staticcheck // Marked as deprecated so nobody else is tempted to use it.
 				// On a failure log and retry with a backoff just in case.
 				retryAfter := b.Duration()

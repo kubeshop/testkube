@@ -4,11 +4,13 @@ import (
 	"context"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"go.uber.org/zap"
 
 	"github.com/kubeshop/testkube/pkg/api/v1/testkube"
 	"github.com/kubeshop/testkube/pkg/cloud"
 	"github.com/kubeshop/testkube/pkg/cronjob"
+	"github.com/kubeshop/testkube/pkg/maintenance"
 )
 
 type recordingExecutor struct {
@@ -86,5 +88,26 @@ func TestJobUsesManagerContext(t *testing.T) {
 	}
 	if executor.ctx == canceledCtx {
 		t.Fatal("expected executor to use manager context, got canceled caller context")
+	}
+}
+
+func TestJobSkipsInMaintenance(t *testing.T) {
+	cases := []struct {
+		mode      maintenance.Mode
+		wantCalls int
+	}{
+		{mode: maintenance.None, wantCalls: 1},
+		{mode: maintenance.Drain, wantCalls: 0},
+		{mode: maintenance.ReadOnly, wantCalls: 0},
+	}
+	for _, c := range cases {
+		t.Run(c.mode.String(), func(t *testing.T) {
+			executor := &recordingExecutor{}
+			manager := New(zap.NewNop().Sugar(), executor, false, WithMaintenance(maintenance.Static(c.mode)))
+
+			manager.testWorkflowExecuteJob("workflow-a", "* * * * *", testkube.TestWorkflowCronJobConfig{Cron: "* * * * *"}).Run()
+
+			assert.Equal(t, c.wantCalls, executor.calls)
+		})
 	}
 }

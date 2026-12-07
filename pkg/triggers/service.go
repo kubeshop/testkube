@@ -23,6 +23,7 @@ import (
 	"github.com/kubeshop/testkube/pkg/coordination/leader"
 	"github.com/kubeshop/testkube/pkg/event/bus"
 	"github.com/kubeshop/testkube/pkg/http"
+	"github.com/kubeshop/testkube/pkg/maintenance"
 	"github.com/kubeshop/testkube/pkg/newclients/testtriggerclient"
 	"github.com/kubeshop/testkube/pkg/newclients/testworkflowclient"
 	"github.com/kubeshop/testkube/pkg/newclients/workflowtriggerclient"
@@ -98,6 +99,8 @@ type Service struct {
 	dynamicManager                *dynamicInformerManager
 	Agent                         watcherAgent
 	coordinator                   *leader.Coordinator
+	// maintenance, when it does not allow new work, stops every trigger from firing.
+	maintenance maintenance.State
 }
 
 type Option func(*Service)
@@ -188,6 +191,27 @@ func NewService(
 	})
 
 	return s
+}
+
+// WithMaintenance stops triggers from firing while state is in drain or read-only. Events that
+// arrive meanwhile are dropped, not replayed when the mode returns to none.
+func WithMaintenance(state maintenance.State) Option {
+	return func(s *Service) {
+		s.maintenance = state
+	}
+}
+
+// pausedByMaintenance reports whether the maintenance mode stops trigger t from firing, and logs it.
+// The check runs before the concurrency policy, because the Replace policy aborts running
+// executions, which drain must leave alone.
+func (s *Service) pausedByMaintenance(t *internalTrigger, e *watcherEvent) bool {
+	mode := maintenance.Current(s.maintenance)
+	if mode.AllowsNewWork() {
+		return false
+	}
+	s.logger.Infow("trigger service: skipping trigger: maintenance mode",
+		"trigger", t.Namespace+"/"+t.Name, "event", e.eventType, "resource", e.resource, "mode", mode.String())
+	return true
 }
 
 // WithLeaseCheckInterval overrides how often the trigger service's leader coordinator

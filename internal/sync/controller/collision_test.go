@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -203,6 +204,53 @@ func TestSyncDelete(t *testing.T) {
 			}
 			assert.Equal(t, tt.wantUpdated, updated)
 			assert.Equal(t, tt.wantDeleted, deleted)
+		})
+	}
+}
+
+// TestSyncDeleteResendsWinnerAfterOwnershipConflict covers the handover of a record that the
+// deleted resource owns: the Control Plane refuses the winner while the deleted resource owns the
+// record, so syncDelete deletes the record and sends the winner again, which then claims it.
+func TestSyncDeleteResendsWinnerAfterOwnershipConflict(t *testing.T) {
+	later := metav1.NewTime(time.Date(2026, 1, 1, 1, 0, 0, 0, time.UTC))
+	winner := testworkflowsv1.TestWorkflow{ObjectMeta: metav1.ObjectMeta{Name: "smoke", Namespace: "team-c", CreationTimestamp: later}}
+
+	tests := []struct {
+		name          string
+		resendErr     error
+		wantRetryable bool
+	}{
+		{name: "the winner claims the deleted record"},
+		{name: "a winner refused again stays unsynced until it changes", resendErr: syncagent.ErrInvalidResource},
+		{name: "another error on the resend is retried", resendErr: errors.New("unavailable"), wantRetryable: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			reader := fakeKubernetesClient{TestWorkflows: []testworkflowsv1.TestWorkflow{winner}}
+			var calls []string
+			upsert := func(_ context.Context, target syncagent.Target, obj testworkflowsv1.TestWorkflow) error {
+				assert.Equal(t, testTarget("team-c"), target)
+				calls = append(calls, "update "+obj.Namespace)
+				if len(calls) == 1 {
+					return fmt.Errorf("refused: %w", syncagent.ErrOwnershipConflict)
+				}
+				return tt.resendErr
+			}
+			del := func(_ context.Context, target syncagent.Target, _ string) error {
+				assert.Equal(t, testTarget("team-b"), target)
+				calls = append(calls, "delete "+target.Namespace)
+				return nil
+			}
+
+			err := syncDelete(t.Context(), reader, &testworkflowsv1.TestWorkflowList{}, "smoke", testTarget("team-b"), testTarget, upsert, del)
+
+			if tt.wantRetryable {
+				require.Error(t, err)
+				assert.False(t, syncagent.IsRejection(err))
+			} else {
+				require.NoError(t, err)
+			}
+			assert.Equal(t, []string{"update team-c", "delete team-b", "update team-c"}, calls)
 		})
 	}
 }

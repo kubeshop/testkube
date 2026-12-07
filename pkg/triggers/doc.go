@@ -1,6 +1,14 @@
 // Package triggers runs TestTriggers: it watches the events they select and schedules their
 // actions.
 //
+// # Maintenance mode
+//
+// With WithMaintenance, no trigger fires while the agent is in drain or read-only (pkg/maintenance).
+// The check runs before the condition and probe waits, so an event that arrives during maintenance
+// cannot wait it out and fire afterwards, and again before the concurrency policy, so a Replace
+// trigger does not abort running executions either. Events that arrive meanwhile are dropped, not
+// replayed afterwards.
+//
 // # HTTP content triggers
 //
 // A trigger with contentSelector.http fires the http-changed event. http_trigger.go polls it as

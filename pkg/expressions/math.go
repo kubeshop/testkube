@@ -30,17 +30,19 @@ const (
 
 func getOperatorPriority(op operator) int {
 	switch op {
-	case operatorAnd, operatorOr:
+	case operatorOr:
 		return 0
+	case operatorAnd:
+		return 1
 	case operatorEquals, operatorEqualsAlias, operatorNotEquals, operatorNotEqualsAlias,
 		operatorGt, operatorGte, operatorLt, operatorLte:
-		return 1
-	case operatorAdd, operatorSubtract:
 		return 2
-	case operatorMultiply, operatorDivide, operatorModulo:
+	case operatorAdd, operatorSubtract:
 		return 3
-	case operatorPower:
+	case operatorMultiply, operatorDivide, operatorModulo:
 		return 4
+	case operatorPower:
+		return 5
 	}
 	panic("unknown operator: " + op)
 }

@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"k8s.io/apimachinery/pkg/api/meta"
@@ -65,7 +66,9 @@ func checkNameCollision(ctx context.Context, reader client.Reader, list client.O
 // name, the Control Plane record can belong to that resource. syncDelete then sends the winning one
 // of them with upsert instead, so the delete of a refused resource keeps the winner. A rejection of
 // that upsert, such as an ownership conflict or an invalid resource, means that the winner cannot
-// take the record, so syncDelete deletes it with del.
+// take the record as it is, so syncDelete deletes it with del. After an ownership conflict the
+// record belonged to the deleted resource, so syncDelete then sends the winner again, and it claims
+// the record. A winner refused again stays unsynced until it changes.
 func syncDelete[T any, PT interface {
 	*T
 	client.Object
@@ -75,16 +78,28 @@ func syncDelete[T any, PT interface {
 	if err != nil {
 		return err
 	}
-	if obj, ok := winner.(PT); ok {
-		err := upsert(ctx, resolveTarget(obj.GetNamespace()), *obj)
-		if err == nil {
-			return nil
-		}
-		if !syncagent.IsRejection(err) {
-			return fmt.Errorf("update the resource of namespace %q: %w", obj.GetNamespace(), err)
-		}
+	obj, ok := winner.(PT)
+	if !ok {
+		return del(ctx, target, name)
 	}
-	return del(ctx, target, name)
+	winnerTarget := resolveTarget(obj.GetNamespace())
+	err = upsert(ctx, winnerTarget, *obj)
+	if err == nil {
+		return nil
+	}
+	if !syncagent.IsRejection(err) {
+		return fmt.Errorf("update the resource of namespace %q: %w", obj.GetNamespace(), err)
+	}
+	if delErr := del(ctx, target, name); delErr != nil {
+		return delErr
+	}
+	if !errors.Is(err, syncagent.ErrOwnershipConflict) {
+		return nil
+	}
+	if err := upsert(ctx, winnerTarget, *obj); err != nil && !syncagent.IsRejection(err) {
+		return fmt.Errorf("update the resource of namespace %q after the delete: %w", obj.GetNamespace(), err)
+	}
+	return nil
 }
 
 // remainingWinner returns the winning resource named name among the other watched namespaces of
