@@ -1,7 +1,7 @@
 dependencies:
 - name: testkube-operator
   repository: file://../testkube-operator
-  version: 2.15.0-rc.1
+  version: 2.15.0-rc.2
 - name: mongodb
   repository: oci://us-east1-docker.pkg.dev/testkube-cloud-372110/testkube
   version: 9.0.4-0
@@ -19,9 +19,9 @@ dependencies:
   version: 1.2.6-5
 - name: testkube-api
   repository: file://../testkube-api
-  version: 2.17.0-rc.1
+  version: 2.17.0-rc.2
 - name: global
   repository: file://../global
   version: 0.1.3
-digest: sha256:0f5c88f19f906cd3e1a30626f388c37ee399fac0d2f2cc7e55c99480338bf4b3
-generated: "2026-12-02T13:43:18.714605127Z"
+digest: sha256:f420e652651aa2ce500f89ede65e797846aeb098f305df660a4cdbce374a1da4
+generated: "2026-12-07T21:38:08.69464331Z"
