@@ -221,12 +221,12 @@ enum PlanStatus {
 }
 
 // MaintenanceMode is the maintenance level of the Control Plane or of one runner.
-// The levels are ordered: NONE < DRAIN < READ_ONLY. See pkg/maintenance/doc.go.
+// The levels are ordered: NONE < CORDON < READ_ONLY. See pkg/maintenance/doc.go.
 enum MaintenanceMode {
   MAINTENANCE_MODE_NONE = 0;
   // No new executions, crons, triggers or webhooks; running executions finish.
-  MAINTENANCE_MODE_DRAIN = 1;
-  // As DRAIN, and nothing is written; only reads are served.
+  MAINTENANCE_MODE_CORDON = 1;
+  // As CORDON, and nothing is written; only reads are served.
   MAINTENANCE_MODE_READ_ONLY = 2;
 }
 

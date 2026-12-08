@@ -12,7 +12,7 @@ import (
 
 // readOnlyAllowedRoutes are the routes, by method, that are not GET but still allowed when the
 // runner is read-only: validation (of workflows, templates and repositories) and preview, which
-// only read, and the actions on executions that are already running, which a drained runner must
+// only read, and the actions on executions that are already running, which a cordoned runner must
 // still be able to stop. Each pattern matches one route exactly: a resource name must never turn a
 // named update into an allowed route.
 var readOnlyAllowedRoutes = map[string][]*regexp.Regexp{
@@ -44,7 +44,7 @@ func readOnlyAllowed(method, path string) bool {
 }
 
 // MaintenanceMiddleware answers 503 to every change while the runner is read-only (pkg/maintenance).
-// Drain changes nothing here: the executor refuses new executions on its own.
+// Cordon changes nothing here: the executor refuses new executions on its own.
 func (s *TestkubeAPI) MaintenanceMiddleware() fiber.Handler {
 	return func(c *fiber.Ctx) error {
 		mode := maintenance.Current(s.Maintenance)

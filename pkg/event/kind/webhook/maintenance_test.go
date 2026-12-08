@@ -28,7 +28,7 @@ func TestWebhookListener_MatchMaintenance(t *testing.T) {
 	}{
 		{state: nil, want: true},
 		{state: maintenance.Static(maintenance.None), want: true},
-		{state: maintenance.Static(maintenance.Drain), want: false},
+		{state: maintenance.Static(maintenance.Cordon), want: false},
 		{state: maintenance.Static(maintenance.ReadOnly), want: false},
 	}
 	for _, c := range cases {
@@ -74,11 +74,11 @@ func TestWebhookListener_NotifyStopsInMaintenance(t *testing.T) {
 	assert.Contains(t, r.Error(), "maintenance mode")
 }
 
-// Requirement: in drain the result of a delivery is still collected, because drain writes.
-func TestWebhookListener_NotifyCollectsInDrain(t *testing.T) {
+// Requirement: in cordon the result of a delivery is still collected, because cordon writes.
+func TestWebhookListener_NotifyCollectsInCordon(t *testing.T) {
 	state := &switchingState{}
 	svr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		state.mode.Store(int32(maintenance.Drain))
+		state.mode.Store(int32(maintenance.Cordon))
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer svr.Close()
@@ -107,18 +107,18 @@ func TestWebhookListener_NotifySendsNothingInMaintenance(t *testing.T) {
 
 	l := NewWebhookListener("l1", svr.URL, "", testEventTypes, "", "", nil, false, nil, nil,
 		listenerWithMetrics(v1.NewMetrics()),
-		ListenerWithMaintenance(maintenance.Static(maintenance.Drain)))
+		ListenerWithMaintenance(maintenance.Static(maintenance.Cordon)))
 
 	r := l.Notify(testkube.Event{Type_: testkube.EventStartTestWorkflow, TestWorkflowExecution: exampleExecution()})
 	assert.Equal(t, int32(0), calls.Load())
 	assert.Contains(t, r.Error(), "maintenance mode")
 }
 
-// Requirement: a retry stopped in drain records the subscriber's last response, not status 0.
+// Requirement: a retry stopped in cordon records the subscriber's last response, not status 0.
 func TestWebhookListener_StoppedRetryKeepsTheLastStatus(t *testing.T) {
 	state := &switchingState{}
 	svr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		state.mode.Store(int32(maintenance.Drain))
+		state.mode.Store(int32(maintenance.Cordon))
 		w.WriteHeader(http.StatusBadGateway)
 	}))
 	defer svr.Close()

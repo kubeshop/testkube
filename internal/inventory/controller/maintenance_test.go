@@ -18,7 +18,7 @@ func TestPushOnce_Maintenance(t *testing.T) {
 		wantPushes int
 	}{
 		{mode: maintenance.None, wantPushes: 1},
-		{mode: maintenance.Drain, wantPushes: 1},
+		{mode: maintenance.Cordon, wantPushes: 1},
 		{mode: maintenance.ReadOnly, wantPushes: 0},
 	}
 	for _, c := range cases {

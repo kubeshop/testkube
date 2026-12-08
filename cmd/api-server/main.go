@@ -374,7 +374,7 @@ func main() {
 		}
 	}
 
-	// The maintenance mode (drain, read-only) gates every place that starts new work or writes.
+	// The maintenance mode (cordon, read-only) gates every place that starts new work or writes.
 	maintenanceState := commons.NewMaintenanceWatcher(cfg, proContext, grpcClient)
 	g.Go(func() error {
 		return maintenanceState.Run(ctx)

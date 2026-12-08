@@ -140,7 +140,7 @@ func WithStartConcurrency(n int) Option {
 }
 
 // WithMaintenance gives the client the runner's maintenance mode. The client starts every start
-// the Control Plane dispatches, and logs one that arrives while its last known mode is drain or
+// the Control Plane dispatches, and logs one that arrives while its last known mode is cordon or
 // read-only (see startExecution).
 func WithMaintenance(state maintenance.State) Option {
 	return func(c *Client) {
@@ -425,7 +425,7 @@ func (c *Client) executeResponse(ctx context.Context, response *executionv1.GetE
 func (c *Client) startExecution(ctx context.Context, start *executionv1.ExecutionStart) {
 	// The Control Plane decides what to dispatch: it hands no start to a runner in maintenance, and
 	// it already knows a mode change the runner sees only at its next poll. So a start that arrives
-	// while the runner's last known mode is drain or read-only is the Control Plane ending the
+	// while the runner's last known mode is cordon or read-only is the Control Plane ending the
 	// maintenance (or dispatching just before it began), and it runs. Declining it would abort an
 	// execution that the maintenance kept in the queue.
 	if err := maintenance.CheckNewWork(c.maintenance); err != nil {

@@ -385,7 +385,7 @@ func TestWorkflowExecutionExecutorController_WaitsForMaintenance(t *testing.T) {
 	}
 	k8sClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(twe).WithStatusSubresource(&testworkflowsv1.TestWorkflowExecution{}).Build()
 	request := reconcile.Request{NamespacedName: client.ObjectKey{Name: twe.Name, Namespace: twe.Namespace}}
-	exec := &fakeTestWorkflowExecutor{err: fmt.Errorf("%w: the agent is in drain mode", maintenance.ErrMaintenance)}
+	exec := &fakeTestWorkflowExecutor{err: fmt.Errorf("%w: the agent is in cordon mode", maintenance.ErrMaintenance)}
 	recorder := newFakeEventRecorder(10)
 	reconciler := testWorkflowExecutionExecutor(k8sClient, recorder, exec)
 

@@ -20,23 +20,23 @@ func TestMaintenanceClient(t *testing.T) {
 		body, _ := io.ReadAll(r.Body)
 		gotBody = string(body)
 		require.Equal(t, "/maintenance", r.URL.Path)
-		_ = json.NewEncoder(w).Encode(MaintenanceStatus{Mode: "drain", Floor: "none", Override: "drain", UpdatedBy: "admin@example.com"})
+		_ = json.NewEncoder(w).Encode(MaintenanceStatus{Mode: "cordon", Floor: "none", Override: "cordon", UpdatedBy: "admin@example.com"})
 	}))
 	defer srv.Close()
 	c := NewMaintenanceClient(srv.URL, "token")
 
-	status, err := c.Set(context.Background(), "drain")
+	status, err := c.Set(context.Background(), "cordon")
 	require.NoError(t, err)
 	assert.Equal(t, http.MethodPut, gotMethod)
 	assert.Equal(t, "Bearer token", gotAuth)
-	assert.JSONEq(t, `{"mode":"drain"}`, gotBody)
-	assert.Equal(t, "drain", status.Mode)
+	assert.JSONEq(t, `{"mode":"cordon"}`, gotBody)
+	assert.Equal(t, "cordon", status.Mode)
 	assert.Equal(t, "admin@example.com", status.UpdatedBy)
 
 	status, err = c.Get(context.Background())
 	require.NoError(t, err)
 	assert.Equal(t, http.MethodGet, gotMethod)
-	assert.Equal(t, "drain", status.Override)
+	assert.Equal(t, "cordon", status.Override)
 }
 
 func TestMaintenanceClient_StatusError(t *testing.T) {

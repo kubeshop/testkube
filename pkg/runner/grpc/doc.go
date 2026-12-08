@@ -18,9 +18,9 @@
 // # Maintenance mode
 //
 // The client starts every start the Control Plane dispatches, whatever the runner's maintenance
-// mode (pkg/maintenance). The Control Plane holds back dispatch to a runner in drain or read-only,
+// mode (pkg/maintenance). The Control Plane holds back dispatch to a runner in cordon or read-only,
 // for its own mode and the runner's, and it learns a mode change at once, while the runner learns
-// it only at its next GetProContext poll. A start that arrives while the runner still has drain or
+// it only at its next GetProContext poll. A start that arrives while the runner still has cordon or
 // read-only is therefore the Control Plane ending the maintenance, or dispatching just before it
 // began. Declining it would abort the execution the maintenance kept in the queue, so the client
 // runs it and, with WithMaintenance, logs that it did. Pause, resume, cancel and abort of running

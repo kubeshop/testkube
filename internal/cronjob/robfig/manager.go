@@ -38,7 +38,7 @@ type Manager struct {
 // Option configures a Manager.
 type Option func(*Manager)
 
-// WithMaintenance skips scheduled runs while state is in drain or read-only. The schedules stay
+// WithMaintenance skips scheduled runs while state is in cordon or read-only. The schedules stay
 // registered, so the runs resume on the next tick after the mode returns to none.
 func WithMaintenance(state maintenance.State) Option {
 	return func(m *Manager) {

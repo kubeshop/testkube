@@ -193,7 +193,7 @@ func NewService(
 	return s
 }
 
-// WithMaintenance stops triggers from firing while state is in drain or read-only. Events that
+// WithMaintenance stops triggers from firing while state is in cordon or read-only. Events that
 // arrive meanwhile are dropped, not replayed when the mode returns to none.
 func WithMaintenance(state maintenance.State) Option {
 	return func(s *Service) {
@@ -203,7 +203,7 @@ func WithMaintenance(state maintenance.State) Option {
 
 // pausedByMaintenance reports whether the maintenance mode stops trigger t from firing, and logs it.
 // The check runs before the concurrency policy, because the Replace policy aborts running
-// executions, which drain must leave alone.
+// executions, which cordon must leave alone.
 func (s *Service) pausedByMaintenance(t *internalTrigger, e *watcherEvent) bool {
 	mode := maintenance.Current(s.maintenance)
 	if mode.AllowsNewWork() {

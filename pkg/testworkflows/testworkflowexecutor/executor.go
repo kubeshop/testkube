@@ -43,7 +43,7 @@ type executor struct {
 type Option func(*executor)
 
 // WithMaintenance makes Execute refuse with an error wrapping maintenance.ErrMaintenance while
-// state is in drain or read-only. It covers every local source of executions: the API, the
+// state is in cordon or read-only. It covers every local source of executions: the API, the
 // TestWorkflowExecution controller, crons and triggers.
 func WithMaintenance(state maintenance.State) Option {
 	return func(e *executor) {

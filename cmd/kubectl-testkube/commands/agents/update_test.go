@@ -72,7 +72,7 @@ func TestParseMaintenanceModeFlag(t *testing.T) {
 		wantErr bool
 	}{
 		{name: "not given leaves the mode", args: nil, want: nil},
-		{name: "drain", args: []string{"--maintenance-mode", "drain"}, want: common.Ptr("drain")},
+		{name: "cordon", args: []string{"--maintenance-mode", "cordon"}, want: common.Ptr("cordon")},
 		{name: "normalized", args: []string{"--maintenance-mode", "readonly"}, want: common.Ptr("read-only")},
 		{name: "empty clears it", args: []string{"--maintenance-mode", ""}, want: common.Ptr("none")},
 		{name: "invalid", args: []string{"--maintenance-mode", "off"}, wantErr: true},
