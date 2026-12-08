@@ -23,7 +23,7 @@ func TestMaintenanceMiddleware(t *testing.T) {
 		want   int
 	}{
 		{name: "none allows a change", mode: maintenance.None, method: http.MethodPost, path: "/v1/test-workflows", want: http.StatusOK},
-		{name: "drain allows a change", mode: maintenance.Drain, method: http.MethodDelete, path: "/v1/test-workflows/wf", want: http.StatusOK},
+		{name: "cordon allows a change", mode: maintenance.Cordon, method: http.MethodDelete, path: "/v1/test-workflows/wf", want: http.StatusOK},
 		{name: "read-only allows reads", mode: maintenance.ReadOnly, method: http.MethodGet, path: "/v1/test-workflows", want: http.StatusOK},
 		{name: "read-only allows validation", mode: maintenance.ReadOnly, method: http.MethodPut, path: "/v1/test-workflows/", want: http.StatusOK},
 		{name: "read-only allows abort", mode: maintenance.ReadOnly, method: http.MethodPost, path: "/v1/test-workflow-executions/e1/abort", want: http.StatusOK},

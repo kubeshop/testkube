@@ -42,7 +42,7 @@ func TestService_match_maintenance(t *testing.T) {
 		wantFired int
 	}{
 		{mode: maintenance.None, wantFired: 1},
-		{mode: maintenance.Drain, wantFired: 0},
+		{mode: maintenance.Cordon, wantFired: 0},
 		{mode: maintenance.ReadOnly, wantFired: 0},
 	}
 	for _, c := range cases {
@@ -75,7 +75,7 @@ func (m *switchingMode) Mode() maintenance.Mode { return maintenance.Mode(m.mode
 func TestService_match_maintenanceDropsBeforeTheConditionWait(t *testing.T) {
 	trueStatus := testtriggersv1.TRUE_TestTriggerConditionStatuses
 	state := &switchingMode{}
-	state.mode.Store(int32(maintenance.Drain))
+	state.mode.Store(int32(maintenance.Cordon))
 	conditionChecks := 0
 	event := &watcherEvent{
 		resource:  "pod",
@@ -124,7 +124,7 @@ func TestService_match_maintenanceDropsBeforeTheConditionWait(t *testing.T) {
 	assert.Zero(t, fired, "an event received during maintenance does not fire later")
 }
 
-// A content trigger with the Replace policy aborts the running executions before it fires. Drain
+// A content trigger with the Replace policy aborts the running executions before it fires. Cordon
 // leaves running executions alone, so the maintenance check must come first.
 func TestService_fireContentTrigger_maintenanceSkipsBeforeReplace(t *testing.T) {
 	trigger := &internalTrigger{Namespace: "testkube", Name: "git-trigger", ConcurrencyPolicy: concurrencyPolicyReplace}
@@ -139,7 +139,7 @@ func TestService_fireContentTrigger_maintenanceSkipsBeforeReplace(t *testing.T) 
 		logger:  log.DefaultLogger,
 		metrics: metrics.NewMetrics(),
 	}
-	WithMaintenance(maintenance.Static(maintenance.Drain))(s)
+	WithMaintenance(maintenance.Static(maintenance.Cordon))(s)
 
 	require.NoError(t, s.fireContentTrigger(context.Background(), &watcherEvent{}, trigger, status))
 	assert.False(t, fired)

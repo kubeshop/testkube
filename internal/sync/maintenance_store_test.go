@@ -43,7 +43,7 @@ func TestMaintenanceStore(t *testing.T) {
 		wantCalls int
 	}{
 		{mode: maintenance.None, wantCalls: 2},
-		{mode: maintenance.Drain, wantCalls: 2},
+		{mode: maintenance.Cordon, wantCalls: 2},
 		{mode: maintenance.ReadOnly, wantErr: true},
 	}
 	for _, c := range cases {
@@ -101,7 +101,7 @@ func TestMaintenanceUpsertStore(t *testing.T) {
 		wantCalls int
 	}{
 		{mode: maintenance.None, wantCalls: 5},
-		{mode: maintenance.Drain, wantCalls: 5},
+		{mode: maintenance.Cordon, wantCalls: 5},
 		{mode: maintenance.ReadOnly},
 	} {
 		t.Run(c.mode.String(), func(t *testing.T) {

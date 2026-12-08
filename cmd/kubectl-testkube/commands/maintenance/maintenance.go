@@ -27,7 +27,7 @@ const unsupportedMessage = "the Control Plane does not support maintenance mode;
 // modeDescriptions explains each mode in the confirmation prompt.
 var modeDescriptions = map[maintenance.Mode]string{
 	maintenance.None:     "normal operation: new executions, crons, triggers and webhooks run again",
-	maintenance.Drain:    "no new executions, crons, triggers or webhooks; running executions finish and still report their status, logs and artifacts",
+	maintenance.Cordon:   "no new executions, crons, triggers or webhooks; running executions finish and still report their status, logs and artifacts",
 	maintenance.ReadOnly: "only reads and the dashboard work; nothing is written and no executions, crons, triggers or webhooks run",
 }
 
@@ -78,7 +78,7 @@ func NewSetMaintenanceModeCmd() *cobra.Command {
 		Long: `Set the maintenance mode of the whole Control Plane, for every organization and runner.
 
   none       normal operation
-  drain      no new executions, crons, triggers or webhooks; running executions finish
+  cordon     no new executions, crons, triggers or webhooks; running executions finish
   read-only  only reads and the dashboard; nothing is written
 
 Setting it needs a super admin. The mode the Control Plane was started with (MAINTENANCE_MODE)

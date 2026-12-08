@@ -29,7 +29,7 @@ func TestApplyStartupCapabilities(t *testing.T) {
 	}{
 		{name: "no mode", state: nil, wantRefresh: true, want: stored},
 		{name: "none", state: maintenance.Static(maintenance.None), wantRefresh: true, want: stored},
-		{name: "drain still writes", state: maintenance.Static(maintenance.Drain), wantRefresh: true, want: stored},
+		{name: "cordon still writes", state: maintenance.Static(maintenance.Cordon), wantRefresh: true, want: stored},
 		{name: "read-only", state: maintenance.Static(maintenance.ReadOnly), wantRefresh: false, want: fallback},
 		{name: "refresh fails", state: nil, refreshErr: errors.New("unavailable"), wantRefresh: true, want: fallback},
 	}

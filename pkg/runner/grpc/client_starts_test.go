@@ -355,11 +355,11 @@ func TestExecuteResponse_DoesNotAbortOnATransientAcceptFailure(t *testing.T) {
 }
 
 // Requirement: the Control Plane decides what to dispatch, and it learns a mode change before the
-// runner does. A start that arrives while the runner's last known mode is drain or read-only is
+// runner does. A start that arrives while the runner's last known mode is cordon or read-only is
 // the Control Plane ending the maintenance, so it runs: declining it would abort an execution the
-// maintenance kept in the queue (seen on the local stack, setting a drained runner back to none).
+// maintenance kept in the queue (seen on the local stack, setting a cordoned runner back to none).
 func TestExecuteResponse_StartsDispatchedExecutionsInMaintenance(t *testing.T) {
-	for _, mode := range []maintenance.Mode{maintenance.Drain, maintenance.ReadOnly} {
+	for _, mode := range []maintenance.Mode{maintenance.Cordon, maintenance.ReadOnly} {
 		t.Run(mode.String(), func(t *testing.T) {
 			stub := newStubStartsClient()
 			runner := &countingRunner{}
