@@ -64,6 +64,10 @@ type setup struct {
 	envCurrentGroup        int
 	envSelectedGroup       string
 	minSensitiveWordLength int
+
+	// identityTokens mints the tokens of identity_token() calls. It is nil in production,
+	// where the Control Plane client in data mints them; tests put a fake in its place.
+	identityTokens credentials.IdentityTokenRepository
 }
 
 func newSetup() *setup {
@@ -283,7 +287,7 @@ func (c *setup) UseEnv(group string) error {
 			c.AddSensitiveWords(value)
 			output.Std.SetSensitiveWords(c.GetSensitiveWords())
 		}),
-		credentials.NewIdentityTokenMachine(data.IdentityTokens(), func(_ string, token string) {
+		credentials.NewIdentityTokenMachine(c.identityTokenRepository(), func(_ string, token string) {
 			c.AddSensitiveWords(token)
 			output.Std.SetSensitiveWords(c.GetSensitiveWords())
 		}))
@@ -316,6 +320,13 @@ func (c *setup) UseEnv(group string) error {
 		os.Setenv(name, str)
 	}
 	return nil
+}
+
+func (c *setup) identityTokenRepository() credentials.IdentityTokenRepository {
+	if c.identityTokens != nil {
+		return c.identityTokens
+	}
+	return data.IdentityTokens()
 }
 
 // checkWithheldEnv refuses to install a variable holding a withheld marker.

@@ -1,15 +1,20 @@
 package orchestration
 
 import (
+	"bytes"
 	"os"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"go.uber.org/mock/gomock"
 
 	"github.com/stretchr/testify/assert"
 
 	"github.com/kubeshop/testkube/cmd/testworkflow-init/data"
+	"github.com/kubeshop/testkube/cmd/testworkflow-init/output"
+	"github.com/kubeshop/testkube/pkg/controlplaneclient"
+	"github.com/kubeshop/testkube/pkg/credentials"
 	"github.com/kubeshop/testkube/pkg/executiondata"
 )
 
@@ -185,6 +190,60 @@ func TestUseEnv_WithheldOutput(t *testing.T) {
 		require.Error(t, err)
 		assert.ErrorContains(t, err, `the "TOKEN" environment variable`)
 		assert.Empty(t, os.Getenv("TOKEN"), "the marker must not reach the environment")
+	})
+}
+
+// The token an identity_token() variable resolves to only exists at runtime, so UseEnv
+// is the one place that can mark it sensitive. Without that, the token would be printed
+// in the logs and could be published as a step output.
+func TestUseEnv_IdentityToken(t *testing.T) {
+	original := os.Environ()
+	originalStd := output.Std
+	t.Cleanup(func() {
+		output.Std = originalStd
+		os.Clearenv()
+		for _, item := range original {
+			key, value, _ := strings.Cut(item, "=")
+			assert.NoError(t, os.Setenv(key, value))
+		}
+	})
+
+	const token = "eyJhbGciOiJSUzI1NiJ9.fake-identity-token.signature"
+	ctrl := gomock.NewController(t)
+	client := controlplaneclient.NewMockClient(ctrl)
+	client.EXPECT().
+		GetIdentityToken(gomock.Any(), "env-id", "exec-id", "sts.amazonaws.com").
+		Return(token, nil).
+		Times(1)
+
+	var logs bytes.Buffer
+	output.Std = output.NewStream(&logs)
+
+	os.Clearenv()
+	require.NoError(t, os.Setenv("_01C_AWS_WEB_IDENTITY_TOKEN", `{{ identity_token("sts.amazonaws.com") }}`))
+
+	setup := newSetup()
+	setup.initialize()
+	setup.SetSensitiveWordMinimumLength(4)
+	setup.identityTokens = credentials.NewIdentityTokenRepository(func() controlplaneclient.Client {
+		return client
+	}, "env-id", "exec-id")
+	require.NoError(t, setup.UseEnv("01"))
+
+	t.Run("installs the minted token", func(t *testing.T) {
+		assert.Equal(t, token, os.Getenv("AWS_WEB_IDENTITY_TOKEN"))
+	})
+
+	t.Run("masks it in the logs", func(t *testing.T) {
+		output.Std.Printf("token: %s\n", os.Getenv("AWS_WEB_IDENTITY_TOKEN"))
+		output.Std.Flush()
+		assert.NotContains(t, logs.String(), token)
+		assert.Contains(t, logs.String(), "token: *****")
+	})
+
+	t.Run("tracks it as a sensitive word and value", func(t *testing.T) {
+		assert.Contains(t, setup.GetSensitiveWords(), token)
+		assert.Contains(t, setup.GetSensitiveValues(), token)
 	})
 }
 
