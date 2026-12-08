@@ -28,6 +28,30 @@ type state struct {
 
 	Signature          []testworkflowconfig.SignatureConfig       `json:"G,omitempty"`
 	ContainerResources testworkflowconfig.ContainerResourceConfig `json:"R,omitempty"`
+
+	// Sensitive holds the values that credential() and identity_token() resolved at runtime. They live only in the
+	// process that resolved them, so they travel with the state for the next containers to keep masking them.
+	Sensitive []string `json:"x,omitempty"`
+}
+
+// AddSensitiveValues records values resolved at runtime as sensitive, so the containers after this one mask them too.
+func (s *state) AddSensitiveValues(values ...string) {
+	stateMu.Lock()
+	defer stateMu.Unlock()
+
+	for _, value := range values {
+		if value != "" && !slices.Contains(s.Sensitive, value) {
+			s.Sensitive = append(s.Sensitive, value)
+		}
+	}
+}
+
+// GetSensitiveValues returns the values that earlier containers, or this one, resolved at runtime as sensitive.
+func (s *state) GetSensitiveValues() []string {
+	stateMu.RLock()
+	defer stateMu.RUnlock()
+
+	return slices.Clone(s.Sensitive)
 }
 
 func (s *state) GetActions(groupIndex int) ([]lite.LiteAction, error) {

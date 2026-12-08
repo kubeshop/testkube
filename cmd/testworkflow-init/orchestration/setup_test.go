@@ -202,6 +202,7 @@ func TestUseEnv_IdentityToken(t *testing.T) {
 	originalStd := output.Std
 	t.Cleanup(func() {
 		output.Std = originalStd
+		data.ClearState()
 		os.Clearenv()
 		for _, item := range original {
 			key, value, _ := strings.Cut(item, "=")
@@ -245,6 +246,43 @@ func TestUseEnv_IdentityToken(t *testing.T) {
 	t.Run("tracks it as a sensitive word and value", func(t *testing.T) {
 		assert.Contains(t, setup.GetSensitiveWords(), token)
 		assert.Contains(t, setup.GetSensitiveValues(), token)
+	})
+}
+
+// A step can save a resolved token as an output that a later container reads. That container runs its own init
+// process, so the token is sensitive there only if the state says so.
+func TestRuntimeSensitiveWords_NextContainer(t *testing.T) {
+	const token = "eyJhbGciOiJSUzI1NiJ9.fake-identity-token.signature"
+	originalStd := output.Std
+	t.Cleanup(func() {
+		output.Std = originalStd
+		data.ClearState()
+	})
+	data.ClearState()
+	output.Std = output.NewStream(&bytes.Buffer{})
+
+	resolving := newSetup()
+	resolving.AddRuntimeSensitiveWords(token)
+	require.Equal(t, []string{token}, data.GetState().GetSensitiveValues())
+
+	next := newSetup()
+	next.SetSensitiveWordMinimumLength(4)
+	require.NotContains(t, next.GetSensitiveValues(), token)
+	next.RestoreRuntimeSensitiveWords()
+
+	t.Run("masks it in the logs", func(t *testing.T) {
+		var logs bytes.Buffer
+		stream := output.NewStream(&logs)
+		stream.SetSensitiveWords(next.GetSensitiveWords())
+		stream.Printf("token: %s\n", token)
+		stream.Flush()
+		assert.NotContains(t, logs.String(), token)
+	})
+
+	t.Run("withholds an output holding it", func(t *testing.T) {
+		publishable, withheld := data.PartitionSensitiveOutputs(map[string]string{"token": token}, next.GetSensitiveValues())
+		assert.Empty(t, publishable)
+		assert.Equal(t, []string{"token"}, withheld)
 	})
 }
 

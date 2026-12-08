@@ -18,4 +18,11 @@
 // An accessor that has no value leaves the expression unresolved. A step that did not end has no status. A step that
 // a condition skipped has the status skipped but no exit code, because it ran no command. Without this rule the
 // skipped step reports the exit code 0, which reads as a success.
+//
+// # Sensitive values
+//
+// A value that credential() or identity_token() resolves is known to be sensitive only in the process that resolved
+// it, while a step output holding it is kept in the state. So the state keeps those values too, next to the outputs
+// in the same file, and each container marks them sensitive again when it loads the state. Without that, a later
+// container that reads such an output would print it, or publish it, unmasked.
 package data

@@ -116,6 +116,7 @@ func (sm *stateManager) LoadInitialState() error {
 		secretVolumeData := orchestration.Setup.GetSecretVolumeData(internalConfig.Execution.SecretMountPaths[containerName])
 		orchestration.Setup.AddSensitiveWords(secretVolumeData...)
 	}
+	orchestration.Setup.RestoreRuntimeSensitiveWords()
 
 	sm.stdout.SetSensitiveWords(orchestration.Setup.GetSensitiveWords())
 	actionGroups := orchestration.Setup.GetActionGroups()

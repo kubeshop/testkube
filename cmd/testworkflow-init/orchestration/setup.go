@@ -138,6 +138,21 @@ func (c *setup) AddSensitiveWords(words ...string) {
 	}
 }
 
+// AddRuntimeSensitiveWords marks the values credential() and identity_token() resolved as sensitive, here and in the
+// state, so the containers after this one mask them too, for example when a step output carries one of them.
+// It also updates the masking of the log stream.
+func (c *setup) AddRuntimeSensitiveWords(words ...string) {
+	c.AddSensitiveWords(words...)
+	data.GetState().AddSensitiveValues(words...)
+	output.Std.SetSensitiveWords(c.GetSensitiveWords())
+}
+
+// RestoreRuntimeSensitiveWords marks the values that earlier containers resolved at runtime as sensitive again.
+// Call it once the state is loaded, before any expression resolves or any output is written.
+func (c *setup) RestoreRuntimeSensitiveWords() {
+	c.AddSensitiveWords(data.GetState().GetSensitiveValues()...)
+}
+
 // GetSensitiveWords returns the values to mask in the log stream.
 //
 // Values shorter than the configured minimum are left out on purpose: masking two
@@ -285,12 +300,10 @@ func (c *setup) UseEnv(ctx context.Context, group string) error {
 	addonMachine := expressions.CombinedMachines(data.RefSuccessMachine, data.AliasMachine, data.StateMachine, libs.NewFsMachine(os.DirFS("/"), cwd),
 		data.ExecutionDataMachine(),
 		credentials.NewCredentialMachine(data.Credentials(), func(_ string, value string) {
-			c.AddSensitiveWords(value)
-			output.Std.SetSensitiveWords(c.GetSensitiveWords())
+			c.AddRuntimeSensitiveWords(value)
 		}),
 		credentials.NewIdentityTokenMachine(ctx, c.identityTokenRepository(), func(_ string, token string) {
-			c.AddSensitiveWords(token)
-			output.Std.SetSensitiveWords(c.GetSensitiveWords())
+			c.AddRuntimeSensitiveWords(token)
 		}))
 	localEnvMachine := expressions.NewMachine().
 		RegisterAccessorExt(func(accessorName string) (interface{}, bool, error) {
