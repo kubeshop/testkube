@@ -2,6 +2,7 @@ package orchestration
 
 import (
 	"bytes"
+	"context"
 	"os"
 	"strings"
 	"testing"
@@ -124,7 +125,7 @@ func TestGetSensitiveValues_EnvironmentSecrets(t *testing.T) {
 	setup := newSetup()
 	setup.initialize()
 	setup.SetSensitiveWordMinimumLength(4)
-	require.NoError(t, setup.UseEnv("01"))
+	require.NoError(t, setup.UseEnv(context.Background(), "01"))
 
 	t.Run("masking skips a value too short to mask usefully", func(t *testing.T) {
 		words := setup.GetSensitiveWords()
@@ -169,7 +170,7 @@ func TestUseEnv_WithheldOutput(t *testing.T) {
 		setup := newSetup()
 		setup.initialize()
 
-		err := setup.UseEnv("01")
+		err := setup.UseEnv(context.Background(), "01")
 		require.Error(t, err)
 		assert.ErrorContains(t, err, `the "TOKEN" environment variable`)
 		assert.ErrorContains(t, err, "was not published outside the workflow that produced it")
@@ -186,7 +187,7 @@ func TestUseEnv_WithheldOutput(t *testing.T) {
 		setup := newSetup()
 		setup.initialize()
 
-		err := setup.UseEnv("02")
+		err := setup.UseEnv(context.Background(), "02")
 		require.Error(t, err)
 		assert.ErrorContains(t, err, `the "TOKEN" environment variable`)
 		assert.Empty(t, os.Getenv("TOKEN"), "the marker must not reach the environment")
@@ -228,7 +229,7 @@ func TestUseEnv_IdentityToken(t *testing.T) {
 	setup.identityTokens = credentials.NewIdentityTokenRepository(func() controlplaneclient.Client {
 		return client
 	}, "env-id", "exec-id")
-	require.NoError(t, setup.UseEnv("01"))
+	require.NoError(t, setup.UseEnv(context.Background(), "01"))
 
 	t.Run("installs the minted token", func(t *testing.T) {
 		assert.Equal(t, token, os.Getenv("AWS_WEB_IDENTITY_TOKEN"))

@@ -109,7 +109,7 @@ func (d *ActionDispatcher) handleContainerTransition(action *lite.LiteAction, ct
 		}
 	}
 
-	container, err := handleContainerTransition(action.Container, actions, currentIndex, ctx.State, ctx.Stdout)
+	container, err := handleContainerTransition(ctx.Context, action.Container, actions, currentIndex, ctx.State, ctx.Stdout)
 	if err != nil {
 		return ActionResult{
 			ContinueExecution: false,

@@ -1,6 +1,7 @@
 package orchestration
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io/fs"
@@ -238,7 +239,7 @@ func (c *setup) GetContainerResources() (config testworkflowconfig.ContainerReso
 	return config
 }
 
-func (c *setup) UseEnv(group string) error {
+func (c *setup) UseEnv(ctx context.Context, group string) error {
 	c.UseBaseEnv()
 	c.envSelectedGroup = group
 
@@ -287,7 +288,7 @@ func (c *setup) UseEnv(group string) error {
 			c.AddSensitiveWords(value)
 			output.Std.SetSensitiveWords(c.GetSensitiveWords())
 		}),
-		credentials.NewIdentityTokenMachine(c.identityTokenRepository(), func(_ string, token string) {
+		credentials.NewIdentityTokenMachine(ctx, c.identityTokenRepository(), func(_ string, token string) {
 			c.AddSensitiveWords(token)
 			output.Std.SetSensitiveWords(c.GetSensitiveWords())
 		}))
@@ -344,13 +345,13 @@ func checkWithheldEnv(name, value string) error {
 	return executiondata.WithheldError(fmt.Sprintf("the %q environment variable", name), executiondata.WithheldMarkersIn(value))
 }
 
-func (c *setup) UseCurrentEnv() error {
-	return c.UseEnv(fmt.Sprintf("%d", c.envCurrentGroup))
+func (c *setup) UseCurrentEnv(ctx context.Context) error {
+	return c.UseEnv(ctx, fmt.Sprintf("%d", c.envCurrentGroup))
 }
 
-func (c *setup) AdvanceEnv() error {
+func (c *setup) AdvanceEnv(ctx context.Context) error {
 	c.envCurrentGroup++
-	return c.UseCurrentEnv()
+	return c.UseCurrentEnv(ctx)
 }
 
 func (c *setup) SetWorkingDir(workingDir string) {

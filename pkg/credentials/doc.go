@@ -21,6 +21,10 @@
 // example written to a file that the cloud SDK reads again (AWS_WEB_IDENTITY_TOKEN_FILE), which this function does
 // not provide.
 //
+// That resolution runs before the step's timeout starts to count, so each request is bounded on its own: it fails
+// after IdentityTokenTimeout (30s), or as soon as the execution is cancelled, instead of holding the step while a
+// Control Plane accepts the call and never answers.
+//
 // # Contract with the Control Plane
 //
 // The Control Plane (testkube-cloud-api) implements both RPCs: it signs identity tokens with its own key and
