@@ -66,7 +66,7 @@ but return an error when called.
 - `get_workflow_metrics` - Fetch workflow metrics
 - `create_workflow` - Create new workflow from YAML/JSON definition
 - `update_workflow` - Update existing workflow
-- `run_workflow` - Execute workflow with config and target parameters
+- `run_workflow` - Execute workflow with config and target parameters; `silent: true` runs it as a silent execution, like the CLI's `--silent`
 
 #### Workflow Template Tools (4 tools)
 
