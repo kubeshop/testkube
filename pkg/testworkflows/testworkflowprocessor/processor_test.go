@@ -2,6 +2,7 @@ package testworkflowprocessor
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -705,4 +706,56 @@ func TestBundle_PodHostNamespacesAndFQDN(t *testing.T) {
 	assert.False(t, podSpec.HostNetwork)
 	assert.False(t, podSpec.HostIPC)
 	require.NotNil(t, podSpec.SetHostnameAsFQDN)
+}
+
+// identity_token() mints a short-lived token, so it has to stay an expression in the pod
+// specification and be resolved by the init process when the step starts. A token baked
+// into the specification would be visible to anyone who can read the pod.
+func TestBundle_IdentityTokenStaysUnresolved(t *testing.T) {
+	proc := New(&dummyInspector{}).
+		Register(ProcessRunCommand).
+		Register(ProcessShellCommand).
+		Register(ProcessNestedSteps)
+	workflow := &testworkflowsv1.TestWorkflow{
+		Spec: testworkflowsv1.TestWorkflowSpec{
+			Steps: []testworkflowsv1.Step{
+				{
+					StepDefaults: testworkflowsv1.StepDefaults{
+						Container: &testworkflowsv1.ContainerConfig{
+							Env: []testworkflowsv1.EnvVar{
+								{EnvVar: corev1.EnvVar{Name: "AWS_WEB_IDENTITY_TOKEN", Value: `{{ identity_token("sts.amazonaws.com") }}`}},
+							},
+						},
+					},
+					StepOperations: testworkflowsv1.StepOperations{Shell: "aws sts get-caller-identity"},
+				},
+			},
+		},
+	}
+
+	bundle, err := proc.Bundle(context.Background(), workflow, BundleOptions{
+		Config: testworkflowconfig.InternalConfig{
+			Resource: testworkflowconfig.ResourceConfig{
+				Id:     "resource-id",
+				RootId: "resource-root-id",
+			},
+		},
+	})
+	require.NoError(t, err)
+
+	var found []corev1.EnvVar
+	spec := bundle.Job.Spec.Template.Spec
+	for _, container := range append(spec.InitContainers, spec.Containers...) {
+		for _, env := range container.Env {
+			if strings.HasSuffix(env.Name, "AWS_WEB_IDENTITY_TOKEN") {
+				found = append(found, env)
+			}
+		}
+	}
+	require.NotEmpty(t, found, "the variable is missing from the pod")
+	for _, env := range found {
+		assert.Contains(t, env.Name, "C_", "the variable has to be computed by the init process")
+		assert.Contains(t, env.Value, `identity_token("sts.amazonaws.com")`)
+		assert.Nil(t, env.ValueFrom)
+	}
 }
