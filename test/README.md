@@ -48,9 +48,6 @@ The `special-cases` directory contains synthetic workflows created to verify spe
 `Expected-fail` suite includes scenarios such as incorrect configuration, timeouts, OOMKilled containers, failed readiness probes, invalid template usage,
 and parallel execution errors. These workflows are used to ensure that the Testkube engine handles edge cases predictably and fails gracefully when expected.
 
-Run `special-cases-config-job-namespace` separately with `--config namespace=<namespace>`.
-Choose a namespace allowed by the runner that differs from its default execution namespace.
-
 ```
 ├── special-cases
 │   ├── edge-cases-expected-fails-additional.yaml # Additional expected failures for more custom cases (including highly parallelized)
