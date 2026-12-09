@@ -205,3 +205,57 @@ Every report on the board must appear exactly once. Get the current layout and r
 	BoardRenderScopeDescription = `'board' (default) renders what the dashboard shows: each report's own environment filter, or every environment when it has none.
 'environment' limits every report to the current environment instead.`
 )
+
+// Quality Gate tool descriptions
+const (
+	qualityGateScopeNote = ` Quality Gates belong to the current environment.`
+
+	ListQualityGatesDescription = `List the Quality Gates of the environment: their IDs, names, subject keys and check names.
+A Quality Gate is a policy that judges existing workflow executions and gives one verdict per subject, such as a release. Use evaluate_quality_gate to get a verdict.` + qualityGateScopeNote
+
+	GetQualityGateDescription = `Get a Quality Gate with its full spec: subject keys, execution filter, checks and who may waive or hold.` + qualityGateScopeNote
+
+	CreateQualityGateDescription = `Create a Quality Gate. Its subject keys cannot be changed later.` + qualityGateScopeNote
+
+	UpdateQualityGateDescription = `Replace a Quality Gate's spec, and optionally rename it. The spec you pass replaces the whole current spec: read it with get_quality_gate first and send it back changed. The subject keys cannot be changed. Existing evaluations are judged by the new spec from then on.` + qualityGateScopeNote
+
+	DeleteQualityGateDescription = `Permanently delete a Quality Gate with all its evaluations and attestations. This cannot be undone. Only call it when the user asked to delete this gate.` + qualityGateScopeNote
+
+	ListQualityGateEvaluationsDescription = `List the evaluations of a Quality Gate: one per subject, with its ID and subject values. Use get_quality_gate_evaluation for an evaluation's verdict.`
+
+	EvaluateQualityGateDescription = `Get a Quality Gate's current verdict for a subject: passed, blocked, pending or held, with the result of each check, the workflows and latest executions behind it, and the required checks that block it.
+Creates the evaluation the first time a subject is evaluated; afterwards returns the existing one, recomputed from the latest executions.`
+
+	GetQualityGateEvaluationDescription = `Get an evaluation of a Quality Gate by ID, with its verdict recomputed from the latest executions: the result of each check, the workflows and latest executions behind it, and the required checks that block it.
+Use evaluate_quality_gate if you know the subject but not the evaluation ID.`
+
+	DeleteQualityGateEvaluationDescription = `Permanently delete an evaluation of a Quality Gate with its attestations (approvals, waivers and holds). This cannot be undone. Only call it when the user asked to delete this evaluation.`
+
+	ListQualityGateAttestationsDescription = `List the attestations of a Quality Gate evaluation: the approvals, rejections, waivers, holds and releases people made, with who made them, when and why.`
+
+	CreateQualityGateAttestationDescription = `Record a decision on a Quality Gate evaluation, in the signed-in user's name, and return the evaluation's new verdict. Attestations cannot be changed or deleted; a later one overrides an earlier one.
+approve and reject decide a manual check. waive makes a failed or pending evaluation pass, hold blocks it, and release ends a hold. The gate's spec says who may do each.
+This changes whether the subject passes the gate. Only call it when the user asked for this decision. Requires a signed-in user session: API tokens cannot make attestations.`
+
+	// Quality Gate parameter descriptions
+	QualityGateIdDescription = "The Quality Gate's ID (from list_quality_gates)."
+
+	QualityGateEvaluationIdDescription = "The evaluation's ID (from list_quality_gate_evaluations or evaluate_quality_gate)."
+
+	QualityGateNameDescription = "Name of the gate, unique in the environment. Lowercase letters, numbers and dashes (e.g., 'release')."
+
+	QualityGatePageSizeDescription = "Number of items per page (default: 25, max: 100)"
+
+	QualityGateSubjectDescription = `A string value for every subject key of the gate, and no other keys, e.g. {"release": "2.1"}. Values are up to 128 characters, without commas or equals signs. Omit for a gate without subject keys. get_quality_gate shows the keys.`
+
+	QualityGateAttestationKindDescription = "'approve' or 'reject' a manual check; 'waive', 'hold' or 'release' the whole evaluation."
+
+	QualityGateSpecDescription = `The gate's policy, as a JSON object:
+- checks (required, at least one): each {"name", "required", and exactly one of "workflowRef" or "manual"}. name is unique in the gate. required (default true); false makes the check advisory, shown but never blocking.
+  workflowRef judges workflows' latest executions in the subject: {"name": "api-smoke"} or {"selector": {"matchLabels": {"gate-group": "e2e"}}}.
+  manual is decided by a person's approve or reject: {"prompt": "Release owner sign-off", "inputs": {"changelogUrl": {"type": "string", "description": "..."}}, "approvers": [{"kind": "user", "email": "penn@example.com"}]}. Inputs take type (string, integer, number, boolean), enum, default, pattern, minLength, maxLength, minimum, maximum. No approvers means anyone with write access to the environment.
+- subject: execution tag keys that identify what is judged, e.g. ["release"] or ["repo", "pr"]. Omit for one ongoing evaluation. At most 10.
+- where: {"tags": {"branch": "main"}} counts only executions with these tags.
+- decisions: {"waive": [collaborators], "hold": [collaborators]}: who may waive or hold an evaluation, as {"kind": "user", "email": "..."}. Empty means nobody.
+- description: free text.`
+)

@@ -52,4 +52,17 @@ type Client interface {
 	tools.BoardUpdater
 	tools.BoardDeleter
 	tools.BoardInsightQuerier
+
+	// Quality Gate interfaces
+	tools.QualityGateLister
+	tools.QualityGateGetter
+	tools.QualityGateCreator
+	tools.QualityGateUpdater
+	tools.QualityGateDeleter
+	tools.QualityGateEvaluationLister
+	tools.QualityGateEvaluationCreator
+	tools.QualityGateEvaluationGetter
+	tools.QualityGateEvaluationDeleter
+	tools.QualityGateAttestationLister
+	tools.QualityGateAttestationCreator
 }

@@ -46,7 +46,7 @@ This flexibility allows the same MCP tools to work in different deployment scena
 
 ### Available Tools
 
-The MCP server exposes up to 43 tools organized into the categories below. The two
+The MCP server exposes up to 54 tools organized into the categories below. The two
 Query tools register conditionally: with the default `APIClient`, they are added only
 when the control plane advertises the required endpoints (unless `SkipEndpointChecks`
 is set); other client implementations register them unconditionally. The Insight
@@ -132,6 +132,22 @@ Manage Insights boards: saved, organization-wide dashboards made of reports (cha
 - `render_board` - Run each report's query and return its numbers; `scope=environment` limits every report to the current environment, and `timeZone` (IANA, default UTC) anchors relative ranges at that zone's midnight, as the dashboard anchors them at the viewer's local midnight.
 
 Report params have no backend schema: the Control Plane stores them opaquely and only the dashboard interprets them. `pkg/mcp/boards` holds the port of the dashboard's rules — param validation and defaults, the report-to-query translation, and the layout — and both the `APIClient` and the Control Plane's `HandlerClient` must use it rather than reimplement it. The translation is pinned by `pkg/mcp/boards/testdata/translation_cases.json`. Two Control Plane behaviors the tools work around: older Control Planes clear the description of any update that omits it (current ones keep it), so each write reads the board and resends it; and deleting a report leaves its layout cell behind, so `remove_board_report` sends the recomputed layout with the delete. Because those values come from a read, every update also sends `expectedVersion`, the board's version as read: the Control Plane refuses the write with 409 if the board changed in between, and the tool reads the board again and rebuilds the write from it (up to three attempts) instead of overwriting the newer edit. `delete_board` resends nothing it read, so it is not conditional: it deletes by the ID it resolved, and the Control Plane checks delete rights against the board as it is then.
+
+#### Quality Gate Tools (11 tools)
+
+Manage the Quality Gates of the current environment and read their verdicts. A gate judges existing workflow executions and gives one verdict per subject, a set of execution tag values such as `release=2.1`. The tools register unconditionally: the Control Plane answers every Quality Gate route with 404 while the feature is off, and the tools pass that message on.
+
+- `list_quality_gates` - List the gates with their subject keys and check names
+- `get_quality_gate` - Get a gate with its full spec
+- `create_quality_gate` - Create a gate from a name and a spec
+- `update_quality_gate` - Replace a gate's spec, and optionally its name; an omitted name is read from the gate and kept (destructive)
+- `delete_quality_gate` - Delete a gate with its evaluations and attestations (destructive)
+- `list_quality_gate_evaluations` - List a gate's evaluations, one per subject
+- `evaluate_quality_gate` - Get the current verdict for a subject, creating the evaluation the first time; when the subject already has one (409), the tool finds it by its exact subject and reads it
+- `get_quality_gate_evaluation` - Get an evaluation by ID, with its verdict recomputed from the latest executions
+- `delete_quality_gate_evaluation` - Delete an evaluation with its attestations (destructive)
+- `list_quality_gate_attestations` - List the approvals, rejections, waivers, holds and releases of an evaluation
+- `create_quality_gate_attestation` - Approve or reject a manual check, or waive, hold or release an evaluation. Made in the user's name, so it needs a signed-in user session; the Control Plane refuses API tokens with an actionable 403
 
 **Note for maintainers:** When adding new tools to `pkg/mcp/tools/`, ensure that:
 
