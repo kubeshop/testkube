@@ -12,6 +12,8 @@ The directory is organized by testing tool or purpose. Each top-level "tool dire
 
 Some directories (like `junit-pregenerated-reports`) include static test data for specific scenarios. Others (like `special-cases`) contain synthetic workflows for validating engine behavior and edge cases.
 
+Put the user-facing description of a `TestWorkflow` in its top-level `description` field. The workflow creation wizard reads `metadata.annotations["testkube.io/description"]` from `TestWorkflowTemplate` for template cards.
+
 ```
 ...
 ├── curl
@@ -45,6 +47,9 @@ The `special-cases` directory contains synthetic workflows created to verify spe
 `Special-cases` suite include workflows validating ENV variable resolution and overrides, retries, conditional and optional steps, shared volumes, security contexts, expressions, etc.
 `Expected-fail` suite includes scenarios such as incorrect configuration, timeouts, OOMKilled containers, failed readiness probes, invalid template usage,
 and parallel execution errors. These workflows are used to ensure that the Testkube engine handles edge cases predictably and fails gracefully when expected.
+
+Run `special-cases-config-job-namespace` separately with `--config namespace=<namespace>`.
+Choose a namespace allowed by the runner that differs from its default execution namespace.
 
 ```
 ├── special-cases

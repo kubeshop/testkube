@@ -2,6 +2,39 @@
 apiVersion: testworkflows.testkube.io/v1
 kind: TestWorkflow
 metadata:
+  name: special-cases-config-job-namespace
+  labels:
+    core-tests: special-cases
+    manual: "true"
+description: "Verifies that job.namespace resolves config.namespace and the Pod runs in that namespace"
+spec:
+  config:
+    namespace:
+      type: string
+      description: An allowed execution namespace other than the runner default
+  container:
+    image: alpine:3.22.0
+    env:
+    - name: POD_NAMESPACE
+      valueFrom:
+        fieldRef:
+          fieldPath: metadata.namespace
+    - name: EXPECTED_NAMESPACE
+      value: '{{ config.namespace }}'
+  job:
+    namespace: '{{ config.namespace }}'
+    activeDeadlineSeconds: 30
+  steps:
+  - name: Verify the Pod ran in the configured namespace
+    shell: |
+      if [ -z "$EXPECTED_NAMESPACE" ] || [ "$POD_NAMESPACE" != "$EXPECTED_NAMESPACE" ]; then
+        printf 'Expected Pod namespace %s, got %s\n' "$EXPECTED_NAMESPACE" "$POD_NAMESPACE" >&2
+        exit 1
+      fi
+---
+apiVersion: testworkflows.testkube.io/v1
+kind: TestWorkflow
+metadata:
   name: special-cases-cron-trigger-with-timezone
   labels:
     core-tests: special-cases

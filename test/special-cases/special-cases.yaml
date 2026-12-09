@@ -434,6 +434,31 @@ spec:
 apiVersion: testworkflows.testkube.io/v1
 kind: TestWorkflow
 metadata:
+  name: special-cases-logical-operator-precedence
+  labels:
+    core-tests: special-cases
+description: "Verifies that && binds tighter than || in a step condition"
+spec:
+  use:
+    - name: special-cases-template-default-resources
+  container:
+    image: alpine:3.22.0
+  job:
+    activeDeadlineSeconds: 30
+  steps:
+  - name: Evaluate a condition with both logical operators
+    condition: 'true || false && false'
+    shell: touch /data/condition-precedence-ran
+  - name: Verify the conditional step ran
+    shell: |
+      if [ ! -f /data/condition-precedence-ran ]; then
+        echo 'Expected true || false && false to run the step' >&2
+        exit 1
+      fi
+---
+apiVersion: testworkflows.testkube.io/v1
+kind: TestWorkflow
+metadata:
   name: special-cases-conditional-step-failed-but-optional
   labels:
     core-tests: special-cases
