@@ -2,7 +2,6 @@ package mcp
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -13,26 +12,27 @@ import (
 	"github.com/kubeshop/testkube/pkg/mcp/tools"
 )
 
-// A 409 from creating an evaluation means the subject already has one;
-// evaluate_quality_gate relies on ErrQualityGateSubjectTaken to read it instead.
-func TestAPIClient_CreateQualityGateEvaluation_ConflictIsSubjectTaken(t *testing.T) {
-	var gotPath string
+// Recompute and history use their own routes under the evaluation.
+func TestAPIClient_QualityGateEvaluationRecomputeAndHistory(t *testing.T) {
+	var gotMethod, gotPath, gotQuery string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		gotPath = r.URL.Path
-		w.Header().Set("Content-Type", "application/problem+json")
-		w.WriteHeader(http.StatusConflict)
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"title":  "Conflict",
-			"status": 409,
-			"detail": "This Quality Gate already has an evaluation for this subject. Get that evaluation instead.",
-		})
+		gotMethod, gotPath, gotQuery = r.Method, r.URL.Path, r.URL.RawQuery
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{}`))
 	}))
 	t.Cleanup(server.Close)
 
 	client := NewAPIClient(&MCPServerConfig{ControlPlaneUrl: server.URL, AccessToken: "tok", OrgId: "org-1", EnvId: "env-1"}, server.Client())
 
-	_, err := client.CreateQualityGateEvaluation(context.Background(), "gate-1", map[string]string{"release": "2.1"})
+	_, err := client.RecomputeQualityGateEvaluation(context.Background(), "gate-1", "eval-1")
+	require.NoError(t, err)
+	assert.Equal(t, http.MethodPost, gotMethod)
+	assert.Equal(t, "/organizations/org-1/environments/env-1/quality-gates/gate-1/evaluations/eval-1/recompute", gotPath)
 
-	require.ErrorIs(t, err, tools.ErrQualityGateSubjectTaken)
-	assert.Equal(t, "/organizations/org-1/environments/env-1/quality-gates/gate-1/evaluations", gotPath)
+	_, err = client.ListQualityGateEvaluationSnapshots(context.Background(), "gate-1", "eval-1", tools.QualityGatePageParams{Page: 1, PageSize: 10})
+	require.NoError(t, err)
+	assert.Equal(t, http.MethodGet, gotMethod)
+	assert.Equal(t, "/organizations/org-1/environments/env-1/quality-gates/gate-1/evaluations/eval-1/snapshots", gotPath)
+	assert.Contains(t, gotQuery, "page=1")
+	assert.Contains(t, gotQuery, "pageSize=10")
 }

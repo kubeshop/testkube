@@ -2,8 +2,6 @@ package mcp
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -81,19 +79,13 @@ func (c *APIClient) ListQualityGateEvaluations(ctx context.Context, gateID strin
 }
 
 func (c *APIClient) CreateQualityGateEvaluation(ctx context.Context, gateID string, subject map[string]string) (string, error) {
-	result, err := c.makeRequest(ctx, APIRequest{
+	return c.makeRequest(ctx, APIRequest{
 		Method:     http.MethodPost,
 		Path:       "/quality-gates/{gateId}/evaluations",
 		Scope:      ApiScopeOrgEnv,
 		PathParams: map[string]string{"gateId": url.PathEscape(gateID)},
 		Body:       map[string]any{"subject": subject},
 	})
-	// The only conflict creating an evaluation has is a subject that has one.
-	var statusErr *apiStatusError
-	if errors.As(err, &statusErr) && statusErr.status == http.StatusConflict {
-		return "", fmt.Errorf("%w: %v", tools.ErrQualityGateSubjectTaken, err)
-	}
-	return result, err
 }
 
 func (c *APIClient) GetQualityGateEvaluation(ctx context.Context, gateID, evaluationID string) (string, error) {
@@ -105,6 +97,31 @@ func (c *APIClient) GetQualityGateEvaluation(ctx context.Context, gateID, evalua
 			"gateId":       url.PathEscape(gateID),
 			"evaluationId": url.PathEscape(evaluationID),
 		},
+	})
+}
+
+func (c *APIClient) RecomputeQualityGateEvaluation(ctx context.Context, gateID, evaluationID string) (string, error) {
+	return c.makeRequest(ctx, APIRequest{
+		Method: http.MethodPost,
+		Path:   "/quality-gates/{gateId}/evaluations/{evaluationId}/recompute",
+		Scope:  ApiScopeOrgEnv,
+		PathParams: map[string]string{
+			"gateId":       url.PathEscape(gateID),
+			"evaluationId": url.PathEscape(evaluationID),
+		},
+	})
+}
+
+func (c *APIClient) ListQualityGateEvaluationSnapshots(ctx context.Context, gateID, evaluationID string, params tools.QualityGatePageParams) (string, error) {
+	return c.makeRequest(ctx, APIRequest{
+		Method: http.MethodGet,
+		Path:   "/quality-gates/{gateId}/evaluations/{evaluationId}/snapshots",
+		Scope:  ApiScopeOrgEnv,
+		PathParams: map[string]string{
+			"gateId":       url.PathEscape(gateID),
+			"evaluationId": url.PathEscape(evaluationID),
+		},
+		QueryParams: qualityGatePageQuery(params),
 	})
 }
 

@@ -63,6 +63,8 @@ type Client interface {
 	tools.QualityGateEvaluationCreator
 	tools.QualityGateEvaluationGetter
 	tools.QualityGateEvaluationDeleter
+	tools.QualityGateEvaluationRecomputer
+	tools.QualityGateEvaluationHistoryLister
 	tools.QualityGateAttestationLister
 	tools.QualityGateAttestationCreator
 }

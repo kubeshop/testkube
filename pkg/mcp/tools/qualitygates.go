@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
@@ -16,19 +15,11 @@ import (
 // Quality Gate tools manage the Quality Gates of the session's environment and
 // read their verdicts. A gate judges existing Test Workflow Executions and gives
 // one verdict per subject (a set of execution tag values, such as release=2.1).
-// The Control Plane answers every Quality Gate route with 404 while the feature
-// is off, so the tools register unconditionally and pass that message on.
-
-// ErrQualityGateSubjectTaken is returned by a client when the gate already has
-// an evaluation for the subject, which evaluate_quality_gate then reads instead.
-var ErrQualityGateSubjectTaken = errors.New("the Quality Gate already has an evaluation for this subject")
+// doc.go describes how they depend on the Control Plane.
 
 const (
 	qualityGateDefaultPageSize = 25
 	qualityGateMaxPageSize     = 100
-	// qualityGateSubjectSearchPages bounds how many pages of evaluations
-	// evaluate_quality_gate reads to find the existing evaluation of a subject.
-	qualityGateSubjectSearchPages = 50
 )
 
 // QualityGatePageParams selects one page of a Quality Gate list.
@@ -82,16 +73,28 @@ type QualityGateEvaluationLister interface {
 	ListQualityGateEvaluations(ctx context.Context, gateID string, params QualityGatePageParams) (string, error)
 }
 
-// QualityGateEvaluationCreator creates the evaluation of a subject. It returns
-// ErrQualityGateSubjectTaken when the subject already has one.
+// QualityGateEvaluationCreator creates the evaluation of a subject. The Control
+// Plane answers 409 when the subject already has one.
 type QualityGateEvaluationCreator interface {
 	CreateQualityGateEvaluation(ctx context.Context, gateID string, subject map[string]string) (string, error)
 }
 
-// QualityGateEvaluationGetter returns an evaluation, with its verdict computed
-// from the latest Executions.
+// QualityGateEvaluationGetter returns an evaluation with its latest stored
+// outcome, which says whether it is stale.
 type QualityGateEvaluationGetter interface {
 	GetQualityGateEvaluation(ctx context.Context, gateID, evaluationID string) (string, error)
+}
+
+// QualityGateEvaluationRecomputer decides an evaluation's outcome again from the
+// gate as it is now and the latest finished Executions in its subject.
+type QualityGateEvaluationRecomputer interface {
+	RecomputeQualityGateEvaluation(ctx context.Context, gateID, evaluationID string) (string, error)
+}
+
+// QualityGateEvaluationHistoryLister lists the past outcomes of an evaluation,
+// newest first.
+type QualityGateEvaluationHistoryLister interface {
+	ListQualityGateEvaluationSnapshots(ctx context.Context, gateID, evaluationID string, params QualityGatePageParams) (string, error)
 }
 
 // QualityGateEvaluationDeleter deletes an evaluation.
@@ -113,14 +116,6 @@ type QualityGateAttestationCreator interface {
 type QualityGateRenamer interface {
 	QualityGateGetter
 	QualityGateUpdater
-}
-
-// QualityGateEvaluator creates an evaluation, or finds and reads the one the
-// subject already has.
-type QualityGateEvaluator interface {
-	QualityGateEvaluationCreator
-	QualityGateEvaluationLister
-	QualityGateEvaluationGetter
 }
 
 // ListQualityGates creates a tool for listing the Quality Gates of the environment.
@@ -298,12 +293,14 @@ func ListQualityGateEvaluations(client QualityGateEvaluationLister) (tool mcp.To
 	return tool, handler
 }
 
-// EvaluateQualityGate creates a tool that returns a gate's current verdict for
-// a subject, creating the evaluation on first use.
-func EvaluateQualityGate(client QualityGateEvaluator) (tool mcp.Tool, handler server.ToolHandlerFunc) {
-	tool = mcp.NewTool("evaluate_quality_gate",
+// CreateQualityGateEvaluation creates a tool that starts the evaluation of a
+// subject and returns its first outcome. A subject that has one is a conflict:
+// the Control Plane cannot look an evaluation up by subject, so the tool passes
+// the conflict on rather than searching every page of evaluations for it.
+func CreateQualityGateEvaluation(client QualityGateEvaluationCreator) (tool mcp.Tool, handler server.ToolHandlerFunc) {
+	tool = mcp.NewTool("create_quality_gate_evaluation",
 		additiveTool(),
-		mcp.WithDescription(EvaluateQualityGateDescription),
+		mcp.WithDescription(CreateQualityGateEvaluationDescription),
 		mcp.WithString("gateId", mcp.Required(), mcp.Description(QualityGateIdDescription)),
 		mcp.WithObject("subject", mcp.Description(QualityGateSubjectDescription)),
 	)
@@ -318,53 +315,13 @@ func EvaluateQualityGate(client QualityGateEvaluator) (tool mcp.Tool, handler se
 			return mcp.NewToolResultError(err.Error()), nil
 		}
 		result, err := client.CreateQualityGateEvaluation(ctx, gateID, subject)
-		if errors.Is(err, ErrQualityGateSubjectTaken) {
-			evaluationID, findErr := findQualityGateEvaluation(ctx, client, gateID, subject)
-			if findErr != nil {
-				return qualityGateError("find the existing evaluation", findErr), nil
-			}
-			if evaluationID == "" {
-				return qualityGateError("evaluate Quality Gate", err), nil
-			}
-			result, err = client.GetQualityGateEvaluation(ctx, gateID, evaluationID)
-		}
 		if err != nil {
-			return qualityGateError("evaluate Quality Gate", err), nil
+			return qualityGateError("create evaluation", err), nil
 		}
 		return qualityGateResult(formatters.FormatQualityGateObject(result))
 	}
 
 	return tool, handler
-}
-
-// findQualityGateEvaluation returns the ID of the gate's evaluation for exactly
-// this subject, or "" when none is found.
-func findQualityGateEvaluation(ctx context.Context, client QualityGateEvaluationLister, gateID string, subject map[string]string) (string, error) {
-	for page := 0; page < qualityGateSubjectSearchPages; page++ {
-		raw, err := client.ListQualityGateEvaluations(ctx, gateID, QualityGatePageParams{Page: page, PageSize: qualityGateMaxPageSize})
-		if err != nil {
-			return "", err
-		}
-		var list struct {
-			Elements []struct {
-				ID      string            `json:"id"`
-				Subject map[string]string `json:"subject"`
-			} `json:"elements"`
-			HasNextPage bool `json:"hasNextPage"`
-		}
-		if err := json.Unmarshal([]byte(raw), &list); err != nil {
-			return "", fmt.Errorf("failed to parse evaluations: %w", err)
-		}
-		for _, e := range list.Elements {
-			if maps.Equal(e.Subject, subject) {
-				return e.ID, nil
-			}
-		}
-		if !list.HasNextPage {
-			break
-		}
-	}
-	return "", nil
 }
 
 // GetQualityGateEvaluation creates a tool for reading an evaluation's verdict.
@@ -390,6 +347,70 @@ func GetQualityGateEvaluation(client QualityGateEvaluationGetter) (tool mcp.Tool
 			return qualityGateError("get evaluation", err), nil
 		}
 		return qualityGateResult(formatters.FormatQualityGateObject(result))
+	}
+
+	return tool, handler
+}
+
+// RecomputeQualityGateEvaluation creates a tool that decides an evaluation's
+// outcome again, for the changes that do not update it on their own.
+func RecomputeQualityGateEvaluation(client QualityGateEvaluationRecomputer) (tool mcp.Tool, handler server.ToolHandlerFunc) {
+	tool = mcp.NewTool("recompute_quality_gate_evaluation",
+		additiveTool(),
+		mcp.WithDescription(RecomputeQualityGateEvaluationDescription),
+		mcp.WithString("gateId", mcp.Required(), mcp.Description(QualityGateIdDescription)),
+		mcp.WithString("evaluationId", mcp.Required(), mcp.Description(QualityGateEvaluationIdDescription)),
+	)
+
+	handler = func(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		gateID, err := RequiredParam[string](request, "gateId")
+		if err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
+		evaluationID, err := RequiredParam[string](request, "evaluationId")
+		if err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
+		result, err := client.RecomputeQualityGateEvaluation(ctx, gateID, evaluationID)
+		if err != nil {
+			return qualityGateError("recompute evaluation", err), nil
+		}
+		return qualityGateResult(formatters.FormatQualityGateObject(result))
+	}
+
+	return tool, handler
+}
+
+// ListQualityGateEvaluationHistory creates a tool for listing the outcomes an
+// evaluation has had.
+func ListQualityGateEvaluationHistory(client QualityGateEvaluationHistoryLister) (tool mcp.Tool, handler server.ToolHandlerFunc) {
+	tool = mcp.NewTool("list_quality_gate_evaluation_history",
+		readOnlyTool(),
+		mcp.WithDescription(ListQualityGateEvaluationHistoryDescription),
+		mcp.WithString("gateId", mcp.Required(), mcp.Description(QualityGateIdDescription)),
+		mcp.WithString("evaluationId", mcp.Required(), mcp.Description(QualityGateEvaluationIdDescription)),
+		mcp.WithNumber("page", mcp.Description(PageDescription)),
+		mcp.WithNumber("pageSize", mcp.Description(QualityGatePageSizeDescription)),
+	)
+
+	handler = func(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		gateID, err := RequiredParam[string](request, "gateId")
+		if err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
+		evaluationID, err := RequiredParam[string](request, "evaluationId")
+		if err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
+		params, err := qualityGatePageParams(request)
+		if err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
+		result, err := client.ListQualityGateEvaluationSnapshots(ctx, gateID, evaluationID, params)
+		if err != nil {
+			return qualityGateError("list evaluation history", err), nil
+		}
+		return qualityGateResult(formatters.FormatQualityGateEvaluationHistory(result, params.Page))
 	}
 
 	return tool, handler

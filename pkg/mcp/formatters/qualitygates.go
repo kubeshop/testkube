@@ -20,22 +20,38 @@ type qualityGateListInput struct {
 				Name string `json:"name"`
 			} `json:"checks"`
 		} `json:"spec"`
-		UpdatedAt string `json:"updatedAt"`
+		UpdatedAt        string                        `json:"updatedAt"`
+		LatestEvaluation *qualityGateEvaluationOutcome `json:"latestEvaluation"`
 	} `json:"elements"`
 	HasNextPage bool `json:"hasNextPage"`
 }
 
-type formattedQualityGateSummary struct {
-	ID          string   `json:"id"`
-	Name        string   `json:"name"`
-	Description string   `json:"description,omitempty"`
-	Subject     []string `json:"subject"`
-	Checks      []string `json:"checks"`
-	UpdatedAt   string   `json:"updatedAt,omitempty"`
+// qualityGateEvaluationOutcome is the part of an evaluation that says how it
+// stands, without the members of each check.
+type qualityGateEvaluationOutcome struct {
+	ID             string            `json:"id,omitempty"`
+	Subject        map[string]string `json:"subject,omitempty"`
+	Verdict        string            `json:"verdict"`
+	ComputedResult string            `json:"computedResult,omitempty"`
+	Waived         bool              `json:"waived,omitempty"`
+	BlockingChecks []string          `json:"blockingChecks,omitempty"`
+	Stale          bool              `json:"stale,omitempty"`
+	EvaluatedAt    string            `json:"evaluatedAt,omitempty"`
 }
 
-// FormatQualityGateList returns the gates of one page with their check names,
-// leaving the rest of each spec to get_quality_gate.
+type formattedQualityGateSummary struct {
+	ID               string                        `json:"id"`
+	Name             string                        `json:"name"`
+	Description      string                        `json:"description,omitempty"`
+	Subject          []string                      `json:"subject"`
+	Checks           []string                      `json:"checks"`
+	UpdatedAt        string                        `json:"updatedAt,omitempty"`
+	LatestEvaluation *qualityGateEvaluationOutcome `json:"latestEvaluation,omitempty"`
+}
+
+// FormatQualityGateList returns the gates of one page with their check names
+// and the outcome of their newest evaluation, leaving the rest of each spec and
+// the check results to get_quality_gate and get_quality_gate_evaluation.
 func FormatQualityGateList(raw string, page int) (string, error) {
 	input, _, err := ParseJSON[qualityGateListInput](raw)
 	if err != nil {
@@ -58,6 +74,8 @@ func FormatQualityGateList(raw string, page int) (string, error) {
 			Subject:     subject,
 			Checks:      checks,
 			UpdatedAt:   g.UpdatedAt,
+			// Without members the outcome stays small; the evaluation holds them.
+			LatestEvaluation: g.LatestEvaluation,
 		})
 	}
 	return FormatJSON(struct {
@@ -101,6 +119,63 @@ func FormatQualityGateEvaluationList(raw string, page int) (string, error) {
 		Page        int                                     `json:"page"`
 		HasMore     bool                                    `json:"hasMore"`
 	}{Evaluations: evaluations, Page: page, HasMore: input.HasNextPage})
+}
+
+type qualityGateEvaluationHistoryInput struct {
+	Elements []struct {
+		qualityGateEvaluationOutcome
+		Checks []struct {
+			Name   string `json:"name"`
+			Status string `json:"status"`
+			Error  string `json:"error"`
+		} `json:"checks"`
+	} `json:"elements"`
+	HasNextPage bool `json:"hasNextPage"`
+}
+
+type formattedQualityGateCheckStatus struct {
+	Name   string `json:"name"`
+	Status string `json:"status"`
+	Error  string `json:"error,omitempty"`
+}
+
+type formattedQualityGateHistoryEntry struct {
+	Verdict        string                            `json:"verdict"`
+	ComputedResult string                            `json:"computedResult,omitempty"`
+	Waived         bool                              `json:"waived,omitempty"`
+	BlockingChecks []string                          `json:"blockingChecks,omitempty"`
+	EvaluatedAt    string                            `json:"evaluatedAt,omitempty"`
+	Checks         []formattedQualityGateCheckStatus `json:"checks"`
+}
+
+// FormatQualityGateEvaluationHistory returns one page of an evaluation's past
+// outcomes, newest first, with the status of each check but not its members:
+// the ID and subject are the evaluation's and repeat in every entry.
+func FormatQualityGateEvaluationHistory(raw string, page int) (string, error) {
+	input, _, err := ParseJSON[qualityGateEvaluationHistoryInput](raw)
+	if err != nil {
+		return "", err
+	}
+	history := make([]formattedQualityGateHistoryEntry, 0, len(input.Elements))
+	for _, e := range input.Elements {
+		checks := make([]formattedQualityGateCheckStatus, 0, len(e.Checks))
+		for _, c := range e.Checks {
+			checks = append(checks, formattedQualityGateCheckStatus{Name: c.Name, Status: c.Status, Error: c.Error})
+		}
+		history = append(history, formattedQualityGateHistoryEntry{
+			Verdict:        e.Verdict,
+			ComputedResult: e.ComputedResult,
+			Waived:         e.Waived,
+			BlockingChecks: e.BlockingChecks,
+			EvaluatedAt:    e.EvaluatedAt,
+			Checks:         checks,
+		})
+	}
+	return FormatJSON(struct {
+		History []formattedQualityGateHistoryEntry `json:"history"`
+		Page    int                                `json:"page"`
+		HasMore bool                               `json:"hasMore"`
+	}{History: history, Page: page, HasMore: input.HasNextPage})
 }
 
 // FormatQualityGateAttestationList returns the attestations of one page as the
