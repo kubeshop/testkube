@@ -60,6 +60,17 @@ func CheckName(name string) error {
 	if name == "." {
 		return errors.New(`the file name "." is the working directory: give the name of a file in it`)
 	}
+	for _, element := range strings.Split(name, "/") {
+		// A later step can give the name to a tool that reads it as an option.
+		if strings.HasPrefix(element, "-") {
+			return fmt.Errorf(`the file name %q has the element %q, which starts with "-": start each folder and file name with a letter, a digit, "." or "_"`, name, element)
+		}
+		// Git reads its own data from .git. macOS and Windows file systems ignore the case of a
+		// name, so ".GIT" is the same folder there.
+		if strings.EqualFold(element, ".git") {
+			return fmt.Errorf(`the file name %q has the element %q, where git keeps its own data: write the file in another folder`, name, element)
+		}
+	}
 	return nil
 }
 
@@ -116,9 +127,11 @@ func CheckReserved(workDir string, files []*cloud.AgentTurnFile, reserved []stri
 }
 
 // CheckLinks returns an error when the path of a file, in the root, has a symbolic link in an
-// element that exists. CheckReserved compares the names as text, so a link repo/link that points
-// to ../.steps/gate takes a file that CheckReserved accepts to a reserved folder. An earlier step
-// or a repository can make a link, so the step writes no file through one.
+// element that exists, or when the file exists with more than one hard link. CheckReserved
+// compares the names as text, so a link repo/link that points to ../.steps/gate takes a file
+// that CheckReserved accepts to a reserved folder. A hard link can share its content with a
+// reserved file in the same way. An earlier step or a repository can make a link, so the step
+// writes no file through one.
 func CheckLinks(root *os.Root, files []*cloud.AgentTurnFile) error {
 	for _, file := range files {
 		name := file.GetName()
@@ -135,6 +148,12 @@ func CheckLinks(root *os.Root, files []*cloud.AgentTurnFile) error {
 			}
 			if info.Mode()&fs.ModeSymlink != 0 {
 				return fmt.Errorf("the file %q is in the symbolic link %q, and the step writes no file through a link: write the file in another folder", name, element)
+			}
+			// A folder has a link for each folder in it, so only a file counts.
+			if element == name && !info.IsDir() {
+				if links := hardLinks(info); links > 1 {
+					return fmt.Errorf("the file %q has %d hard links, and the step writes no file through a link: give the file another name", name, links)
+				}
 			}
 		}
 	}

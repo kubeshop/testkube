@@ -137,6 +137,9 @@ func TestAgentStep_Run(t *testing.T) {
 		// workLinks are the symbolic links in the working directory before the step runs, by
 		// name and target.
 		workLinks map[string]string
+		// workHardLinks are the hard links in the working directory before the step runs, by
+		// name and the file that they share.
+		workHardLinks map[string]string
 
 		wantErr     string
 		wantLog     []string
@@ -201,6 +204,18 @@ func TestAgentStep_Run(t *testing.T) {
 			wantErr:       `the file "repo/link/agent.json" is in the symbolic link "repo/link"`,
 			wantAnswer:    "Done.",
 			wantWorkFiles: map[string]string{},
+		},
+		{
+			name:          "fails for a file that replaces a hard link to a file that the step keeps for its own data, and writes no file",
+			workFiles:     map[string]string{".steps/gate/agent.json": "{}"},
+			workHardLinks: map[string]string{"repo/agent.json": ".steps/gate/agent.json"},
+			start: agentReply{turn: &cloud.AgentTurn{Id: "turn-1", State: completed, SessionId: "session-1", Answer: "Done.", Files: []*cloud.AgentTurnFile{
+				{Name: "ok.txt", Content: "ok"},
+				{Name: "repo/agent.json", Content: "changed"},
+			}}},
+			wantErr:       `the AI Agent wrote files that the step cannot write: the file "repo/agent.json" has 2 hard links, and the step writes no file through a link: give the file another name`,
+			wantAnswer:    "Done.",
+			wantWorkFiles: map[string]string{".steps/gate/agent.json": "{}", "repo/agent.json": "{}"},
 		},
 		{
 			name:    "fails for outputs that are not valid and writes no file, because the step checks the outputs first",
@@ -458,6 +473,11 @@ func TestAgentStep_Run(t *testing.T) {
 				require.NoError(t, os.MkdirAll(filepath.Dir(link), 0o755))
 				require.NoError(t, os.Symlink(filepath.FromSlash(target), link))
 			}
+			for name, target := range tt.workHardLinks {
+				link := filepath.Join(step.workDir, filepath.FromSlash(name))
+				require.NoError(t, os.MkdirAll(filepath.Dir(link), 0o755))
+				require.NoError(t, os.Link(filepath.Join(step.workDir, filepath.FromSlash(target)), link))
+			}
 			if tt.retry {
 				require.NoError(t, writeStepFile(filepath.Join(step.resultsDir, agentResponseFile), "Go."))
 				require.NoError(t, writeStepFile(filepath.Join(step.resultsDir, data.StepAgentFile), `{"session":"session-1","name":"failure-triage"}`))
@@ -615,11 +635,26 @@ func TestWriteAgentFiles(t *testing.T) {
 	tests := []struct {
 		name string
 		// readOnly makes the working directory read-only.
-		readOnly    bool
-		files       []*cloud.AgentTurnFile
+		readOnly bool
+		files    []*cloud.AgentTurnFile
+		// wantModes are the permission bits of the folders and files after the write, by path
+		// with "/". The folder "old" and the file "old/keep.txt" exist before the write.
+		wantModes   map[string]fs.FileMode
 		wantWritten []string
 		wantErr     string
 	}{
+		{
+			name:        "makes new folders and files group-writable for a later step as another user, and keeps the modes that exist",
+			files:       []*cloud.AgentTurnFile{{Name: "reports/2024/a.csv", Content: "a"}, {Name: "old/keep.txt", Content: "new"}},
+			wantWritten: []string{filepath.Join("reports", "2024", "a.csv"), filepath.Join("old", "keep.txt")},
+			wantModes: map[string]fs.FileMode{
+				"reports":            0o775,
+				"reports/2024":       0o775,
+				"reports/2024/a.csv": 0o664,
+				"old":                0o755,
+				"old/keep.txt":       0o644,
+			},
+		},
 		{
 			name:        "refuses a file in a link to a folder above the root, and returns the files that it wrote before",
 			files:       []*cloud.AgentTurnFile{{Name: "a.txt", Content: "a"}, {Name: "out/escape.txt", Content: "no"}},
@@ -640,6 +675,17 @@ func TestWriteAgentFiles(t *testing.T) {
 			work := filepath.Join(dir, "work")
 			require.NoError(t, os.MkdirAll(work, 0o755))
 			require.NoError(t, os.Symlink("..", filepath.Join(work, "out")))
+			require.NoError(t, os.Mkdir(filepath.Join(work, "old"), 0o777))
+			require.NoError(t, os.WriteFile(filepath.Join(work, "old", "keep.txt"), []byte("keep"), 0o666))
+			if tt.wantModes != nil {
+				// The modes below are for the umask 022 of a container. Another umask gives other
+				// modes to the folders and files that exist before the write.
+				info, err := os.Stat(filepath.Join(work, "old"))
+				require.NoError(t, err)
+				if info.Mode().Perm() != 0o755 {
+					t.Skipf("the umask of the test process is not 022, so a new folder has the mode %o", info.Mode().Perm())
+				}
+			}
 			if tt.readOnly {
 				if os.Geteuid() == 0 {
 					t.Skip("root can write a read-only directory, so the permission error does not happen")
@@ -655,6 +701,11 @@ func TestWriteAgentFiles(t *testing.T) {
 
 			assert.Equal(t, tt.wantWritten, written)
 			assert.NoFileExists(t, filepath.Join(dir, "escape.txt"))
+			for name, want := range tt.wantModes {
+				info, err := os.Stat(filepath.Join(work, filepath.FromSlash(name)))
+				require.NoError(t, err)
+				assert.Equal(t, want, info.Mode().Perm(), name)
+			}
 			if tt.wantErr == "" {
 				require.NoError(t, err)
 				return

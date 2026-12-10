@@ -38,6 +38,34 @@ func TestCheckName(t *testing.T) {
 		{name: "refuses a path that is not in its short form", in: "./reports//a.csv", wantErr: `write it as "reports/a.csv"`},
 		{name: "refuses a name that ends with a folder separator", in: "reports/", wantErr: `write it as "reports"`},
 		{name: "refuses the working directory", in: ".", wantErr: "is the working directory"},
+		{name: "accepts a dash inside a name", in: "reports/a-b.csv"},
+		{name: "accepts names that start with .git", in: ".github/workflows/ci.yml"},
+		{name: "accepts a .gitignore file", in: "repo/.gitignore"},
+		{
+			name:    "refuses a file name that starts with a dash, which a later tool reads as an option",
+			in:      "-v",
+			wantErr: `the file name "-v" has the element "-v", which starts with "-": start each folder and file name with a letter, a digit, "." or "_"`,
+		},
+		{
+			name:    "refuses a folder name that starts with a dash",
+			in:      "reports/-old/a.csv",
+			wantErr: `the file name "reports/-old/a.csv" has the element "-old", which starts with "-": start each folder and file name with a letter, a digit, "." or "_"`,
+		},
+		{
+			name:    "refuses a file in the .git folder, where git reads its configuration",
+			in:      ".git/config",
+			wantErr: `the file name ".git/config" has the element ".git", where git keeps its own data: write the file in another folder`,
+		},
+		{
+			name:    "refuses a .git folder in another case, because some file systems ignore the case",
+			in:      "repo/.GIT/config",
+			wantErr: `the file name "repo/.GIT/config" has the element ".GIT", where git keeps its own data: write the file in another folder`,
+		},
+		{
+			name:    "refuses a file named .git",
+			in:      "repo/.git",
+			wantErr: `the file name "repo/.git" has the element ".git", where git keeps its own data: write the file in another folder`,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -158,6 +186,11 @@ func TestCheckLinks(t *testing.T) {
 			file:    "repo/file-link",
 			wantErr: `the file "repo/file-link" is in the symbolic link "repo/file-link"`,
 		},
+		{
+			name:    "refuses a file with a second hard link, because the link can be a reserved file",
+			file:    "repo/hard-link.json",
+			wantErr: `the file "repo/hard-link.json" has 2 hard links, and the step writes no file through a link: give the file another name`,
+		},
 	}
 	dir := t.TempDir()
 	work := filepath.Join(dir, "work")
@@ -168,6 +201,8 @@ func TestCheckLinks(t *testing.T) {
 	require.NoError(t, os.Symlink(filepath.Join("..", ".steps", "gate"), filepath.Join(work, "repo", "link")))
 	require.NoError(t, os.Symlink(filepath.Join("..", "outside"), filepath.Join(work, "out")))
 	require.NoError(t, os.Symlink("a.txt", filepath.Join(work, "repo", "file-link")))
+	require.NoError(t, os.WriteFile(filepath.Join(work, ".steps", "gate", "agent.json"), []byte("{}"), 0o644))
+	require.NoError(t, os.Link(filepath.Join(work, ".steps", "gate", "agent.json"), filepath.Join(work, "repo", "hard-link.json")))
 	root, err := os.OpenRoot(work)
 	require.NoError(t, err)
 	t.Cleanup(func() { root.Close() })

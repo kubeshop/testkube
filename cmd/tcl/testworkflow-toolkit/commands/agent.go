@@ -419,8 +419,15 @@ func writeAgentFiles(root *os.Root, files []*cloud.AgentTurnFile) ([]string, err
 	written := make([]string, 0, len(files))
 	for _, file := range files {
 		name := filepath.FromSlash(file.GetName())
-		// A later step can run as another user, so the modes are the same as in writeStepFile.
+		newDirs := missingDirs(root, filepath.Dir(name))
+		_, statErr := root.Lstat(name)
+		newFile := errors.Is(statErr, fs.ErrNotExist)
 		err := root.MkdirAll(filepath.Dir(name), 0o777)
+		if err == nil {
+			for _, dir := range newDirs {
+				groupWritable(root, dir)
+			}
+		}
 		var f *os.File
 		if err == nil {
 			f, err = root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o666)
@@ -429,6 +436,9 @@ func writeAgentFiles(root *os.Root, files []*cloud.AgentTurnFile) ([]string, err
 			// The open creates or empties the file, so the cleanup also removes a file whose write
 			// fails half-way.
 			written = append(written, name)
+			if newFile {
+				groupWritable(root, name)
+			}
 			_, err = f.WriteString(file.GetContent())
 			if closeErr := f.Close(); err == nil {
 				err = closeErr
@@ -444,6 +454,28 @@ func writeAgentFiles(root *os.Root, files []*cloud.AgentTurnFile) ([]string, err
 		}
 	}
 	return written, nil
+}
+
+// missingDirs returns the folders of the path dir, in the root, that do not exist, from the top
+// folder down.
+func missingDirs(root *os.Root, dir string) []string {
+	var missing []string
+	for ; dir != "."; dir = filepath.Dir(dir) {
+		if _, err := root.Lstat(dir); !errors.Is(err, fs.ErrNotExist) {
+			break
+		}
+		missing = append([]string{dir}, missing...)
+	}
+	return missing
+}
+
+// groupWritable adds the group write bit to a folder or a file that the step made, with the
+// same rule as data.EnsureGroupWritable. The umask removes the bit, and a later step can run as
+// another user in the same group. It changes no folder or file that existed before the step.
+func groupWritable(root *os.Root, name string) {
+	if info, err := root.Stat(name); err == nil {
+		_ = root.Chmod(name, info.Mode()|0o020)
+	}
 }
 
 func byteCount(n int) string {
