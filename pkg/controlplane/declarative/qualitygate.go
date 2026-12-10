@@ -165,10 +165,29 @@ func validateQualityGateWorkflowRef(ref *qualitygatesv1.QualityGateWorkflowRef, 
 	return nil
 }
 
-// validateQualityGatePass checks that a pass expression compiles and reads
-// only what the evaluator gives it: executions, and execution when the check
-// names one Test Workflow. With a selector the number of members changes as
-// labels do, so execution could stop being set long after the gate was saved.
+// qualityGatePassFunctions are the functions a pass may call: the standard
+// library, less those whose cost a short expression can make unbounded when it
+// runs (range(1000000000000) asks for terabytes, and jq has its own range,
+// repeat and until) and the file path helpers, which mean nothing to a gate.
+// _wc is the call a wildcard (a.*.b) makes.
+var qualityGatePassFunctions = []string{
+	"_wc", "any", "at", "bool", "ceil", "chunk", "date", "entries", "eval", "filter", "float",
+	"floor", "hash", "int", "join", "json", "len", "list", "map", "round", "shellparse",
+	"shellquote", "split", "string", "tojson", "toyaml", "trim", "yaml",
+}
+
+// IsQualityGatePassFunction reports whether a Quality Gate check's pass may
+// call the function. The Control Plane checks it again before it evaluates a
+// stored pass.
+func IsQualityGatePassFunction(name string) bool {
+	return slices.Contains(qualityGatePassFunctions, name)
+}
+
+// validateQualityGatePass checks, without running it, that a pass expression
+// parses, calls only qualityGatePassFunctions, and reads only what the
+// evaluator gives it: executions, and execution when the check names one Test
+// Workflow. With a selector the number of members changes as labels do, so
+// execution could stop being set long after the gate was saved.
 func validateQualityGatePass(check *qualitygatesv1.QualityGateCheck, path *field.Path) field.ErrorList {
 	if check.Pass == "" {
 		return nil
@@ -183,14 +202,20 @@ func validateQualityGatePass(check *qualitygatesv1.QualityGateCheck, path *field
 	if err != nil {
 		return field.ErrorList{field.Invalid(path, check.Pass, "not a valid expression: "+err.Error()+"; write a bare expression without {{ }}, such as execution.status == \"passed\"")}
 	}
-	// Reads, not Accessors: eval, map, filter and wildcards compile a string when they run, and
-	// what that string reads is hidden from Accessors, so eval("secrets.token != ''") would pass.
-	reads, err := expressions.Reads(expr)
+	// Uses, not Accessors and Functions: eval, map, filter and wildcards compile a string when they
+	// run, and what that string reads and calls is hidden from both, so eval("secrets.token != ''")
+	// would pass.
+	uses, err := expressions.Uses(expr)
 	if err != nil {
 		return field.ErrorList{field.Invalid(path, check.Pass, err.Error())}
 	}
 	var errs field.ErrorList
-	for _, accessor := range sortedKeys(reads) {
+	for _, fn := range sortedKeys(uses.Calls) {
+		if !IsQualityGatePassFunction(fn) {
+			errs = append(errs, field.Invalid(path, check.Pass, fn+"() is not one of the functions a pass may call ("+strings.Join(qualityGatePassFunctions, ", ")+")"))
+		}
+	}
+	for _, accessor := range sortedKeys(uses.Reads) {
 		root, _, _ := strings.Cut(accessor, ".")
 		switch root {
 		case passExecutions:

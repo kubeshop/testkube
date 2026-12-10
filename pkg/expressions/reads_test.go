@@ -1,6 +1,8 @@
 package expressions
 
 import (
+	"maps"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -65,6 +67,26 @@ func TestReads_Refuses(t *testing.T) {
 			_, err = Reads(parsed)
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), want)
+		})
+	}
+}
+
+// Uses also names every function the expression calls, inside the strings it compiles too, so a
+// check can refuse range in eval("len(range(1000000000000))") without running anything.
+func TestUses_CallsInCompiledStrings(t *testing.T) {
+	for exp, want := range map[string][]string{
+		`len(executions) > 0`:                          {"len"},
+		`eval("len(range(1000000000000)) > 0")`:        {"eval", "len", "range"},
+		`len(map(executions, "jq(_.value, '.')")) > 0`: {"len", "map", "jq"},
+		`eval("eval('range(5)')")`:                     {"eval", "range"},
+		`len(executions.*.status) > 0`:                 {"len", "_wc"},
+	} {
+		t.Run(exp, func(t *testing.T) {
+			parsed, err := Parse(exp)
+			require.NoError(t, err)
+			u, err := Uses(parsed)
+			require.NoError(t, err)
+			assert.ElementsMatch(t, want, slices.Collect(maps.Keys(u.Calls)))
 		})
 	}
 }

@@ -15,8 +15,12 @@
 // for terabytes). Parse builds the same tree without calling anything, so a check of an expression
 // someone else wrote, such as the pass of a Quality Gate check, uses Parse.
 //
-// Such a check asks Reads, not Accessors, which variables the expression reads. eval, map, filter
-// and wildcards (a.*.b is _wc(a, "_.value.b")) compile a string argument when they run, and
-// Accessors sees only the string: eval("secrets.token") reads secrets unseen. Reads parses those
-// strings too, and refuses one built at run time, which no check can read.
+// Such a check asks Uses (or Reads), not Accessors and Functions, which variables the expression
+// reads and which functions it calls. eval, map, filter and wildcards (a.*.b is _wc(a,
+// "_.value.b")) compile a string argument when they run, and Accessors and Functions see only the
+// string: eval("secrets.token") reads secrets unseen, and eval("range(1000000000000)") calls range
+// unseen. Uses parses those strings too, and refuses one built at run time or put in place by a
+// spread, which no check can read. Parse bounds only the check: running the expression later costs
+// what its functions cost, so a caller that runs untrusted expressions also limits the functions
+// they may call (range and jq can be made to run without bound).
 package expressions

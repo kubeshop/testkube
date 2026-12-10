@@ -173,11 +173,15 @@
 // no more than its length: expressions.Parse, not Compile, which would call
 // range(1000000000000) on the spot. It may read only executions, and execution
 // when the check names one Test Workflow, since a selector may match a
-// different number of Test Workflows later. What it reads is taken with
-// expressions.Reads, which also reads the strings eval, map, filter and
+// different number of Test Workflows later. What it reads and calls is taken
+// with expressions.Uses, which also reads the strings eval, map, filter and
 // wildcards compile when they run, and refuses one built at run time: the
 // evaluator binds only those two variables today, and the check keeps it so if
-// it ever binds more. Normalize writes
+// it ever binds more. It may call only the functions IsQualityGatePassFunction
+// allows: the standard library less range, jq and the file path helpers,
+// because the Control Plane runs the pass on every evaluation and range or jq
+// can make a short pass ask for unbounded memory or time there. The Control
+// Plane checks the same list again before it runs a stored pass. Normalize writes
 // required: true on a check that leaves it out and drops an empty where,
 // decisions, inputs or approvers list, as an export does. Checks keep their
 // order. Collaborators are not resolved to users on save.

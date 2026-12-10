@@ -226,3 +226,42 @@ func TestNormalize_QualityGateIntegerBeyondFloatPrecision(t *testing.T) {
 		})
 	}
 }
+
+// A pass calls only the functions whose cost its own length bounds: range and jq can ask for
+// unbounded memory or time when the Control Plane evaluates the gate, inside an eval string too.
+func TestNormalize_QualityGatePassFunctions(t *testing.T) {
+	cases := map[string]string{
+		`len(range(1000000000000)) > 0 && execution.status == "passed"`:     "range() is not one of",
+		`eval("len(range(1000000000000)) > 0")`:                             "range() is not one of",
+		`len(jq(execution, "[range(1000000000000)]")) > 0`:                  "jq() is not one of",
+		`relpath("a") == "a"`:                                               "relpath() is not one of",
+		`len(map(executions, "string(_.value.status)")) == len(executions)`: "",
+		`execution.status == "passed" && float(execution.outputs.x) > 0.5`:  "",
+	}
+	for pass, want := range cases {
+		t.Run(pass, func(t *testing.T) {
+			gate := newQualityGate("release", qualitygatesv1.QualityGateSpec{
+				Checks: []qualitygatesv1.QualityGateCheck{{
+					Name:        "unit",
+					WorkflowRef: &qualitygatesv1.QualityGateWorkflowRef{Name: "unit-tests"},
+					Pass:        pass,
+				}},
+			})
+			err := Normalize(gate)
+			if want == "" {
+				assert.NoError(t, err)
+				return
+			}
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), want)
+		})
+	}
+}
+
+// Every function a pass may call is one the expressions library has, so the list names nothing
+// that would fail when the gate is evaluated.
+func TestQualityGatePassFunctionsExist(t *testing.T) {
+	for _, fn := range qualityGatePassFunctions {
+		assert.True(t, expressions.IsStdFunction(fn), fn)
+	}
+}
