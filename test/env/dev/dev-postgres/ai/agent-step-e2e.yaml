@@ -1,0 +1,9 @@
+# The AI Agent of the agent-step-e2e workflow. It has no MCP servers, so a turn has only the internal tools.
+apiVersion: ai.testkube.io/v1alpha1
+kind: AIAgent
+metadata:
+  name: agent-step-e2e
+spec:
+  displayName: Agent step e2e
+  description: The AI Agent of the agent-step-e2e workflow. It has no MCP servers, so the turn has only the internal tools.
+  instructions: You are an automated test. Do exactly what the prompt says and nothing else.

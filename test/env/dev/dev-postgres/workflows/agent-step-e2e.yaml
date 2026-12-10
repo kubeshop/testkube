@@ -1,0 +1,68 @@
+kind: TestWorkflow
+apiVersion: testworkflows.testkube.io/v1
+metadata:
+  name: agent-step-e2e
+  labels:
+    category: ai-testing
+    core-tests: agent-step
+spec:
+  container:
+    image: busybox:1.36
+    resources:
+      requests:
+        cpu: 32m
+        memory: 32Mi
+  job:
+    activeDeadlineSeconds: 900
+  events:
+  - cronjob:
+      cron: "20 */6 * * *"
+  steps:
+  - name: The AI Agent gives the outputs and a file
+    id: gate
+    workingDir: /data/agent
+    timeout: 5m
+    agent:
+      name: agent-step-e2e
+      prompt: |
+        This is an automated test.
+        Give the outputs verdict "go" and count 3.
+        Write one file named report.md whose content is exactly the line AGENT-STEP-E2E.
+      outputs:
+        verdict: { type: string, enum: [go, no-go], default: no-go }
+        count: { type: integer, minimum: 0, maximum: 10, default: 0 }
+
+  - name: A later step reads the outputs and the file
+    container:
+      env:
+      - name: VERDICT
+        value: "{{ step.gate.outputs.verdict }}"
+      - name: COUNT
+        value: "{{ step.gate.outputs.count }}"
+    shell: |
+      test "$VERDICT" = go || { echo "verdict: got '$VERDICT', want go"; exit 1; }
+      test "$COUNT" = 3 || { echo "count: got '$COUNT', want 3"; exit 1; }
+      grep -qx 'AGENT-STEP-E2E' /data/agent/report.md || { echo "report.md:"; cat /data/agent/report.md; exit 1; }
+
+  # The timeout ends the turn before the AI Agent can finish, so the result does not depend on the model.
+  # If the turn ends in time, the AI Agent gives "go" and the next step fails, as it must.
+  - name: A turn that the step timeout stops publishes the safe default
+    id: stopped
+    timeout: 3s
+    optional: true
+    agent:
+      name: agent-step-e2e
+      prompt: |
+        This is an automated test. First write 20 files named part-1.md to part-20.md, each with 50 lines of text.
+        Then give the output verdict "go".
+      outputs:
+        verdict: { type: string, enum: [go, no-go], default: no-go }
+
+  - name: A later step reads the default of the stopped turn
+    condition: always
+    container:
+      env:
+      - name: VERDICT
+        value: "{{ step.stopped.outputs.verdict }}"
+    shell: |
+      test "$VERDICT" = no-go || { echo "verdict: got '$VERDICT', want the default no-go"; exit 1; }
