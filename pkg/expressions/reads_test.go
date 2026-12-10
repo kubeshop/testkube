@@ -54,6 +54,10 @@ func TestReads_Refuses(t *testing.T) {
 		`eval(executions.passed)`:            "fixed string",
 		`map(executions, string("_.value"))`: "fixed string",
 		`eval("secrets.token &&")`:           "not valid",
+		// One argument in the tree, two when it runs: the spread is refused before the count.
+		`len(map([[1], "execution.status"]...)) > 0`: "spread",
+		`eval(["secrets.token"]...)`:                 "spread",
+		`filter(executions, ["config.x"]...)`:        "spread",
 	} {
 		t.Run(exp, func(t *testing.T) {
 			parsed, err := Parse(exp)

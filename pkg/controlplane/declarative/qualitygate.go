@@ -319,8 +319,13 @@ func checkQualityGateInputValue(input qualitygatesv1.QualityGateManualInput, pat
 		if err != nil {
 			return "not an integer"
 		}
-		if msg := checkQualityGateInputRange(input, float64(n)); msg != "" {
-			return msg
+		// Compared as integers: a float64 holds integers exactly only up to 2^53, so above it
+		// 9007199254740993 would pass a maximum of 9007199254740992.
+		if input.Minimum != nil && n < *input.Minimum {
+			return "below the minimum"
+		}
+		if input.Maximum != nil && n > *input.Maximum {
+			return "above the maximum"
 		}
 	case qualitygatesv1.ManualInputTypeNumber:
 		n, err := strconv.ParseFloat(value, 64)
@@ -341,6 +346,8 @@ func checkQualityGateInputValue(input qualitygatesv1.QualityGateManualInput, pat
 	return ""
 }
 
+// checkQualityGateInputRange checks a number input's value against its bounds. An integer input
+// compares as integers instead, which a float64 cannot do exactly above 2^53.
 func checkQualityGateInputRange(input qualitygatesv1.QualityGateManualInput, n float64) string {
 	if input.Minimum != nil && n < float64(*input.Minimum) {
 		return "below the minimum"

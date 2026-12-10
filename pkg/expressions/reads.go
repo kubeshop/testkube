@@ -75,15 +75,26 @@ func collectReads(exp Expression, out map[string]struct{}) error {
 }
 
 // collectStringReads adds what the expression in a call's string argument reads, when the call
-// compiles one. A call with too few arguments fails when it runs, so it reads nothing.
+// compiles one. A spread at or before that argument is refused first: it expands into any number
+// of arguments when the call runs, so map([[1], "execution.status"]...) has one argument in the
+// tree and two when it runs. Without a spread, a call with too few arguments fails when it runs,
+// so it reads nothing.
 func collectStringReads(c *call, out map[string]struct{}) error {
 	fn, ok := stringExpressionArgs[c.name]
-	if !ok || len(c.args) <= fn.index {
+	if !ok {
+		return nil
+	}
+	for i := 0; i < len(c.args) && i <= fn.index; i++ {
+		if c.args[i].Spread {
+			return fmt.Errorf("%s() takes its expression as a fixed string, not from a spread list: %s", c.name, c.String())
+		}
+	}
+	if len(c.args) <= fn.index {
 		return nil
 	}
 	arg := c.args[fn.index]
 	value := arg.Static()
-	if arg.Spread || value == nil || !value.IsString() {
+	if value == nil || !value.IsString() {
 		return fmt.Errorf("%s() takes its expression as a fixed string, not one built when it runs: %s", c.name, c.String())
 	}
 	str, _ := value.StringValue()

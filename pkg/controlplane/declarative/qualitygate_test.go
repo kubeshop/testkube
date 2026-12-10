@@ -166,6 +166,8 @@ func TestNormalize_QualityGatePassReadsInStrings(t *testing.T) {
 		`len(map(executions, "_.value.status")) > 0`:                   "",
 		`len(filter(executions, "_.value.passed")) == len(executions)`: "",
 		`len(executions.*.status) > 0`:                                 "",
+		// The check uses a selector, so it may not read execution, which the spread would hide.
+		`len(map([[1], "execution.status"]...)) > 0`: "spread",
 	}
 	for pass, want := range cases {
 		t.Run(pass, func(t *testing.T) {
@@ -183,6 +185,44 @@ func TestNormalize_QualityGatePassReadsInStrings(t *testing.T) {
 			}
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), want)
+		})
+	}
+}
+
+// An integer input's default and enum values are compared with its bounds as integers: as
+// float64, 9007199254740993 and 9007199254740992 are the same number.
+func TestNormalize_QualityGateIntegerBeyondFloatPrecision(t *testing.T) {
+	const maximum = int64(9007199254740992) // 2^53
+	cases := map[string]struct {
+		value string
+		want  string
+	}{
+		"the maximum":           {value: "9007199254740992"},
+		"one above the maximum": {value: "9007199254740993", want: "above the maximum"},
+		"one below the minimum": {value: "-9007199254740993", want: "below the minimum"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			gate := newQualityGate("release", qualitygatesv1.QualityGateSpec{
+				Checks: []qualitygatesv1.QualityGateCheck{{
+					Name: "signoff",
+					Manual: &qualitygatesv1.QualityGateManualCheck{Inputs: map[string]qualitygatesv1.QualityGateManualInput{
+						"count": {
+							Type:    qualitygatesv1.ManualInputTypeInteger,
+							Minimum: ptr.To(-maximum),
+							Maximum: ptr.To(maximum),
+							Default: ptr.To(tc.value),
+						},
+					}},
+				}},
+			})
+			err := Normalize(gate)
+			if tc.want == "" {
+				assert.NoError(t, err)
+				return
+			}
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tc.want)
 		})
 	}
 }
