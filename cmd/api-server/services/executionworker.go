@@ -2,9 +2,12 @@ package services
 
 import (
 	"bufio"
+	"encoding/pem"
+	"errors"
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 
 	corev1 "k8s.io/api/core/v1"
@@ -12,6 +15,7 @@ import (
 
 	"github.com/kubeshop/testkube/cmd/api-server/commons"
 	"github.com/kubeshop/testkube/internal/config"
+	"github.com/kubeshop/testkube/pkg/log"
 	"github.com/kubeshop/testkube/pkg/testworkflows/executionworker"
 	"github.com/kubeshop/testkube/pkg/testworkflows/executionworker/controller"
 	"github.com/kubeshop/testkube/pkg/testworkflows/executionworker/executionworkertypes"
@@ -56,6 +60,7 @@ func CreateExecutionWorker(
 			ApiKey:      cfg.TestkubeProAPIKey, // TODO: Build hash with the runner's API Key?
 			SkipVerify:  cfg.TestkubeProSkipVerify,
 			TlsInsecure: cfg.TestkubeProTLSInsecure,
+			RootCAs:     executionRootCAs(cfg),
 
 			// TODO: Prepare ControlPlane interface for OSS, so we may unify the communication
 			LocalApiUrl: fmt.Sprintf("http://%s:%d", cfg.APIServerFullname, cfg.APIServerPort),
@@ -91,6 +96,70 @@ func CreateExecutionWorker(
 			},
 		},
 	})
+}
+
+// maxRootCAsSize limits the CA certificates that the runner sends to the execution pods.
+// They go in a pod annotation, and Kubernetes limits the size of all annotations together.
+const maxRootCAsSize = 32 * 1024
+
+// executionRootCAs returns the custom CA certificates that the runner trusts for the control plane,
+// so that the toolkit in the execution pod can verify the same certificate.
+func executionRootCAs(cfg *config.Config) string {
+	if cfg.TestkubeProTLSInsecure || cfg.TestkubeProSkipVerify {
+		return ""
+	}
+	rootCAs, err := controlPlaneRootCAs(cfg.TestkubeProCAFile, os.Getenv("SSL_CERT_DIR")) //nolint:staticcheck // the runner still reads the deprecated CA file
+	if err != nil {
+		log.DefaultLogger.Warnw("execution pods do not get the custom CA certificates of the runner", "error", err)
+		return ""
+	}
+	return rootCAs
+}
+
+// controlPlaneRootCAs reads the PEM certificates from caFile and from the files in the certDirs list.
+// The list has the format of SSL_CERT_DIR, which the runner uses to add CA certificates to the system roots.
+func controlPlaneRootCAs(caFile, certDirs string) (string, error) {
+	var files []string
+	if caFile != "" {
+		files = append(files, caFile)
+	}
+	for _, dir := range filepath.SplitList(certDirs) {
+		entries, err := os.ReadDir(dir)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return "", fmt.Errorf("read CA directory %s: %w", dir, err)
+		}
+		for _, entry := range entries {
+			files = append(files, filepath.Join(dir, entry.Name()))
+		}
+	}
+
+	var out []byte
+	for _, file := range files {
+		info, err := os.Stat(file)
+		if err != nil {
+			return "", fmt.Errorf("read CA file %s: %w", file, err)
+		}
+		// A Secret volume has a directory of the data next to the files.
+		if info.IsDir() {
+			continue
+		}
+		data, err := os.ReadFile(file)
+		if err != nil {
+			return "", fmt.Errorf("read CA file %s: %w", file, err)
+		}
+		for block, rest := pem.Decode(data); block != nil; block, rest = pem.Decode(rest) {
+			if block.Type == "CERTIFICATE" {
+				out = append(out, pem.EncodeToMemory(block)...)
+			}
+		}
+		if len(out) > maxRootCAsSize {
+			return "", fmt.Errorf("the CA certificates are larger than %d bytes", maxRootCAsSize)
+		}
+	}
+	return string(out), nil
 }
 
 const (

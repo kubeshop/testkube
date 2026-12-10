@@ -130,6 +130,9 @@ type WorkerConnectionConfig struct {
 	AgentID     string `json:"I,omitempty"`
 	SkipVerify  bool   `json:"v,omitempty"`
 	TlsInsecure bool   `json:"i,omitempty"`
+	// RootCAs holds the PEM certificates of the custom CAs that the runner trusts for the control plane.
+	// The execution pod does not mount the CA files of the runner, so the runner sends their content.
+	RootCAs string `json:"ca,omitempty"`
 
 	LocalApiUrl string `json:"A,omitempty"` // TODO: Avoid using internal API with Control Plane
 }

@@ -302,3 +302,30 @@ func NewVeryInsecureGRPCClientDoNotUseThisClientUnlessYouAreReallySureYouKnowWha
 
 	return attemptConnection(ctx, server, true, insecureDialOptions...)
 }
+
+// NewGRPCConnectionWithTLSConfig creates a gRPC connection that uses tlsConfig as given.
+// A nil tlsConfig gives a connection without TLS.
+func NewGRPCConnectionWithTLSConfig(
+	ctx context.Context,
+	tlsConfig *tls.Config,
+	server string,
+	logger *zap.SugaredLogger,
+) (*grpc.ClientConn, error) {
+	opts := append(dialOpts,
+		grpc.WithChainStreamInterceptor(
+			logging.StreamClientInterceptor(grpcutils.ZapGRPCLogger(logger.Desugar())),
+		),
+		grpc.WithChainUnaryInterceptor(
+			logging.UnaryClientInterceptor(grpcutils.ZapGRPCLogger(logger.Desugar())),
+		),
+	)
+
+	creds := insecure.NewCredentials()
+	if tlsConfig != nil {
+		creds = credentials.NewTLS(tlsConfig)
+	}
+
+	// The caller chose one mode, so there is no other mode to try. A failed
+	// TLS handshake shows as an error of the first RPC.
+	return attemptConnection(ctx, server, true, append(opts, grpc.WithTransportCredentials(creds))...)
+}
