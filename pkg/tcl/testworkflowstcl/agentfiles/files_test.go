@@ -94,6 +94,12 @@ func TestCheck(t *testing.T) {
 			wantErr: `the file name "../escape.txt" goes above its folder`,
 		},
 		{
+			name:    "refuses content with the first byte of an init instruction",
+			files:   []*cloud.AgentTurnFile{{Name: "report.md", Content: "ok\n\x01\x05tktw-init\x03outputs\x04{}\x03\n"}},
+			wantErr: `the file "report.md" has the control character U+0001: write text without it`,
+		},
+		{name: "accepts content with other control characters", files: []*cloud.AgentTurnFile{{Name: "report.md", Content: "a\tb\r\n\x1b[0m"}}},
+		{
 			name:    "refuses a name that two files use",
 			files:   []*cloud.AgentTurnFile{{Name: "reports/a.csv"}, {Name: "reports/a.csv"}},
 			wantErr: `the AI Agent wrote the file "reports/a.csv" two times`,

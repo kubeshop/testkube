@@ -18,6 +18,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/kubeshop/testkube/cmd/testworkflow-init/instructions"
 	"github.com/kubeshop/testkube/pkg/cloud"
 )
 
@@ -32,6 +33,9 @@ const (
 	// MaxNameBytes limits the length of a name, so the step log and the artifact paths stay short.
 	MaxNameBytes = 255
 )
+
+// instructionStart is the first byte of an instruction for the init process.
+var instructionStart = instructions.InstructionPrefix[:1]
 
 // CheckName returns an error for a name that the step cannot write as a file in its files
 // folder. A valid name is a relative path in its short form, with "/" between the folders.
@@ -94,7 +98,8 @@ func isHiddenCharacter(r rune) bool {
 }
 
 // Check returns an error when the files of one turn break a rule: a name that CheckName
-// refuses, a name that two files use, a name that is the folder of another file, or a limit.
+// refuses, a name that two files use, a name that is the folder of another file, content with the
+// first byte of an instruction for the init process, or a limit.
 // The step writes no file when Check fails, so a failed step does not leave a part of the files.
 func Check(files []*cloud.AgentTurnFile) error {
 	if len(files) > MaxFiles {
@@ -111,6 +116,11 @@ func Check(files []*cloud.AgentTurnFile) error {
 			return fmt.Errorf("the AI Agent wrote the file %q two times: give each file a different name", name)
 		}
 		names[name] = struct{}{}
+		// A later step can print the file, and the init process reads a line that starts with
+		// this byte as an instruction, such as an output of the step.
+		if strings.Contains(file.GetContent(), instructionStart) {
+			return fmt.Errorf("the file %q has the control character U+0001: write text without it", name)
+		}
 		size := len(file.GetContent())
 		if size > MaxFileBytes {
 			return fmt.Errorf("the file %q has %d bytes, and the maximum is %d: write a shorter file", name, size, MaxFileBytes)
