@@ -25,6 +25,7 @@ import (
 
 	aiv1 "github.com/kubeshop/testkube/api/ai/v1alpha1"
 	insightsv1 "github.com/kubeshop/testkube/api/insights/v1alpha1"
+	qualitygatesv1 "github.com/kubeshop/testkube/api/qualitygates/v1alpha1"
 	gitopssync "github.com/kubeshop/testkube/internal/sync"
 	"github.com/kubeshop/testkube/pkg/capabilities"
 	"github.com/kubeshop/testkube/pkg/controlplane/declarative"
@@ -106,6 +107,9 @@ func controlPlaneResourceSyncReconciler(reader, configMaps client.Reader, store 
 	if err := aiv1.AddToScheme(scheme); err != nil {
 		panic(err)
 	}
+	if err := qualitygatesv1.AddToScheme(scheme); err != nil {
+		panic(err)
+	}
 	list, err := newList(scheme, kind)
 	if err != nil {
 		panic(err)
@@ -167,6 +171,39 @@ func TestSyncedControlPlaneKinds(t *testing.T) {
 		capabilities.CapabilityControlPlaneResourcesAI,
 		capabilities.CapabilityControlPlaneResources,
 	})))
+	assert.Equal(t, []string{"qualitygates"}, resources(SyncedControlPlaneKinds([]capabilities.Capability{
+		capabilities.CapabilityControlPlaneResourcesQualityGates,
+	})))
+}
+
+// A Quality Gate is synced like any Control Plane resource: normalized with the shared rules, so
+// its checks say whether they are required, and sent to the Environment of its namespace.
+func TestControlPlaneResourceSyncReconciler_QualityGate(t *testing.T) {
+	kinds := SyncedControlPlaneKinds([]capabilities.Capability{capabilities.CapabilityControlPlaneResourcesQualityGates})
+	require.Len(t, kinds, 1)
+	scheme := runtime.NewScheme()
+	require.NoError(t, qualitygatesv1.AddToScheme(scheme))
+	gate := &qualitygatesv1.QualityGate{
+		ObjectMeta: metav1.ObjectMeta{Name: "release", Namespace: "testkube"},
+		Spec: qualitygatesv1.QualityGateSpec{
+			Subject: []string{"release"},
+			Checks: []qualitygatesv1.QualityGateCheck{{
+				Name:        "e2e",
+				WorkflowRef: &qualitygatesv1.QualityGateWorkflowRef{Name: "cloud-ui-e2e"},
+			}},
+		},
+	}
+	store := &fakeControlPlaneResourceStore{}
+
+	_, err := controlPlaneResourceSyncReconciler(indexedResources(scheme, gate), nil, store, kinds[0], newPausedResources(), nil).Reconcile(t.Context(), request("release"))
+	require.NoError(t, err)
+
+	sent, ok := store.Sent.(*qualitygatesv1.QualityGate)
+	require.True(t, ok)
+	assert.Equal(t, "QualityGate", sent.Kind)
+	require.Len(t, sent.Spec.Checks, 1)
+	require.NotNil(t, sent.Spec.Checks[0].Required)
+	assert.True(t, *sent.Spec.Checks[0].Required)
 }
 
 func request(name string) reconcile.Request {

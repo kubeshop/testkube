@@ -29,6 +29,7 @@ import (
 
 	aiv1 "github.com/kubeshop/testkube/api/ai/v1alpha1"
 	insightsv1 "github.com/kubeshop/testkube/api/insights/v1alpha1"
+	qualitygatesv1 "github.com/kubeshop/testkube/api/qualitygates/v1alpha1"
 	syncagent "github.com/kubeshop/testkube/internal/sync"
 	"github.com/kubeshop/testkube/pkg/capabilities"
 	"github.com/kubeshop/testkube/pkg/controlplane/declarative"
@@ -59,6 +60,7 @@ var syncedControlPlaneResources = []syncedControlPlaneResource{
 	{resource: aiv1.LLMProviderResource, capability: capabilities.CapabilityControlPlaneResourcesAI},
 	{resource: aiv1.SkillResource, capability: capabilities.CapabilityControlPlaneResourcesSkills},
 	{resource: aiv1.AIAgentResource, capability: capabilities.CapabilityControlPlaneResourcesAI},
+	{resource: qualitygatesv1.QualityGateResource, capability: capabilities.CapabilityControlPlaneResourcesQualityGates},
 }
 
 // SyncedControlPlaneKinds returns the kinds of the declarative registry that a GitOps runner syncs
