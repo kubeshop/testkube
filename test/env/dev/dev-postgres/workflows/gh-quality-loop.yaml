@@ -353,6 +353,27 @@ spec:
       EOF
       EXPECTED_SESSIONS=3 node dist/scripts/verify-status-pushes.js || fail=1
       [ "$fail" = 0 ] || tail -n 100 /data/artifacts/aiservice.log
+
+      # The agent step cases compare exact outputs and files, so a second AI service runs on the stub model.
+      # Skip them for a revision of testkube-cloud-api that does not have the stub model yet.
+      if [ -f dist/scripts/stub-model/index.js ]; then
+        STUB_MODEL_PORT=8091 node dist/scripts/stub-model/index.js > /data/artifacts/stubmodel.log 2>&1 &
+        wait_for http://localhost:8091/
+        PORT=9190 GRPC_PORT=9191 LLM_API_URL=http://localhost:8091/v1 LLM_API_KEY=stub MODEL_NAME=stub-model \
+          node dist/index.js > /data/artifacts/aiservice-stub.log 2>&1 &
+        wait_for http://localhost:9190/
+        step_fail=0
+        while IFS= read -r case; do
+          AI_SERVICE_URL=http://localhost:9190 TEST_CASE_JSON="$case" node dist/scripts/test-runner.js || step_fail=1
+        done <<'EOF'
+      {"id":"agent-step-outputs-files","title":"Agent step gives outputs and files","prompt":"Check the latest executions and report a verdict.","agentStep":{"outputs":{"verdict":{"type":"string","enum":["pass","fail"]},"failures":{"type":"integer"}},"files":true},"expectOutputs":{"verdict":"pass","failures":0},"expectFiles":[{"name":"reports/summary.md","content":"# Summary\n\nAll tests passed.\n"}]}
+      {"id":"agent-step-browser-token","title":"Browser token cannot send agent step settings","caller":"browser","prompt":"Check the latest executions and report a verdict.","agentStep":{"outputs":{"verdict":{"type":"string"}},"files":true},"expectOutputs":{},"expectFiles":[]}
+      {"id":"agent-step-unknown-model","title":"Agent step with an unknown model","prompt":"Check the latest executions.","agentStep":{"model":"unknown-model"},"expectErrorType":"step_settings"}
+      EOF
+        [ "$step_fail" = 0 ] || { fail=1; tail -n 100 /data/artifacts/aiservice-stub.log; }
+      else
+        echo "No stub model in this revision: the agent step cases are skipped"
+      fi
       exit "$fail"
     artifacts:
       workingDir: /data/artifacts
