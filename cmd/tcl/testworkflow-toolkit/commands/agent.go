@@ -10,9 +10,11 @@ package commands
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -32,6 +34,7 @@ import (
 	"github.com/kubeshop/testkube/pkg/expressions"
 	"github.com/kubeshop/testkube/pkg/grpcutils"
 	"github.com/kubeshop/testkube/pkg/tcl/expressionstcl"
+	"github.com/kubeshop/testkube/pkg/tcl/testworkflowstcl/agentoutputs"
 )
 
 // agentSubject names the agent step in an error of its definition.
@@ -49,12 +52,10 @@ const (
 	agentPollFailureLimit = 10
 )
 
-const (
-	agentOutputSession = "session"
-	// agentResponseFile is the file in the step results directory that holds the answer. The
-	// answer is not a step output, because a step output has a size limit and an answer has none.
-	agentResponseFile = "response.md"
-)
+// agentResponseFile is the file in the step results directory that holds the answer. The
+// answer is not a step output, because a step output has a size limit and an answer has none.
+// A later step gets its path from step.<id>.agent.responseFile.
+const agentResponseFile = data.StepAgentResponseName
 
 // instructionStart is the first byte of an instruction for the init process and for the Runner.
 const instructionStart = "\x01"
@@ -99,8 +100,11 @@ func resolveAgentSpec(spec testworkflowsv1.StepAgent, machines ...expressions.Ma
 
 // agentStep runs one turn of an AI Agent and gives its answer to the next steps.
 type agentStep struct {
-	client controlplaneclient.AgentTurnClient
-	out    io.Writer
+	// connect returns the client of the control plane. The step calls it after it writes the
+	// default outputs, so a step that cannot reach the control plane also leaves them.
+	connect func() (controlplaneclient.AgentTurnClient, error)
+	client  controlplaneclient.AgentTurnClient
+	out     io.Writer
 	// requestID identifies this attempt of the step. Each start call of the process sends it, so
 	// a retry of the call returns the turn that the first call started.
 	requestID string
@@ -110,22 +114,79 @@ type agentStep struct {
 	// resultsDir is the results directory of the step. It is empty when the step has no ID.
 	resultsDir   string
 	pollInterval time.Duration
+	// lastText is the last text of the AI Agent that the step printed.
+	lastText string
+	// toolOutputs is whether the control plane gives the AI Agent a tool for the declared
+	// outputs. Without it the prompt asks for them as a block in the answer.
+	toolOutputs bool
 }
 
-// run starts the turn and follows it to its end. It returns an error for each end that is not a
-// completed turn.
+// run runs the turn and gives the declared outputs a value. When the turn gives no valid
+// outputs, each output that has a default takes it, so a later condition reads a known value.
 func (s *agentStep) run(ctx context.Context, spec testworkflowsv1.StepAgent) error {
+	if err := s.runTurn(ctx, spec); err != nil {
+		return s.failWithDefaults(spec.Outputs, err)
+	}
+	return nil
+}
+
+// failWithDefaults writes the default of each output after the step failed, and returns the
+// failure.
+func (s *agentStep) failWithDefaults(schemas map[string]testworkflowsv1.ParameterSchema, err error) error {
+	defaults := agentOutputDefaults(schemas)
+	if writeErr := s.writeOutputs(defaults); writeErr != nil {
+		s.printf("warn: cannot write the default outputs: %s\n", writeErr.Error())
+	} else if len(defaults) > 0 {
+		// A default here is not a value from the AI Agent, and a later step acts on it. The
+		// log says so, because the value looks the same as a real one in an expression.
+		names := make([]string, 0, len(defaults))
+		for _, name := range agentoutputs.Names(schemas) {
+			if value, ok := defaults[name]; ok {
+				names = append(names, name+"="+value)
+			}
+		}
+		s.printf("warn: the step failed (%s), so it uses the defaults of its outputs: %s\n", err.Error(), strings.Join(names, ", "))
+	}
+	return err
+}
+
+// runTurn starts the turn and follows it to its end. It returns an error for each end that is
+// not a completed turn with valid outputs.
+func (s *agentStep) runTurn(ctx context.Context, spec testworkflowsv1.StepAgent) error {
 	// The answer is a file in the results directory. The processor gives each step an ID. A turn
 	// costs time and tokens, so the step starts no turn when it has no place for the answer.
 	if s.resultsDir == "" {
 		return &DefinitionError{Subject: agentSubject, Err: errors.New("the step has no results directory for the answer, because it has no id. Set an id on the step")}
 	}
+	if err := s.removeTurnFiles(); err != nil {
+		return err
+	}
+	// The init process kills the step at its timeout, and a killed step writes nothing more. A
+	// condition on an output that does not exist aborts the execution. So the step writes the
+	// defaults before the turn, and the values of the AI Agent replace them at the end.
+	if err := s.writeOutputs(agentOutputDefaults(spec.Outputs)); err != nil {
+		return err
+	}
+	schema, err := agentoutputs.SchemaJSON(spec.Outputs)
+	if err != nil {
+		return &DefinitionError{Subject: agentSubject, Err: err}
+	}
+	prompt := spec.Prompt
+	if !s.toolOutputs {
+		prompt += agentOutputsContract(spec.Outputs)
+	}
+	client, err := s.connect()
+	if err != nil {
+		return fmt.Errorf("cannot reach the control plane: %w", err)
+	}
+	s.client = client
 	turn, err := s.call(ctx, func(ctx context.Context) (*cloud.AgentTurn, error) {
 		return s.client.StartAgentTurn(ctx, &cloud.StartAgentTurnRequest{
-			RequestId: s.requestID,
-			StepRef:   s.stepRef,
-			AgentName: spec.Name,
-			Prompt:    spec.Prompt,
+			RequestId:     s.requestID,
+			StepRef:       s.stepRef,
+			AgentName:     spec.Name,
+			Prompt:        prompt,
+			OutputsSchema: schema,
 		})
 	})
 	if err != nil {
@@ -134,20 +195,20 @@ func (s *agentStep) run(ctx context.Context, spec testworkflowsv1.StepAgent) err
 	turnID := turn.GetId()
 	s.printf("AI Agent %q started. Session: %s\n", spec.Name, plainText(turn.GetSessionId()))
 
-	sessionWritten := false
+	infoWritten := false
 	for {
 		s.printEvents(turn.GetEvents())
 		// A turn that fails later still has a session, and a person finds the cause there.
-		if session := plainText(turn.GetSessionId()); session != "" && !sessionWritten {
-			if err := writeStepFile(filepath.Join(s.outputsDir, agentOutputSession), session); err != nil {
-				return fmt.Errorf("cannot write the %q output: %w", agentOutputSession, err)
+		if session := plainText(turn.GetSessionId()); session != "" && !infoWritten {
+			if err := s.writeInfo(map[string]string{data.StepAgentSession: session, data.StepAgentName: spec.Name}); err != nil {
+				return err
 			}
-			sessionWritten = true
+			infoWritten = true
 		}
 
 		switch turn.GetState() {
 		case cloud.AgentTurnState_AGENT_TURN_STATE_COMPLETED:
-			return s.writeAnswer(turn)
+			return s.writeAnswer(turn, spec.Outputs)
 		case cloud.AgentTurnState_AGENT_TURN_STATE_FAILED:
 			return fmt.Errorf("the AI Agent failed: %s", plainText(turn.GetMessage()))
 		case cloud.AgentTurnState_AGENT_TURN_STATE_CANCELED:
@@ -228,19 +289,81 @@ func (s *agentStep) printEvents(events []*cloud.AgentTurnEvent) {
 			}
 			s.printf("%s\n", line)
 		default:
-			if text != "" {
-				s.printf("%s\n", text)
-			}
+			s.printText(text)
 		}
 	}
 }
 
-func (s *agentStep) writeAnswer(turn *cloud.AgentTurn) error {
-	path := filepath.Join(s.resultsDir, agentResponseFile)
-	if err := writeStepFile(path, plainText(turn.GetAnswer())); err != nil {
-		return fmt.Errorf("cannot write the answer of the AI Agent: %w", err)
+// printText prints a text of the AI Agent and keeps it, so the step does not print the answer
+// a second time.
+func (s *agentStep) printText(text string) {
+	if text = strings.TrimSpace(text); text != "" {
+		s.printf("%s\n", text)
+		s.lastText = text
 	}
-	s.printf("The answer is in %s\n", path)
+}
+
+// writeAnswer writes the file with the answer, and then the declared outputs. The file comes
+// first, so a person reads the answer also when its outputs are not valid.
+func (s *agentStep) writeAnswer(turn *cloud.AgentTurn, outputs map[string]testworkflowsv1.ParameterSchema) error {
+	answer := plainText(turn.GetAnswer())
+	trimmed := strings.TrimSpace(answer)
+	// A turn can end on the outputs tool with no text. It then has no answer file, so
+	// step.<id>.agent.responseFile has no value, and a later step does not read an empty file.
+	if trimmed != "" {
+		if err := writeStepFile(filepath.Join(s.resultsDir, agentResponseFile), answer); err != nil {
+			return fmt.Errorf("cannot write the answer of the AI Agent: %w", err)
+		}
+	}
+	// The log shows what the AI Agent returned. The answer is the last text of the turn, so the
+	// events print it, but a turn whose events the control plane cannot read has only the answer.
+	if trimmed != s.lastText {
+		s.printText(trimmed)
+	}
+	if len(outputs) == 0 {
+		return nil
+	}
+	fields, err := agentOutputFields(s.toolOutputs, turn.GetOutputs(), answer)
+	var values map[string]string
+	if err == nil {
+		values, err = resolveAgentOutputs(outputs, fields)
+	}
+	if err != nil {
+		return fmt.Errorf("the answer of the AI Agent does not give the outputs of the step: %w", err)
+	}
+	return s.writeOutputs(values)
+}
+
+// removeTurnFiles removes the answer and the data of the turn of an earlier attempt. A retry of
+// the step uses the same results directory, and the init process clears only the step outputs.
+// Without this, a later step reads the answer or the session of the attempt that failed.
+func (s *agentStep) removeTurnFiles() error {
+	for _, name := range []string{agentResponseFile, data.StepAgentFile} {
+		if err := os.Remove(filepath.Join(s.resultsDir, name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("cannot remove the %s file of an earlier attempt: %w", name, err)
+		}
+	}
+	return nil
+}
+
+// writeInfo writes the file that the init process reads for step.<id>.agent.<key>.
+func (s *agentStep) writeInfo(info map[string]string) error {
+	content, err := json.Marshal(info)
+	if err != nil {
+		return fmt.Errorf("cannot encode the data of the turn: %w", err)
+	}
+	if err := writeStepFile(filepath.Join(s.resultsDir, data.StepAgentFile), string(content)); err != nil {
+		return fmt.Errorf("cannot write the data of the turn: %w", err)
+	}
+	return nil
+}
+
+func (s *agentStep) writeOutputs(values map[string]string) error {
+	for name, value := range values {
+		if err := writeStepFile(filepath.Join(s.outputsDir, name), value); err != nil {
+			return fmt.Errorf("cannot write the %q output: %w", name, err)
+		}
+	}
 	return nil
 }
 
@@ -273,36 +396,38 @@ func NewAgentCmd() *cobra.Command {
 				toolkitcommon.Fail(&DefinitionError{Subject: agentSubject, Err: err})
 			}
 
+			if err := agentoutputs.CheckSchemas(spec.Outputs); err != nil {
+				toolkitcommon.Fail(&DefinitionError{Subject: agentSubject, Err: err})
+			}
+
 			if err := agentCapabilityError(env.GetCapabilities()); err != nil {
 				toolkitcommon.Fail(err)
 			}
 
 			machine := agentMachine(data.ExecutionDataMachine())
-			spec, err := resolveAgentSpec(spec, machine)
-			if err != nil {
-				toolkitcommon.Fail(err)
-			}
-
-			client, err := env.Cloud()
-			if err != nil {
-				toolkitcommon.Fail(fmt.Errorf("cannot reach the control plane: %w", err))
-			}
-
 			// The expression has no value for a step with no ID.
 			resultsDir, _ := expressions.EvalExpression("step.results", machine)
 			step := &agentStep{
-				client:       client,
+				connect: func() (controlplaneclient.AgentTurnClient, error) {
+					return env.Cloud()
+				},
 				out:          os.Stdout,
 				requestID:    uuid.NewString(),
 				stepRef:      config.Ref(),
 				outputsDir:   data.GetOutputsDir(),
 				pollInterval: agentPollInterval,
+				toolOutputs:  capabilities.Enabled(env.GetCapabilities(), capabilities.CapabilityAgentStepOutputs),
 			}
 			if resultsDir != nil {
 				step.resultsDir, _ = resultsDir.StringValue()
 			}
 
-			if err := step.run(cmd.Context(), spec); err != nil {
+			// The defaults are literals, so the step writes them also when its spec does not resolve.
+			resolved, err := resolveAgentSpec(spec, machine)
+			if err != nil {
+				toolkitcommon.Fail(step.failWithDefaults(spec.Outputs, err))
+			}
+			if err := step.run(cmd.Context(), resolved); err != nil {
 				toolkitcommon.Fail(err)
 			}
 		},

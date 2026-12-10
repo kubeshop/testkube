@@ -20,6 +20,7 @@ import (
 	"github.com/kubeshop/testkube/internal/common"
 	"github.com/kubeshop/testkube/pkg/expressions"
 	"github.com/kubeshop/testkube/pkg/tcl/expressionstcl"
+	"github.com/kubeshop/testkube/pkg/tcl/testworkflowstcl/agentoutputs"
 	"github.com/kubeshop/testkube/pkg/testworkflows/testworkflowprocessor"
 	"github.com/kubeshop/testkube/pkg/testworkflows/testworkflowprocessor/constants"
 	"github.com/kubeshop/testkube/pkg/testworkflows/testworkflowprocessor/stage"
@@ -120,6 +121,9 @@ func ProcessAgent(_ testworkflowprocessor.InternalProcessor, layer testworkflowp
 	if !expressions.IsTemplateStringWithoutExpressions(step.Agent.Name) {
 		return nil, errors.Errorf("agent: name %q: the name of the AI Agent accepts a literal or a config value only", step.Agent.Name)
 	}
+	if err := agentoutputs.CheckSchemas(step.Agent.Outputs); err != nil {
+		return nil, errors.Wrap(err, "agent: outputs")
+	}
 	if before := operationsBeforeAgent(step); len(before) > 0 {
 		return nil, errors.Errorf("agent: an agent step runs only the AI Agent. Move %s to an earlier step", strings.Join(before, ", "))
 	}
@@ -151,7 +155,7 @@ func ProcessAgent(_ testworkflowprocessor.InternalProcessor, layer testworkflowp
 
 // operationsBeforeAgent lists the operations of the step that make a stage before the agent
 // stage. The processor gives the ID of a step to its first stage only. The init process collects
-// the outputs of the stage with the ID, so with one of these operations it loses the session output.
+// the outputs of the stage with the ID, so with one of these operations it loses the declared outputs.
 func operationsBeforeAgent(step testworkflowsv1.Step) []string {
 	var before []string
 	if step.Delay != "" {
