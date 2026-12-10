@@ -58,6 +58,8 @@ func TestCheckValue(t *testing.T) {
 		{name: "refuses a hexadecimal integer", schema: numberSchema(integer, testworkflowsv1.ParameterNumberSchema{}), text: "0x1p4", wantErr: `the value "0x1p4" is not an integer`},
 		{name: "refuses an integer with an underscore", schema: numberSchema(integer, testworkflowsv1.ParameterNumberSchema{}), text: "1_0", wantErr: `the value "1_0" is not an integer`},
 		{name: "publishes a number in its short form", schema: numberSchema(number, testworkflowsv1.ParameterNumberSchema{}), text: "+0.50", want: "0.5"},
+		{name: "publishes a large number with no exponent", schema: numberSchema(number, testworkflowsv1.ParameterNumberSchema{}), text: "1e6", want: "1000000"},
+		{name: "publishes a small number with no exponent", schema: numberSchema(number, testworkflowsv1.ParameterNumberSchema{}), text: "0.00001", want: "0.00001"},
 		{name: "refuses a hexadecimal number", schema: numberSchema(number, testworkflowsv1.ParameterNumberSchema{}), text: "0x1p4", wantErr: `the value "0x1p4" is not a number`},
 		{name: "refuses a number above the float64 range", schema: numberSchema(number, testworkflowsv1.ParameterNumberSchema{}), text: "1e400", wantErr: `the value "1e400" is not a number`},
 		{name: "refuses a value below the minimum", schema: numberSchema(integer, testworkflowsv1.ParameterNumberSchema{Minimum: int64Ptr(0)}), text: "-1", wantErr: "the value -1 is below the minimum 0"},
@@ -74,6 +76,8 @@ func TestCheckValue(t *testing.T) {
 		{name: "counts characters and not bytes for the minimum length", schema: stringSchema(testworkflowsv1.ParameterStringSchema{MinLength: int64Ptr(2)}), text: "éé", want: "éé"},
 		{name: "refuses a string above the maximum length", schema: stringSchema(testworkflowsv1.ParameterStringSchema{MaxLength: int64Ptr(3)}), text: "long", wantErr: "the value has 4 characters, and the maximum is 3"},
 		{name: "refuses a string that does not match the pattern", schema: stringSchema(testworkflowsv1.ParameterStringSchema{Pattern: "^shop-[a-z]+$"}), text: "rm -rf", wantErr: `the value "rm -rf" does not match the pattern ^shop-[a-z]+$`},
+		{name: "refuses a value that has more text than an unanchored pattern matches", schema: stringSchema(testworkflowsv1.ParameterStringSchema{Pattern: "go|no-go"}), text: "no-go; rm -rf /", wantErr: `the value "no-go; rm -rf /" does not match the pattern go|no-go`},
+		{name: "accepts each alternative of an unanchored pattern", schema: stringSchema(testworkflowsv1.ParameterStringSchema{Pattern: "go|no-go"}), text: "no-go", want: "no-go"},
 		{name: "accepts a string that matches the pattern", schema: stringSchema(testworkflowsv1.ParameterStringSchema{Pattern: "^shop-[a-z]+$"}), text: "shop-cart", want: "shop-cart"},
 	}
 	for _, tt := range tests {

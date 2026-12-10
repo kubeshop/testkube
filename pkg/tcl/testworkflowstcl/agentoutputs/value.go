@@ -51,7 +51,8 @@ func CheckValue(schema testworkflowsv1.ParameterSchema, text string) (string, er
 		if err := checkNumber(schema.ParameterNumberSchema, number); err != nil {
 			return "", err
 		}
-		text = strconv.FormatFloat(number, 'g', -1, 64)
+		// A later step compares the text, so 1000000 must not publish as 1e+06.
+		text = strconv.FormatFloat(number, 'f', -1, 64)
 	default:
 		if err := checkString(schema.ParameterStringSchema, text); err != nil {
 			return "", err
@@ -138,7 +139,7 @@ func checkString(schema testworkflowsv1.ParameterStringSchema, text string) erro
 		return fmt.Errorf("the value has %d characters, and the maximum is %d", length, *schema.MaxLength)
 	}
 	if schema.Pattern != "" {
-		pattern, err := regexp.Compile(schema.Pattern)
+		pattern, err := compilePattern(schema.Pattern)
 		if err != nil {
 			return fmt.Errorf("the pattern is not a regular expression: %w", err)
 		}
@@ -147,6 +148,12 @@ func checkString(schema testworkflowsv1.ParameterStringSchema, text string) erro
 		}
 	}
 	return nil
+}
+
+// compilePattern compiles a pattern that must match the whole value. A pattern such as go|no-go
+// would otherwise accept a value with more text, and a later step can give that text to a shell.
+func compilePattern(pattern string) (*regexp.Regexp, error) {
+	return regexp.Compile("^(?:" + pattern + ")$")
 }
 
 func checkNumber(schema testworkflowsv1.ParameterNumberSchema, number float64) error {
