@@ -154,3 +154,35 @@ func TestNormalize_QualityGatePassIsNotRun(t *testing.T) {
 	})
 	assert.NoError(t, Normalize(gate))
 }
+
+// eval, map and filter compile a string when they run: what it reads is checked as the rest of the
+// pass is, and a string built at run time, which cannot be checked, is refused.
+func TestNormalize_QualityGatePassReadsInStrings(t *testing.T) {
+	cases := map[string]string{
+		`eval("secrets.token != ''")`:                                  `reads "secrets"`,
+		`len(map(list(1), "env.FOO")) > 0`:                             `reads "env"`,
+		`len(filter(executions, "_.value.passed && config.x")) > 0`:    `reads "config"`,
+		`eval("secrets." + "token")`:                                   "fixed string",
+		`len(map(executions, "_.value.status")) > 0`:                   "",
+		`len(filter(executions, "_.value.passed")) == len(executions)`: "",
+		`len(executions.*.status) > 0`:                                 "",
+	}
+	for pass, want := range cases {
+		t.Run(pass, func(t *testing.T) {
+			gate := newQualityGate("release", qualitygatesv1.QualityGateSpec{
+				Checks: []qualitygatesv1.QualityGateCheck{{
+					Name:        "unit",
+					WorkflowRef: &qualitygatesv1.QualityGateWorkflowRef{Selector: &qualitygatesv1.QualityGateLabelSelector{MatchLabels: map[string]string{"suite": "unit"}}},
+					Pass:        pass,
+				}},
+			})
+			err := Normalize(gate)
+			if want == "" {
+				assert.NoError(t, err)
+				return
+			}
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), want)
+		})
+	}
+}

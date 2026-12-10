@@ -183,8 +183,14 @@ func validateQualityGatePass(check *qualitygatesv1.QualityGateCheck, path *field
 	if err != nil {
 		return field.ErrorList{field.Invalid(path, check.Pass, "not a valid expression: "+err.Error()+"; write a bare expression without {{ }}, such as execution.status == \"passed\"")}
 	}
+	// Reads, not Accessors: eval, map, filter and wildcards compile a string when they run, and
+	// what that string reads is hidden from Accessors, so eval("secrets.token != ''") would pass.
+	reads, err := expressions.Reads(expr)
+	if err != nil {
+		return field.ErrorList{field.Invalid(path, check.Pass, err.Error())}
+	}
 	var errs field.ErrorList
-	for _, accessor := range sortedKeys(expr.Accessors()) {
+	for _, accessor := range sortedKeys(reads) {
 		root, _, _ := strings.Cut(accessor, ".")
 		switch root {
 		case passExecutions:

@@ -13,6 +13,10 @@
 // Compile resolves what it can, so it runs every function whose arguments are constant: checking
 // an expression with it can take any amount of time and memory (len(range(1000000000000)) asks
 // for terabytes). Parse builds the same tree without calling anything, so a check of an expression
-// someone else wrote, such as the pass of a Quality Gate check, uses Parse and reads its
-// Accessors and Functions.
+// someone else wrote, such as the pass of a Quality Gate check, uses Parse.
+//
+// Such a check asks Reads, not Accessors, which variables the expression reads. eval, map, filter
+// and wildcards (a.*.b is _wc(a, "_.value.b")) compile a string argument when they run, and
+// Accessors sees only the string: eval("secrets.token") reads secrets unseen. Reads parses those
+// strings too, and refuses one built at run time, which no check can read.
 package expressions
