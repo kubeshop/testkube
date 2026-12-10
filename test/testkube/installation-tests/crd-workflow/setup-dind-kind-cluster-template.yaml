@@ -34,14 +34,25 @@ spec:
         requests:
           cpu: 2
           memory: 4Gi
-      # Service pods do not inherit the spot toleration the main pod gets, so without this
-      # dind can only land on the on-demand pool and times out when that pool is full.
+      # The agent globalTemplate (spot toleration + preferred spot affinity) applies only to
+      # the workflow's main pod; service pods are built separately by the toolkit and do not
+      # get it. Without this, dind can only land on the on-demand pool and times out when that
+      # pool is full.
       pod:
         tolerations:
         - key: cloud.google.com/gke-spot
           operator: Equal
           value: "true"
           effect: NoSchedule
+        affinity:
+          nodeAffinity:
+            preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              preference:
+                matchExpressions:
+                - key: cloud.google.com/gke-spot
+                  operator: In
+                  values: ["true"]
   steps:
   - container:
       env:
