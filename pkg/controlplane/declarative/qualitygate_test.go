@@ -1,0 +1,139 @@
+package declarative
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/utils/ptr"
+
+	commonv1 "github.com/kubeshop/testkube/api/common/v1"
+	qualitygatesv1 "github.com/kubeshop/testkube/api/qualitygates/v1alpha1"
+)
+
+func newQualityGate(name string, spec qualitygatesv1.QualityGateSpec) *qualitygatesv1.QualityGate {
+	return &qualitygatesv1.QualityGate{ObjectMeta: metav1.ObjectMeta{Name: name}, Spec: spec}
+}
+
+func workflowCheck(name, workflow string) qualitygatesv1.QualityGateCheck {
+	return qualitygatesv1.QualityGateCheck{Name: name, WorkflowRef: &qualitygatesv1.QualityGateWorkflowRef{Name: workflow}}
+}
+
+func TestQualityGateKind(t *testing.T) {
+	kind, ok := LookupName("qualitygates")
+	require.True(t, ok)
+	assert.Equal(t, qualitygatesv1.QualityGateKind, kind.Kind)
+	assert.Equal(t, qualitygatesv1.QualityGateResource, kind.Resource)
+	assert.Equal(t, ScopeEnvironment, kind.Scope)
+	looked, err := LookupKind("qualitygates.testkube.io/v1alpha1", "QualityGate")
+	require.NoError(t, err)
+	assert.Equal(t, kind.Resource, looked.Resource)
+
+	g := newQualityGate("release", qualitygatesv1.QualityGateSpec{Checks: []qualitygatesv1.QualityGateCheck{workflowCheck("e2e", "cloud-ui-e2e")}})
+	g.Status = commonv1.ControlPlaneResourceStatus{ID: "abc"}
+	g.ResourceVersion = "3"
+	prepared, err := PrepareForApply(g)
+	require.NoError(t, err)
+	assert.Empty(t, prepared.(*qualitygatesv1.QualityGate).Status)
+	assert.Empty(t, prepared.GetResourceVersion())
+	assert.Equal(t, "abc", StatusOf(g).ID)
+
+	payload, err := ApplyPayload(g)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"apiVersion":"qualitygates.testkube.io/v1alpha1","kind":"QualityGate","metadata":{"name":"release"},"spec":{"checks":[{"name":"e2e","workflowRef":{"name":"cloud-ui-e2e"}}]}}`, string(payload))
+}
+
+// A gate is normalized to what the Control Plane exports, so an export applies
+// without a diff: every check says whether it is required, and an empty
+// subject, where, decisions, inputs or approvers list is left out.
+func TestNormalize_QualityGateDefaults(t *testing.T) {
+	manual := qualitygatesv1.QualityGateCheck{
+		Name:     "signoff",
+		Required: ptr.To(false),
+		Manual: &qualitygatesv1.QualityGateManualCheck{
+			Inputs:    map[string]qualitygatesv1.QualityGateManualInput{},
+			Approvers: []qualitygatesv1.QualityGateCollaborator{},
+		},
+	}
+	g := newQualityGate("release", qualitygatesv1.QualityGateSpec{
+		Subject:   []string{},
+		Where:     &qualitygatesv1.QualityGateWhere{Tags: map[string]string{}},
+		Checks:    []qualitygatesv1.QualityGateCheck{workflowCheck("e2e", "cloud-ui-e2e"), manual},
+		Decisions: &qualitygatesv1.QualityGateDecisions{},
+	})
+	require.NoError(t, Normalize(g))
+
+	assert.Nil(t, g.Spec.Subject)
+	assert.Nil(t, g.Spec.Where)
+	assert.Nil(t, g.Spec.Decisions)
+	assert.Equal(t, ptr.To(true), g.Spec.Checks[0].Required, "a check is required unless it says otherwise")
+	assert.Equal(t, ptr.To(false), g.Spec.Checks[1].Required)
+	assert.Nil(t, g.Spec.Checks[1].Manual.Inputs)
+	assert.Nil(t, g.Spec.Checks[1].Manual.Approvers)
+}
+
+// Checks keep their order, which is the order the dashboard shows them in.
+func TestNormalize_QualityGateKeepsCheckOrder(t *testing.T) {
+	g := newQualityGate("release", qualitygatesv1.QualityGateSpec{Checks: []qualitygatesv1.QualityGateCheck{
+		workflowCheck("zeta", "z"), workflowCheck("alpha", "a"),
+	}})
+	require.NoError(t, Normalize(g))
+	assert.Equal(t, "zeta", g.Spec.Checks[0].Name)
+	assert.Equal(t, "alpha", g.Spec.Checks[1].Name)
+}
+
+func TestNormalize_QualityGateLimits(t *testing.T) {
+	cases := map[string]struct {
+		spec qualitygatesv1.QualityGateSpec
+		name string
+		want string
+	}{
+		"name too long": {
+			name: strings.Repeat("a", 64),
+			spec: qualitygatesv1.QualityGateSpec{Checks: []qualitygatesv1.QualityGateCheck{workflowCheck("e2e", "e2e")}},
+			want: "metadata.name: Too long",
+		},
+		"no checks": {
+			spec: qualitygatesv1.QualityGateSpec{},
+			want: "spec.checks: Required value",
+		},
+		"too many subject keys": {
+			spec: qualitygatesv1.QualityGateSpec{
+				Subject: []string{"a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k"},
+				Checks:  []qualitygatesv1.QualityGateCheck{workflowCheck("e2e", "e2e")},
+			},
+			want: "spec.subject: Too many: 11",
+		},
+		"pass too long": {
+			spec: qualitygatesv1.QualityGateSpec{Checks: []qualitygatesv1.QualityGateCheck{{
+				Name:        "e2e",
+				WorkflowRef: &qualitygatesv1.QualityGateWorkflowRef{Name: "e2e"},
+				Pass:        strings.Repeat("1", 1001),
+			}}},
+			want: "spec.checks[0].pass: Too long",
+		},
+		"both name and selector": {
+			spec: qualitygatesv1.QualityGateSpec{Checks: []qualitygatesv1.QualityGateCheck{{
+				Name: "e2e",
+				WorkflowRef: &qualitygatesv1.QualityGateWorkflowRef{
+					Name:     "e2e",
+					Selector: &qualitygatesv1.QualityGateLabelSelector{MatchLabels: map[string]string{"a": "b"}},
+				},
+			}}},
+			want: "spec.checks[0].workflowRef.selector: Forbidden: set only one of name and selector",
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			gateName := tc.name
+			if gateName == "" {
+				gateName = "release"
+			}
+			err := Normalize(newQualityGate(gateName, tc.spec))
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tc.want)
+		})
+	}
+}

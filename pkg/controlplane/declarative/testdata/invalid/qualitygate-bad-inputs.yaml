@@ -1,0 +1,23 @@
+apiVersion: qualitygates.testkube.io/v1alpha1
+kind: QualityGate
+metadata:
+  name: bad-inputs
+spec:
+  checks:
+    - name: signoff
+      manual:
+        inputs:
+          1st:
+            description: Starts with a digit.
+          count:
+            type: integer
+            default: many
+          flag:
+            type: boolean
+            enum: ["true"]
+            minimum: 1
+          level:
+            pattern: ^[a-z]{2,}$
+            enum: [high, x]
+          size:
+            type: float

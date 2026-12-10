@@ -1,0 +1,50 @@
+# A gate judged per release, with every kind of check and who may override it.
+apiVersion: qualitygates.testkube.io/v1alpha1
+kind: QualityGate
+metadata:
+  name: release
+spec:
+  description: Everything a release needs before it ships.
+  subject: [release]
+  where:
+    tags:
+      branch: main
+  checks:
+    - name: coverage
+      workflowRef:
+        name: unit-tests
+      pass: execution.outputs.coverage >= 80
+    - name: e2e
+      workflowRef:
+        selector:
+          matchLabels:
+            gate-group: e2e
+      pass: len(executions) > 0
+    - name: perf
+      required: false
+      workflowRef:
+        name: k6-load
+    - name: release-signoff
+      manual:
+        prompt: Release owner sign-off
+        inputs:
+          changelogUrl:
+            description: URL of the release changelog
+            pattern: ^https://
+          risk:
+            enum: [low, medium, high]
+            default: low
+          approvals:
+            type: integer
+            minimum: 1
+            maximum: 5
+        approvers:
+          - kind: user
+            email: penn@example.com
+  decisions:
+    waive:
+      - kind: user
+        email: penn@example.com
+    hold:
+      - kind: user
+        email: lee@example.com
