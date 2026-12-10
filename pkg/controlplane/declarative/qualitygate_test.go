@@ -163,7 +163,7 @@ func TestNormalize_QualityGatePassReadsInStrings(t *testing.T) {
 		`len(map(list(1), "env.FOO")) > 0`:                             `reads "env"`,
 		`len(filter(executions, "_.value.passed && config.x")) > 0`:    `reads "config"`,
 		`eval("secrets." + "token")`:                                   "fixed string",
-		`len(map(executions, "_.value.status")) > 0`:                   "",
+		`len(map(executions, "_.value.status")) > 0`:                   "map() is not one of",
 		`len(filter(executions, "_.value.passed")) == len(executions)`: "",
 		`len(executions.*.status) > 0`:                                 "",
 		// The check uses a selector, so it may not read execution, which the spread would hide.
@@ -231,12 +231,12 @@ func TestNormalize_QualityGateIntegerBeyondFloatPrecision(t *testing.T) {
 // unbounded memory or time when the Control Plane evaluates the gate, inside an eval string too.
 func TestNormalize_QualityGatePassFunctions(t *testing.T) {
 	cases := map[string]string{
-		`len(range(1000000000000)) > 0 && execution.status == "passed"`:     "range() is not one of",
-		`eval("len(range(1000000000000)) > 0")`:                             "range() is not one of",
-		`len(jq(execution, "[range(1000000000000)]")) > 0`:                  "jq() is not one of",
-		`relpath("a") == "a"`:                                               "relpath() is not one of",
-		`len(map(executions, "string(_.value.status)")) == len(executions)`: "",
-		`execution.status == "passed" && float(execution.outputs.x) > 0.5`:  "",
+		`len(range(1000000000000)) > 0 && execution.status == "passed"`:                    "range() is not one of",
+		`eval("len(range(1000000000000)) > 0")`:                                            "range() is not one of",
+		`len(jq(execution, "[range(1000000000000)]")) > 0`:                                 "jq() is not one of",
+		`relpath("a") == "a"`:                                                              "relpath() is not one of",
+		`len(filter(executions, "string(_.value.status) == 'passed'")) == len(executions)`: "",
+		`execution.status == "passed" && float(execution.outputs.x) > 0.5`:                 "",
 	}
 	for pass, want := range cases {
 		t.Run(pass, func(t *testing.T) {
@@ -263,5 +263,51 @@ func TestNormalize_QualityGatePassFunctions(t *testing.T) {
 func TestQualityGatePassFunctionsExist(t *testing.T) {
 	for _, fn := range qualityGatePassFunctions {
 		assert.True(t, expressions.IsStdFunction(fn), fn)
+	}
+}
+
+// A pass stays in the subset whose values never grow past a small multiple of what it reads,
+// because the Control Plane runs it on every evaluation: no function that escapes, repeats or
+// makes values (tojson, map, split, join), filter reading only its item without going through a
+// list again, _wc given only a path, and a bounded number of +.
+func TestNormalize_QualityGatePassDoesNotExpand(t *testing.T) {
+	nested := `"\""`
+	for range 32 {
+		nested = "tojson(" + nested + ")"
+	}
+	cases := map[string]string{
+		"len(" + nested + ") > 0": "tojson() is not one of",
+		`len(map(map(list("a"), "_.value + _.value"), "_.value + _.value")) > 0`: "map() is not one of",
+		`len(join(split(execution.name, ""), "xxxxxxxx")) > 0`:                   "split() is not one of",
+		`eval("true")`: "eval() is not one of",
+		`len(filter(executions, "_.value.status == execution.status")) > 0`:           "may read only its item",
+		`len(filter(executions, "len(filter(_.value.steps, '_.value.ok')) > 0")) > 0`: "goes through a list again",
+		`len(filter(executions, "len(_.value.steps.*.ok) > 0")) > 0`:                  "goes through a list again",
+		`len(_wc(executions, "_.value.name + _.value.name")) > 0`:                     "_wc() takes only a path",
+		strings.Repeat(`execution.name + `, 17) + `"" != ""`:                          "writes + 17 times",
+		// Inside the subset.
+		strings.Repeat(`execution.name + `, 16) + `"" != ""`:                                       "",
+		`len(filter(executions, "_.value.status == 'passed' && _.value.name != ''")) > 0`:          "",
+		`string(execution.status) == "passed" && hash(execution.name) != "" && trim(" a ") == "a"`: "",
+		`at(executions, 0).status == "passed" && any(execution.status, "x") == "passed"`:           "",
+		`len(executions.*.status) == int(floor(1.5))`:                                              "",
+	}
+	for pass, want := range cases {
+		t.Run(pass, func(t *testing.T) {
+			gate := newQualityGate("release", qualitygatesv1.QualityGateSpec{
+				Checks: []qualitygatesv1.QualityGateCheck{{
+					Name:        "unit",
+					WorkflowRef: &qualitygatesv1.QualityGateWorkflowRef{Name: "unit-tests"},
+					Pass:        pass,
+				}},
+			})
+			err := Normalize(gate)
+			if want == "" {
+				assert.NoError(t, err)
+				return
+			}
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), want)
+		})
 	}
 }

@@ -21,6 +21,9 @@
 // string: eval("secrets.token") reads secrets unseen, and eval("range(1000000000000)") calls range
 // unseen. Uses parses those strings too, and refuses one built at run time or put in place by a
 // spread, which no check can read. Parse bounds only the check: running the expression later costs
-// what its functions cost, so a caller that runs untrusted expressions also limits the functions
-// they may call (range and jq can be made to run without bound).
+// what it computes, and the evaluator sets no limit on that. Limiting the functions by name is not
+// enough: range and jq make values from a number, but nesting tojson, map or string + also
+// multiplies size. A caller that runs untrusted expressions keeps them to a subset whose values
+// cannot grow, using what Uses returns: the calls, the count of each operator, and each compiled
+// string with its own usage (the Quality Gate pass in pkg/controlplane/declarative is one).
 package expressions

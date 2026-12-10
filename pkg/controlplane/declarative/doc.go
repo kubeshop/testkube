@@ -177,11 +177,15 @@
 // with expressions.Uses, which also reads the strings eval, map, filter and
 // wildcards compile when they run, and refuses one built at run time: the
 // evaluator binds only those two variables today, and the check keeps it so if
-// it ever binds more. It may call only the functions IsQualityGatePassFunction
-// allows: the standard library less range, jq and the file path helpers,
-// because the Control Plane runs the pass on every evaluation and range or jq
-// can make a short pass ask for unbounded memory or time there. The Control
-// Plane checks the same list again before it runs a stored pass. Normalize writes
+// it ever binds more. Because the Control Plane runs the pass on every
+// evaluation, a pass is the subset of expressions whose values never grow past
+// a small multiple of the Executions it reads (QualityGatePassProblems): only
+// functions that give at most what they are given (len, int, float, bool,
+// string, floor, ceil, round, hash, at, trim, any, date, filter and
+// wildcards), a filter that reads only its item and does not go through a list
+// again, and at most 16 +. tojson, map, split, join, eval, range and jq are out:
+// each can make a short pass ask for gigabytes or more. The Control Plane
+// checks a stored pass with the same function before it runs it. Normalize writes
 // required: true on a check that leaves it out and drops an empty where,
 // decisions, inputs or approvers list, as an export does. Checks keep their
 // order. Collaborators are not resolved to users on save.

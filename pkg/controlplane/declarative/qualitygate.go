@@ -1,6 +1,7 @@
 package declarative
 
 import (
+	"fmt"
 	"math"
 	"regexp"
 	"slices"
@@ -165,29 +166,83 @@ func validateQualityGateWorkflowRef(ref *qualitygatesv1.QualityGateWorkflowRef, 
 	return nil
 }
 
-// qualityGatePassFunctions are the functions a pass may call: the standard
-// library, less those whose cost a short expression can make unbounded when it
-// runs (range(1000000000000) asks for terabytes, and jq has its own range,
-// repeat and until) and the file path helpers, which mean nothing to a gate.
-// _wc is the call a wildcard (a.*.b) makes.
+// A pass is the subset of expressions whose values never grow past a small
+// multiple of what it reads, so the Control Plane, which runs it on every
+// evaluation, needs no more memory or time than the Executions take. Size
+// grows only where something copies, repeats or escapes a value: tojson and
+// toyaml escape again at each level (32 of them around one quote make 12 GiB),
+// map and split make a value per item, join and string + repeat what they are
+// given, range and jq make values from a number. So a pass:
+//
+//   - calls only qualityGatePassFunctions, each of which gives at most what it
+//     is given: a number, a bool, one of its arguments or a part of one, a list
+//     with some of its items (filter), a part of each item (a wildcard), or a
+//     string once from a list (string);
+//   - gives filter an expression that reads only its item (_) and does not go
+//     through a list again, so it costs one step per item;
+//   - gives _wc only a path under its item (_.value.b, as a.*.b writes it), so
+//     it cannot compute a bigger value per item;
+//   - writes + at most maxQualityGatePassConcats times, strings included, so a
+//     concatenation repeats a value only as often as it is written.
+//
+// The Control Plane checks a stored pass with QualityGatePassProblems again
+// before it runs it.
 var qualityGatePassFunctions = []string{
-	"_wc", "any", "at", "bool", "ceil", "chunk", "date", "entries", "eval", "filter", "float",
-	"floor", "hash", "int", "join", "json", "len", "list", "map", "round", "shellparse",
-	"shellquote", "split", "string", "tojson", "toyaml", "trim", "yaml",
+	"_wc", "any", "at", "bool", "ceil", "date", "filter", "float", "floor", "hash", "int", "len",
+	"round", "string", "trim",
 }
 
-// IsQualityGatePassFunction reports whether a Quality Gate check's pass may
-// call the function. The Control Plane checks it again before it evaluates a
-// stored pass.
-func IsQualityGatePassFunction(name string) bool {
-	return slices.Contains(qualityGatePassFunctions, name)
+// maxQualityGatePassConcats is how many times a pass may write +.
+const maxQualityGatePassConcats = 16
+
+// QualityGatePassProblems returns what a parsed pass reads, calls and
+// computes, and every way it leaves the subset a Quality Gate check may run:
+// see qualityGatePassFunctions. It runs nothing. An error is a string the pass
+// hands filter or a wildcard that is not fixed, which no check can read. What
+// the pass may read (executions and execution) is checked separately, since it
+// depends on the check.
+func QualityGatePassProblems(expr expressions.Expression) (expressions.Usage, []string, error) {
+	uses, err := expressions.Uses(expr)
+	if err != nil {
+		return expressions.Usage{}, nil, err
+	}
+	var problems []string
+	for _, fn := range sortedKeys(uses.Calls) {
+		if !slices.Contains(qualityGatePassFunctions, fn) {
+			problems = append(problems, fn+"() is not one of the functions a pass may call ("+strings.Join(qualityGatePassFunctions[1:], ", ")+", and wildcards such as executions.*.status)")
+		}
+	}
+	if n := uses.Operators["+"]; n > maxQualityGatePassConcats {
+		problems = append(problems, fmt.Sprintf("writes + %d times; a pass may write it at most %d times", n, maxQualityGatePassConcats))
+	}
+	for _, s := range uses.Compiled {
+		switch s.Function {
+		case "filter":
+			for _, name := range sortedKeys(s.Usage.Reads) {
+				if name != "_" && !strings.HasPrefix(name, "_.") {
+					problems = append(problems, fmt.Sprintf("the expression of filter() reads %s; it may read only its item, such as _.value.status", name))
+				}
+			}
+			for _, fn := range []string{"filter", "_wc"} {
+				if _, ok := s.Usage.Calls[fn]; ok {
+					problems = append(problems, "the expression of filter() goes through a list again (filter() or a wildcard); filter the list in steps instead")
+					break
+				}
+			}
+		case "_wc":
+			if !s.Accessor {
+				problems = append(problems, fmt.Sprintf("_wc() takes only a path under its item, as a wildcard such as executions.*.status writes it, not %q", s.Expression))
+			}
+		}
+	}
+	return uses, problems, nil
 }
 
 // validateQualityGatePass checks, without running it, that a pass expression
-// parses, calls only qualityGatePassFunctions, and reads only what the
-// evaluator gives it: executions, and execution when the check names one Test
-// Workflow. With a selector the number of members changes as labels do, so
-// execution could stop being set long after the gate was saved.
+// parses, stays in the subset QualityGatePassProblems allows, and reads only
+// what the evaluator gives it: executions, and execution when the check names
+// one Test Workflow. With a selector the number of members changes as labels
+// do, so execution could stop being set long after the gate was saved.
 func validateQualityGatePass(check *qualitygatesv1.QualityGateCheck, path *field.Path) field.ErrorList {
 	if check.Pass == "" {
 		return nil
@@ -202,18 +257,16 @@ func validateQualityGatePass(check *qualitygatesv1.QualityGateCheck, path *field
 	if err != nil {
 		return field.ErrorList{field.Invalid(path, check.Pass, "not a valid expression: "+err.Error()+"; write a bare expression without {{ }}, such as execution.status == \"passed\"")}
 	}
-	// Uses, not Accessors and Functions: eval, map, filter and wildcards compile a string when they
-	// run, and what that string reads and calls is hidden from both, so eval("secrets.token != ''")
-	// would pass.
-	uses, err := expressions.Uses(expr)
+	// Uses, not Accessors and Functions: filter and wildcards compile a string when they run, and
+	// what that string reads and calls is hidden from both, so eval("secrets.token != ''") would
+	// pass.
+	uses, problems, err := QualityGatePassProblems(expr)
 	if err != nil {
 		return field.ErrorList{field.Invalid(path, check.Pass, err.Error())}
 	}
 	var errs field.ErrorList
-	for _, fn := range sortedKeys(uses.Calls) {
-		if !IsQualityGatePassFunction(fn) {
-			errs = append(errs, field.Invalid(path, check.Pass, fn+"() is not one of the functions a pass may call ("+strings.Join(qualityGatePassFunctions, ", ")+")"))
-		}
+	for _, problem := range problems {
+		errs = append(errs, field.Invalid(path, check.Pass, problem))
 	}
 	for _, accessor := range sortedKeys(uses.Reads) {
 		root, _, _ := strings.Cut(accessor, ".")

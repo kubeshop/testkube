@@ -90,3 +90,24 @@ func TestUses_CallsInCompiledStrings(t *testing.T) {
 		})
 	}
 }
+
+// Uses counts operators inside compiled strings too, and returns each string with its own usage,
+// the item's reads kept, so a caller can tell a wildcard's bare path from a computed one.
+func TestUses_OperatorsAndCompiledStrings(t *testing.T) {
+	parsed, err := Parse(`"a" + execution.name + "b" == "x" && len(filter(executions, "_.value.name + 'c' != ''")) > len(executions.*.status)`)
+	require.NoError(t, err)
+	u, err := Uses(parsed)
+	require.NoError(t, err)
+	assert.Equal(t, 3, u.Operators["+"])
+	require.Len(t, u.Compiled, 2)
+
+	filter, wildcard := u.Compiled[0], u.Compiled[1]
+	assert.Equal(t, "filter", filter.Function)
+	assert.False(t, filter.Accessor)
+	assert.Contains(t, filter.Usage.Reads, "_.value.name")
+	assert.Equal(t, 1, filter.Usage.Operators["+"])
+
+	assert.Equal(t, "_wc", wildcard.Function)
+	assert.True(t, wildcard.Accessor, wildcard.Expression)
+	assert.NotContains(t, u.Reads, "_.value.name", "the item is left out of the outer reads")
+}

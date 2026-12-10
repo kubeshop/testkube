@@ -22,25 +22,46 @@ var stringExpressionArgs = map[string]struct {
 	wildcardMapFn: {index: 1, item: true},
 }
 
-// Usage is what an expression reads and calls when it runs, including inside the strings that
-// eval, map, filter and wildcards compile (see Uses).
+// Usage is what an expression reads, calls and computes when it runs, including inside the
+// strings that eval, map, filter and wildcards compile (see Uses).
 type Usage struct {
-	// Reads are the variables it reads, as Accessors names them.
+	// Reads are the variables it reads, as Accessors names them. The item of map, filter and a
+	// wildcard (_ and what is under it) is left out of the reads of the expression around them.
 	Reads map[string]struct{}
 	// Calls are the functions it calls, by name. A wildcard (a.*.b) calls _wc.
 	Calls map[string]struct{}
+	// Operators counts each operator it applies, such as "+", once per place it is written.
+	Operators map[string]int
+	// Compiled are the strings it hands eval, map, filter and wildcards to compile, in the order
+	// they are written, each with its own Usage. Those Usages keep the item's reads.
+	Compiled []CompiledString
 }
 
-// Uses returns every variable exp reads and every function it calls when it runs: those of its
-// own tree, and those of the expressions that eval, map, filter and wildcards (a.*.b, which is
-// _wc(a, "_.value.b")) compile from a string argument, which Accessors and Functions cannot see.
-// Each such string is read with Parse, so nothing runs. It has to be a fixed string: one built
-// when the expression runs, or one a spread list could put in its place, could read or call
-// anything, so it is an error. The item of map, filter and a wildcard (_ and what is under it) is
-// theirs and is left out of the reads. A check of an untrusted expression uses Uses, not
-// Accessors and Functions.
+// CompiledString is a string an expression hands a function to compile when it runs.
+type CompiledString struct {
+	// Function is the function that compiles it: eval, map, filter or _wc.
+	Function string
+	// Expression is the string.
+	Expression string
+	// Usage is what the string reads, calls and computes, with the item's reads (_ and under it).
+	Usage Usage
+	// Accessor is true when the string only reads a variable, such as _.value.status.
+	Accessor bool
+}
+
+func newUsage() Usage {
+	return Usage{Reads: make(map[string]struct{}), Calls: make(map[string]struct{}), Operators: make(map[string]int)}
+}
+
+// Uses returns every variable exp reads, every function it calls and every operator it applies
+// when it runs: those of its own tree, and those of the expressions that eval, map, filter and
+// wildcards (a.*.b, which is _wc(a, "_.value.b")) compile from a string argument, which
+// Accessors and Functions cannot see. Each such string is read with Parse, so nothing runs. It has
+// to be a fixed string: one built when the expression runs, or one a spread list could put in its
+// place, could read or call anything, so it is an error. A check of an untrusted expression uses
+// Uses, not Accessors and Functions.
 func Uses(exp Expression) (Usage, error) {
-	u := Usage{Reads: make(map[string]struct{}), Calls: make(map[string]struct{})}
+	u := newUsage()
 	if err := u.collect(exp); err != nil {
 		return Usage{}, err
 	}
@@ -56,7 +77,7 @@ func Reads(exp Expression) (map[string]struct{}, error) {
 	return u.Reads, nil
 }
 
-func (u Usage) collect(exp Expression) error {
+func (u *Usage) collect(exp Expression) error {
 	switch e := exp.(type) {
 	case nil, *static:
 		return nil
@@ -70,6 +91,7 @@ func (u Usage) collect(exp Expression) error {
 	case *negative:
 		return u.collect(e.expr)
 	case *math:
+		u.Operators[string(e.operator)]++
 		if err := u.collect(e.left); err != nil {
 			return err
 		}
@@ -96,12 +118,12 @@ func (u Usage) collect(exp Expression) error {
 	}
 }
 
-// collectString adds what the expression in a call's string argument reads and calls, when the
-// call compiles one. A spread at or before that argument is refused first: it expands into any
-// number of arguments when the call runs, so map([[1], "execution.status"]...) has one argument
-// in the tree and two when it runs. Without a spread, a call with too few arguments fails when it
-// runs, so it reads nothing.
-func (u Usage) collectString(c *call) error {
+// collectString adds what the expression in a call's string argument reads, calls and computes,
+// when the call compiles one. A spread at or before that argument is refused first: it expands
+// into any number of arguments when the call runs, so map([[1], "execution.status"]...) has one
+// argument in the tree and two when it runs. Without a spread, a call with too few arguments
+// fails when it runs, so it reads nothing.
+func (u *Usage) collectString(c *call) error {
 	fn, ok := stringExpressionArgs[c.name]
 	if !ok {
 		return nil
@@ -124,9 +146,15 @@ func (u Usage) collectString(c *call) error {
 	if err != nil {
 		return fmt.Errorf("%s() has an expression that is not valid: %q: %w", c.name, str, err)
 	}
-	inner := Usage{Reads: make(map[string]struct{}), Calls: u.Calls}
+	inner := newUsage()
 	if err := inner.collect(parsed); err != nil {
 		return err
+	}
+	_, bare := parsed.(*accessor)
+	u.Compiled = append(u.Compiled, CompiledString{Function: c.name, Expression: str, Usage: inner, Accessor: bare})
+	maps.Copy(u.Calls, inner.Calls)
+	for op, n := range inner.Operators {
+		u.Operators[op] += n
 	}
 	for name := range inner.Reads {
 		if fn.item && (name == "_" || strings.HasPrefix(name, "_.")) {
