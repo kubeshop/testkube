@@ -9408,6 +9408,14 @@ spec:
                       agent:
                         description: run an AI Agent of the environment
                         properties:
+                          autoApprove:
+                            description: |-
+                              exact names of the tools that run with no approval in this step only, with no wildcard;
+                              a Testkube tool that changes or runs a workflow is refused. Without the list, a tool that
+                              needs approval fails the step
+                            items:
+                              type: string
+                            type: array
                           model:
                             description: model for the turn; when empty, the AI Agent uses its default model
                             type: string
@@ -10711,6 +10719,14 @@ spec:
                           agent:
                             description: run an AI Agent of the environment
                             properties:
+                              autoApprove:
+                                description: |-
+                                  exact names of the tools that run with no approval in this step only, with no wildcard;
+                                  a Testkube tool that changes or runs a workflow is refused. Without the list, a tool that
+                                  needs approval fails the step
+                                items:
+                                  type: string
+                                type: array
                               model:
                                 description: model for the turn; when empty, the AI Agent uses its default model
                                 type: string
@@ -15608,6 +15624,14 @@ spec:
                       agent:
                         description: run an AI Agent of the environment
                         properties:
+                          autoApprove:
+                            description: |-
+                              exact names of the tools that run with no approval in this step only, with no wildcard;
+                              a Testkube tool that changes or runs a workflow is refused. Without the list, a tool that
+                              needs approval fails the step
+                            items:
+                              type: string
+                            type: array
                           model:
                             description: model for the turn; when empty, the AI Agent uses its default model
                             type: string
@@ -16911,6 +16935,14 @@ spec:
                           agent:
                             description: run an AI Agent of the environment
                             properties:
+                              autoApprove:
+                                description: |-
+                                  exact names of the tools that run with no approval in this step only, with no wildcard;
+                                  a Testkube tool that changes or runs a workflow is refused. Without the list, a tool that
+                                  needs approval fails the step
+                                items:
+                                  type: string
+                                type: array
                               model:
                                 description: model for the turn; when empty, the AI Agent uses its default model
                                 type: string
@@ -19420,6 +19452,14 @@ spec:
                       agent:
                         description: run an AI Agent of the environment
                         properties:
+                          autoApprove:
+                            description: |-
+                              exact names of the tools that run with no approval in this step only, with no wildcard;
+                              a Testkube tool that changes or runs a workflow is refused. Without the list, a tool that
+                              needs approval fails the step
+                            items:
+                              type: string
+                            type: array
                           model:
                             description: model for the turn; when empty, the AI Agent uses its default model
                             type: string
@@ -20723,6 +20763,14 @@ spec:
                           agent:
                             description: run an AI Agent of the environment
                             properties:
+                              autoApprove:
+                                description: |-
+                                  exact names of the tools that run with no approval in this step only, with no wildcard;
+                                  a Testkube tool that changes or runs a workflow is refused. Without the list, a tool that
+                                  needs approval fails the step
+                                items:
+                                  type: string
+                                type: array
                               model:
                                 description: model for the turn; when empty, the AI Agent uses its default model
                                 type: string
@@ -23554,6 +23602,14 @@ spec:
                       agent:
                         description: run an AI Agent of the environment
                         properties:
+                          autoApprove:
+                            description: |-
+                              exact names of the tools that run with no approval in this step only, with no wildcard;
+                              a Testkube tool that changes or runs a workflow is refused. Without the list, a tool that
+                              needs approval fails the step
+                            items:
+                              type: string
+                            type: array
                           model:
                             description: model for the turn; when empty, the AI Agent uses its default model
                             type: string
@@ -24854,6 +24910,14 @@ spec:
                           agent:
                             description: run an AI Agent of the environment
                             properties:
+                              autoApprove:
+                                description: |-
+                                  exact names of the tools that run with no approval in this step only, with no wildcard;
+                                  a Testkube tool that changes or runs a workflow is refused. Without the list, a tool that
+                                  needs approval fails the step
+                                items:
+                                  type: string
+                                type: array
                               model:
                                 description: model for the turn; when empty, the AI Agent uses its default model
                                 type: string
@@ -29612,6 +29676,14 @@ spec:
                       agent:
                         description: run an AI Agent of the environment
                         properties:
+                          autoApprove:
+                            description: |-
+                              exact names of the tools that run with no approval in this step only, with no wildcard;
+                              a Testkube tool that changes or runs a workflow is refused. Without the list, a tool that
+                              needs approval fails the step
+                            items:
+                              type: string
+                            type: array
                           model:
                             description: model for the turn; when empty, the AI Agent uses its default model
                             type: string
@@ -30912,6 +30984,14 @@ spec:
                           agent:
                             description: run an AI Agent of the environment
                             properties:
+                              autoApprove:
+                                description: |-
+                                  exact names of the tools that run with no approval in this step only, with no wildcard;
+                                  a Testkube tool that changes or runs a workflow is refused. Without the list, a tool that
+                                  needs approval fails the step
+                                items:
+                                  type: string
+                                type: array
                               model:
                                 description: model for the turn; when empty, the AI Agent uses its default model
                                 type: string
@@ -33302,6 +33382,14 @@ spec:
                       agent:
                         description: run an AI Agent of the environment
                         properties:
+                          autoApprove:
+                            description: |-
+                              exact names of the tools that run with no approval in this step only, with no wildcard;
+                              a Testkube tool that changes or runs a workflow is refused. Without the list, a tool that
+                              needs approval fails the step
+                            items:
+                              type: string
+                            type: array
                           model:
                             description: model for the turn; when empty, the AI Agent uses its default model
                             type: string
@@ -34602,6 +34690,14 @@ spec:
                           agent:
                             description: run an AI Agent of the environment
                             properties:
+                              autoApprove:
+                                description: |-
+                                  exact names of the tools that run with no approval in this step only, with no wildcard;
+                                  a Testkube tool that changes or runs a workflow is refused. Without the list, a tool that
+                                  needs approval fails the step
+                                items:
+                                  type: string
+                                type: array
                               model:
                                 description: model for the turn; when empty, the AI Agent uses its default model
                                 type: string

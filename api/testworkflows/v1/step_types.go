@@ -185,6 +185,11 @@ type StepAgent struct {
 	// when empty, the AI Agent uses its default effort
 	Thinking string `json:"thinking,omitempty" expr:"template"`
 
+	// exact names of the tools that run with no approval in this step only, with no wildcard;
+	// a Testkube tool that changes or runs a workflow is refused. Without the list, a tool that
+	// needs approval fails the step
+	AutoApprove []string `json:"autoApprove,omitempty" expr:"template"`
+
 	// values that the AI Agent must give with its answer, at most 32; the step checks each value
 	// against its schema and publishes it as a step output. The default of a value also applies
 	// when the turn fails, so it must be a value that is safe for a later step to act on.

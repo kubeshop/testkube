@@ -26,4 +26,11 @@
 // plane applies them when the AI Agent writes a file, and the step applies them again. A
 // control plane that does not know the field ignores it and returns no files, so the field
 // needs no capability.
+//
+// StartAgentTurnRequest.model, thinking and auto_approve carry the settings of the step for one
+// turn. Empty fields keep the settings of the AI Agent. auto_approve holds exact tool names. A
+// control plane that applies the fields publishes the capability "tw-agent-step-settings". A
+// control plane without the capability ignores them, so a step that sets one fails then.
+// The control plane compares the fields with the agent step of the stored workflow, as it does
+// the name, and it refuses a Testkube tool that changes or runs a workflow in auto_approve.
 package cloud

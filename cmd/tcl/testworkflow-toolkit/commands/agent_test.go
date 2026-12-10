@@ -125,6 +125,11 @@ func TestAgentStep_Run(t *testing.T) {
 		toolOutputs bool
 		// connectErr is the error of the connection to the control plane.
 		connectErr error
+		// published are the capabilities of the control plane. Nil means the capabilities of the
+		// agent step and of its settings.
+		published []*cloud.Capability
+		// capabilitiesErr is the error when the step reads the capabilities.
+		capabilitiesErr error
 		// retry runs the step after an attempt that left its answer and its turn data.
 		retry bool
 		// workFiles are the files in the working directory before the step runs.
@@ -296,6 +301,20 @@ func TestAgentStep_Run(t *testing.T) {
 			wantOutputs: map[string]string{"verdict": "no-go"},
 		},
 		{
+			name:        "writes the defaults when the control plane does not publish the capability of the step",
+			outputs:     map[string]testworkflowsv1.ParameterSchema{"verdict": verdictSchema},
+			published:   []*cloud.Capability{{Name: string(capabilities.CapabilityCloudStorage), Enabled: true}},
+			wantErr:     `does not publish the "tw-agent-step" capability`,
+			wantOutputs: map[string]string{"verdict": "no-go"},
+		},
+		{
+			name:            "writes the defaults and does not ask for an upgrade when the step cannot read the capabilities",
+			outputs:         map[string]testworkflowsv1.ParameterSchema{"verdict": verdictSchema},
+			capabilitiesErr: status.Error(codes.Unavailable, "no healthy upstream"),
+			wantErr:         "cannot read the capabilities of the control plane, so the step cannot check that it runs AI Agent steps",
+			wantOutputs:     map[string]string{"verdict": "no-go"},
+		},
+		{
 			name:  "prints the events and writes the answer of a completed turn to the file",
 			start: agentReply{turn: &cloud.AgentTurn{Id: "turn-1", State: working, SessionId: "session-1", Next: 0}},
 			gets: []agentReply{
@@ -398,19 +417,30 @@ func TestAgentStep_Run(t *testing.T) {
 			}
 			var log bytes.Buffer
 			dir := t.TempDir()
+			published := tt.published
+			if published == nil {
+				published = []*cloud.Capability{
+					{Name: string(capabilities.CapabilityAgentStep), Enabled: true},
+					{Name: string(capabilities.CapabilityAgentStepSettings), Enabled: true},
+				}
+			}
+			if tt.toolOutputs {
+				published = append(published, &cloud.Capability{Name: string(capabilities.CapabilityAgentStepOutputs), Enabled: true})
+			}
 			step := &agentStep{
 				connect: func() (controlplaneclient.AgentTurnClient, error) {
 					return client, tt.connectErr
 				},
-				out:          &log,
-				requestID:    "request-1",
-				stepRef:      "ref-1",
-				outputsDir:   filepath.Join(dir, "outputs"),
-				resultsDir:   filepath.Join(dir, "results"),
-				workDir:      filepath.Join(dir, "work"),
-				reservedDirs: []string{filepath.Join(dir, "work", ".steps")},
-				pollInterval: time.Millisecond,
-				toolOutputs:  tt.toolOutputs,
+				capabilities:    published,
+				capabilitiesErr: tt.capabilitiesErr,
+				out:             &log,
+				requestID:       "request-1",
+				stepRef:         "ref-1",
+				outputsDir:      filepath.Join(dir, "outputs"),
+				resultsDir:      filepath.Join(dir, "results"),
+				workDir:         filepath.Join(dir, "work"),
+				reservedDirs:    []string{filepath.Join(dir, "work", ".steps")},
+				pollInterval:    time.Millisecond,
 			}
 			// A timeout kills the step with no warning, so the defaults must exist before the turn.
 			var outputsAtStart map[string]string
@@ -433,16 +463,20 @@ func TestAgentStep_Run(t *testing.T) {
 				require.NoError(t, writeStepFile(filepath.Join(step.resultsDir, data.StepAgentFile), `{"session":"session-1","name":"failure-triage"}`))
 			}
 
-			err := step.run(ctx, testworkflowsv1.StepAgent{Name: "failure-triage", Prompt: "Find the cause.", Outputs: tt.outputs})
+			spec := testworkflowsv1.StepAgent{Name: "failure-triage", Prompt: "Find the cause.", Model: "fast-model", Thinking: "low", AutoApprove: []string{"create_issue"}, Outputs: tt.outputs}
+			err := step.run(ctx, spec)
 
 			if tt.wantErr != "" {
 				require.ErrorContains(t, err, tt.wantErr)
 				assert.NotContains(t, err.Error(), "\x01")
+				if tt.capabilitiesErr != nil {
+					assert.NotContains(t, strings.ToLower(err.Error()), "upgrade")
+				}
 			} else {
 				require.NoError(t, err)
 			}
 
-			if tt.noStepID || tt.connectErr != nil {
+			if tt.noStepID || tt.connectErr != nil || tt.capabilitiesErr != nil || tt.published != nil {
 				assert.Empty(t, client.started)
 			} else {
 				require.Len(t, client.started, 1)
@@ -458,6 +492,9 @@ func TestAgentStep_Run(t *testing.T) {
 				require.NoError(t, err)
 				assert.Equal(t, wantSchema, client.started[0].GetOutputsSchema())
 				assert.True(t, client.started[0].GetAcceptsFiles(), "the toolkit writes the files of a turn, so each start call accepts them")
+				assert.Equal(t, spec.Model, client.started[0].GetModel())
+				assert.Equal(t, spec.Thinking, client.started[0].GetThinking())
+				assert.Equal(t, spec.AutoApprove, client.started[0].GetAutoApprove())
 			}
 
 			for _, line := range tt.wantLog {
@@ -654,26 +691,55 @@ func TestAgentCapabilityError(t *testing.T) {
 		return &cloud.Capability{Name: string(name), Enabled: on}
 	}
 
+	step := enabled(capabilities.CapabilityAgentStep, true)
+	settings := enabled(capabilities.CapabilityAgentStepSettings, true)
+
 	tests := []struct {
 		name      string
 		published []*cloud.Capability
-		wantErr   bool
+		spec      testworkflowsv1.StepAgent
+		wantErr   string
 	}{
-		{name: "the capability is on", published: []*cloud.Capability{enabled(capabilities.CapabilityAgentStep, true)}},
-		{name: "the control plane publishes other capabilities only", published: []*cloud.Capability{enabled(capabilities.CapabilityCloudStorage, true)}, wantErr: true},
+		{name: "accepts a control plane that publishes the capability", published: []*cloud.Capability{step}},
+		{
+			name:      "fails for a control plane that publishes other capabilities only",
+			published: []*cloud.Capability{enabled(capabilities.CapabilityCloudStorage, true)},
+			wantErr:   `does not publish the "tw-agent-step" capability. Upgrade the control plane`,
+		},
+		{
+			name:      "a step with settings runs on a control plane that applies them",
+			published: []*cloud.Capability{step, settings},
+			spec:      testworkflowsv1.StepAgent{Model: "fast-model", Thinking: "low", AutoApprove: []string{"create_issue"}},
+		},
+		{
+			name:      "a model fails on a control plane that would ignore it",
+			published: []*cloud.Capability{step},
+			spec:      testworkflowsv1.StepAgent{Model: "fast-model"},
+			wantErr:   `does not publish the "tw-agent-step-settings" capability`,
+		},
+		{
+			name:      "a reasoning effort fails on a control plane that would ignore it",
+			published: []*cloud.Capability{step},
+			spec:      testworkflowsv1.StepAgent{Thinking: "low"},
+			wantErr:   `does not publish the "tw-agent-step-settings" capability`,
+		},
+		{
+			name:      "a tool approval fails on a control plane that would ignore it",
+			published: []*cloud.Capability{step},
+			spec:      testworkflowsv1.StepAgent{AutoApprove: []string{"create_issue"}},
+			wantErr:   `does not publish the "tw-agent-step-settings" capability`,
+		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			err := agentCapabilityError(tt.published)
+			err := agentCapabilityError(tt.published, tt.spec)
 
-			if !tt.wantErr {
+			if tt.wantErr == "" {
 				assert.NoError(t, err)
 				return
 			}
-			require.Error(t, err)
-			assert.Contains(t, err.Error(), string(capabilities.CapabilityAgentStep))
-			assert.Contains(t, err.Error(), "Upgrade the control plane")
+			assert.ErrorContains(t, err, tt.wantErr)
 		})
 	}
 }

@@ -36,7 +36,9 @@
 //     output stays text. The prompt reads the same values as a step of the init process, and
 //     also the data of the executions that an earlier step started.
 //   - The command fails before the first call when the control plane does not publish the
-//     capability of the step.
+//     capability of the step, and when it cannot read the capabilities. A failed read does not
+//     show that the capability is missing, so that error does not ask for an upgrade. In both
+//     cases the command writes the default outputs first, as for a turn that fails.
 //   - Text from the AI Agent and its tools loses each byte 0x01 before the command prints it or
 //     writes it. With that byte the text can start an instruction for the init process.
 //   - The answer is the file response.md in the results directory of the step, and it is not a
@@ -99,6 +101,12 @@
 //   - The ID goes to the first stage of a step only, and the init process collects the outputs
 //     from the stage with the ID. So the processor refuses an agent step with an
 //     operation that makes an earlier stage, such as a delay.
+//   - The command sends the model, the reasoning effort and the tool approvals of the step with
+//     the start call. It fails before the first call when a step sets one of them and the
+//     control plane does not publish tw-agent-step-settings, because that control plane ignores
+//     them and the turn runs with the settings of the AI Agent. The processor accepts only a
+//     literal or a config value in each one, because the control plane compares them with the
+//     stored workflow.
 //   - The command makes one request ID for the process and sends it with the start call, so a
 //     retry of that call returns the same turn.
 //   - When the step stops before the turn ends, the command asks the control plane one time to
