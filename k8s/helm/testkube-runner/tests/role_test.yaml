@@ -187,6 +187,27 @@ tests:
               - list
               - watch
 
+  - it: lets a GitOps runner read the Quality Gates it syncs
+    set:
+      gitops.enabled: true
+      gitops.controlPlaneResources.enabled: true
+      listener.watchAllNamespaces: true
+    documentSelector:
+      path: metadata.name
+      value: watchers-role-tk
+    asserts:
+      - contains:
+          path: rules
+          content:
+            apiGroups:
+              - qualitygates.testkube.io
+            resources:
+              - qualitygates
+            verbs:
+              - get
+              - list
+              - watch
+
   - it: does not let a GitOps runner read Boards unless it syncs Control Plane resources
     set:
       gitops.enabled: true

@@ -41,9 +41,11 @@
 //
 // Each kind also needs the Control Plane to advertise its family's capability, so a Control Plane
 // that does not serve the kind never gets it: controlplane-resources for Insights Boards,
-// controlplane-resources-ai for MCP servers, LLM providers and AI Agents, and
-// controlplane-resources-skills for the Skills of an environment's library
-// (capabilities.CapabilityControlPlaneResources and the two beside it). The kinds are registered
+// controlplane-resources-ai for MCP servers, LLM providers and AI Agents,
+// controlplane-resources-skills for the Skills of an environment's library, and
+// controlplane-resources-qualitygates for Quality Gates, which a Control Plane serves only on
+// PostgreSQL with Quality Gates turned on (capabilities.CapabilityControlPlaneResources and the
+// three beside it). The kinds are registered
 // in the order they reference each other, MCP servers and Skills before the AI Agents that link
 // them, so a first sync needs fewer retries. A resource naming one the Control Plane does not have
 // yet is retried with backoff, not refused, as what it names may be synced next. A
@@ -147,9 +149,10 @@
 // execution.additionalNamespaces (TESTKUBE_EXECUTION_NAMESPACES) allows it, see
 // pkg/testworkflows/executionworker/kubernetesworker/doc.go.
 //
-// The six syncable kinds, the Control Plane resources (Boards and the AI kinds) and the ConfigMaps
-// Skills are read from are watched in every namespace of GITOPS_NAMESPACES. The manager caches
-// TestWorkflowExecution objects only in TESTKUBE_NAMESPACE, and lists that kind only with
+// The six syncable kinds, the Control Plane resources (Boards, the AI kinds and Quality Gates)
+// and the ConfigMaps Skills are read from are watched in every namespace of GITOPS_NAMESPACES.
+// The manager caches TestWorkflowExecution objects only in TESTKUBE_NAMESPACE, and lists that
+// kind only with
 // ENABLE_K8S_CONTROLLERS, because it resolves the kind when it is created and a GitOps-only agent
 // may lack its CRD.
 //

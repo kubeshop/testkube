@@ -258,8 +258,8 @@
 // the registry is synced, each once the Control Plane advertises its family's
 // capability:
 // controlplane-resources for Boards, controlplane-resources-ai for MCP
-// servers, LLM providers and AI Agents, and controlplane-resources-skills for
-// Skills. A resource a GitOps runner owns is read-only to every other writer,
+// servers, LLM providers and AI Agents, controlplane-resources-skills for
+// Skills, and controlplane-resources-qualitygates for Quality Gates. A resource a GitOps runner owns is read-only to every other writer,
 // testkube apply and delete included, and its status.gitOpsOwner names the
 // runner.
 package declarative
