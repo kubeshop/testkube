@@ -11,6 +11,7 @@ import (
 
 	commonv1 "github.com/kubeshop/testkube/api/common/v1"
 	qualitygatesv1 "github.com/kubeshop/testkube/api/qualitygates/v1alpha1"
+	"github.com/kubeshop/testkube/pkg/expressions"
 )
 
 func newQualityGate(name string, spec qualitygatesv1.QualityGateSpec) *qualitygatesv1.QualityGate {
@@ -136,4 +137,20 @@ func TestNormalize_QualityGateLimits(t *testing.T) {
 			assert.Contains(t, err.Error(), tc.want)
 		})
 	}
+}
+
+// A pass is checked without running it, so a constant call costs nothing however much it would
+// ask for. int("abc") fails when run: a check that ran the expression would refuse it.
+func TestNormalize_QualityGatePassIsNotRun(t *testing.T) {
+	_, err := expressions.Compile(`int("abc") == 0`)
+	require.Error(t, err, "precondition: running the call fails")
+
+	gate := newQualityGate("release", qualitygatesv1.QualityGateSpec{
+		Checks: []qualitygatesv1.QualityGateCheck{{
+			Name:        "unit",
+			WorkflowRef: &qualitygatesv1.QualityGateWorkflowRef{Name: "unit-tests"},
+			Pass:        `int("abc") == 0 && execution.status == "passed"`,
+		}},
+	})
+	assert.NoError(t, Normalize(gate))
 }

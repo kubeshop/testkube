@@ -169,9 +169,11 @@
 // hold no ',' or '='), check names unique, exactly one of workflowRef and
 // manual per check and one of name and selector per workflowRef, manual inputs
 // whose enum values and default fit them, and collaborators by email. A pass
-// expression is compiled with pkg/expressions and may read only executions,
-// and execution when the check names one Test Workflow, since a selector may
-// match a different number of Test Workflows later. Normalize writes
+// expression is parsed with pkg/expressions but never run, so checking it costs
+// no more than its length: expressions.Parse, not Compile, which would call
+// range(1000000000000) on the spot. It may read only executions, and execution
+// when the check names one Test Workflow, since a selector may match a
+// different number of Test Workflows later. Normalize writes
 // required: true on a check that leaves it out and drops an empty where,
 // decisions, inputs or approvers list, as an export does. Checks keep their
 // order. Collaborators are not resolved to users on save.

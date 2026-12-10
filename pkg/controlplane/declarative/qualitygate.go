@@ -176,7 +176,10 @@ func validateQualityGatePass(check *qualitygatesv1.QualityGateCheck, path *field
 	if utf8.RuneCountInString(check.Pass) > maxQualityGatePass {
 		return field.ErrorList{field.TooLong(path, field.OmitValueType{}, maxQualityGatePass)}
 	}
-	expr, err := expressions.Compile(check.Pass)
+	// Parsed, not compiled: Compile runs every call on constant arguments, so a short pass such as
+	// len(range(1000000000000)) would ask for terabytes here, on testkube apply and on the Control
+	// Plane alike.
+	expr, err := expressions.Parse(check.Pass)
 	if err != nil {
 		return field.ErrorList{field.Invalid(path, check.Pass, "not a valid expression: "+err.Error()+"; write a bare expression without {{ }}, such as execution.status == \"passed\"")}
 	}
