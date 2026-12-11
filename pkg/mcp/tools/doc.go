@@ -31,4 +31,41 @@
 // resolves a slug to the ID it deletes by), and the Control Plane checks visibility and delete
 // rights against the board as it is at delete time, so deleting removes the board whatever
 // changed since the read, as deleting in the dashboard does.
+//
+// # Quality Gate tools
+//
+// The Quality Gate tools (qualitygates.go) are thin: each calls one Control Plane route under
+// /organizations/{id}/environments/{envId}/quality-gates and passes the response on, compacted.
+// The Control Plane owns the model and validates every spec, subject and attestation, so the
+// tools send specs through as JSON and leave the rules to it. The routes, the schemas and their
+// behaviour are in testkube-cloud-api: api/v1/components/schemas/quality-gates.yaml,
+// internal/server/qualitygates.go and internal/qualitygates. A change to the shape of a gate, an
+// evaluation or an attestation there is a change to the formatters and tool descriptions here.
+//
+// The tools register unconditionally. While the feature is off the Control Plane answers every
+// Quality Gate route with 404, and the tools pass that message on instead of probing first.
+//
+// An evaluation's outcome is stored, not computed on every read: an Execution finishing in its
+// subject or an attestation updates it, and getting it returns the stored outcome. When the gate
+// or its attestations changed since, the evaluation says stale: true, and
+// recompute_quality_gate_evaluation decides it again. Each new outcome is kept as a snapshot,
+// which list_quality_gate_evaluation_history reads.
+//
+// Each subject has at most one evaluation, and creating a second is a 409. The Control Plane
+// cannot look an evaluation up by subject, so create_quality_gate_evaluation passes the conflict
+// on and tells the model to find the evaluation with list_quality_gate_evaluations. It does not
+// page through the evaluations itself: a bounded search misses subjects past its last page, and
+// an unbounded one costs a request per page on a gate with many subjects.
+//
+// update_quality_gate replaces the whole gate. When the caller leaves the name out the tool reads
+// it and sends it back, without a version check; the Control Plane has no conditional update for
+// gates.
+//
+// Attestations are made in the caller's name. The Control Plane accepts them only from a user, so
+// with an API token create_quality_gate_attestation gets a 403 that says so.
+//
+// The hosted MCP (testkube-cloud-api's internal/server/mcp_handler.go) offers these tools only
+// once its HandlerClient implements the Quality Gate interfaces and the handler registers them.
+// HandlerClient is not checked against Client, so adding a method to Client does not break that
+// build; it only leaves the hosted MCP without the tool.
 package tools
