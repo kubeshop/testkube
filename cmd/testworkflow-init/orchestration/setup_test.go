@@ -110,14 +110,7 @@ func TestGetSensitiveWords(t *testing.T) {
 // the logs is still a secret that may not be published into the execution record, where
 // another workflow could read it back through execution().outputs.
 func TestGetSensitiveValues_EnvironmentSecrets(t *testing.T) {
-	original := os.Environ()
-	t.Cleanup(func() {
-		os.Clearenv()
-		for _, item := range original {
-			key, value, _ := strings.Cut(item, "=")
-			assert.NoError(t, os.Setenv(key, value))
-		}
-	})
+	keepProcessEnv(t)
 
 	os.Clearenv()
 	require.NoError(t, os.Setenv("_01S_TOKEN", "ab"))
@@ -152,15 +145,7 @@ func TestGetSensitiveValues_EnvironmentSecrets(t *testing.T) {
 // guard inspects - the command guard only sees arguments. So a withheld output reaching
 // a variable has to stop the step here, rather than arrive at the tool as its value.
 func TestUseEnv_WithheldOutput(t *testing.T) {
-	// UseEnv replaces the process environment, so put it back for the tests after this one.
-	original := os.Environ()
-	t.Cleanup(func() {
-		os.Clearenv()
-		for _, item := range original {
-			key, value, _ := strings.Cut(item, "=")
-			assert.NoError(t, os.Setenv(key, value))
-		}
-	})
+	keepProcessEnv(t)
 
 	marker := executiondata.WithheldMarker("producer", "token")
 
@@ -199,16 +184,11 @@ func TestUseEnv_WithheldOutput(t *testing.T) {
 // is the one place that can mark it sensitive. Without that, the token would be printed
 // in the logs and could be published as a step output.
 func TestUseEnv_IdentityToken(t *testing.T) {
-	original := os.Environ()
+	keepProcessEnv(t)
 	originalStd := output.Std
 	t.Cleanup(func() {
 		output.Std = originalStd
 		data.ClearState()
-		os.Clearenv()
-		for _, item := range original {
-			key, value, _ := strings.Cut(item, "=")
-			assert.NoError(t, os.Setenv(key, value))
-		}
 	})
 
 	const token = "eyJhbGciOiJSUzI1NiJ9.fake-identity-token.signature"
@@ -326,15 +306,8 @@ func TestSetupInitialize_TableDriven(t *testing.T) {
 // TestUseEnv_StepValues guards the documented way to give an untrusted step output to a shell:
 // an environment variable, whose value the shell does not parse as code.
 func TestUseEnv_StepValues(t *testing.T) {
-	original := os.Environ()
-	t.Cleanup(func() {
-		data.ClearState()
-		os.Clearenv()
-		for _, item := range original {
-			key, value, _ := strings.Cut(item, "=")
-			assert.NoError(t, os.Setenv(key, value))
-		}
-	})
+	keepProcessEnv(t)
+	t.Cleanup(data.ClearState)
 
 	tests := []struct {
 		name string
@@ -354,8 +327,7 @@ func TestUseEnv_StepValues(t *testing.T) {
 			step.Status = &timeout
 			data.GetState().SetStepOutput("produce", "word", "hello")
 			data.GetState().SetStepOutput("produce", "untrusted", `go"; $(id) #`)
-			os.Clearenv()
-			require.NoError(t, os.Setenv("_01C_VALUE", tt.expr))
+			t.Setenv("_01C_VALUE", tt.expr)
 
 			setup := newSetup()
 			setup.initialize()
@@ -363,4 +335,18 @@ func TestUseEnv_StepValues(t *testing.T) {
 			assert.Equal(t, tt.want, os.Getenv("VALUE"))
 		})
 	}
+}
+
+// keepProcessEnv puts the whole process environment back after the test. UseEnv clears the
+// environment, so t.Setenv is not sufficient: it restores only the keys that it set.
+func keepProcessEnv(t *testing.T) {
+	t.Helper()
+	original := os.Environ()
+	t.Cleanup(func() {
+		os.Clearenv()
+		for _, item := range original {
+			key, value, _ := strings.Cut(item, "=")
+			assert.NoError(t, os.Setenv(key, value))
+		}
+	})
 }
