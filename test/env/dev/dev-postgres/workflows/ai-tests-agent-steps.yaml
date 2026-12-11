@@ -20,31 +20,40 @@ spec:
   - cronjob:
       cron: "20 */6 * * *"
   steps:
-  - name: A test run fails
+  # Each source names a different failed test, so each check proves that the AI Agent read that source.
+  - name: Unit tests print a log
     shell: |
       echo "--- PASS: TestLogin"
       echo "--- FAIL: TestCheckout: total is 97.50, want 107.50"
-      echo "--- PASS: TestSearch"
 
-  # The AI Agent reads the log of this execution itself, with the Testkube tool fetch_execution_logs.
-  - name: The AI Agent reads the log
+  - name: API tests save a report
+    shell: |
+      echo '{"tests": [{"name": "TestOrders", "status": "passed"}, {"name": "TestPayment", "status": "failed", "error": "card declined"}]}' > api-report.json
+    artifacts:
+      paths: [api-report.json]
+
+  - name: The AI Agent reads the log and the report
     id: triage
     timeout: 5m
     agent:
       name: agent-step-e2e
       prompt: |
-        Read the log of the Testkube execution {{ execution.id }}.
-        Give the number of failed tests and the name of the failed test.
-        Write report.md with the name of the failed test and why it failed.
+        The Testkube execution {{ execution.id }} has a log and an artifact api-report.json.
+        Name the failed test in the log, and the failed test in api-report.json.
+        Give the total number of failed tests.
+        Write report.md with each failed test and why it failed.
       outputs:
         failed_count: { type: integer, default: 0 }
-        failed_test: { type: string, pattern: '^(Test[A-Za-z]+|none)$', default: none }
+        log_failed_test: { type: string, pattern: '^(Test[A-Za-z]+|none)$', default: none }
+        report_failed_test: { type: string, pattern: '^(Test[A-Za-z]+|none)$', default: none }
 
   # The defaults differ from the right answers, so a turn that gives no outputs fails here.
   # The schema allows only a number and a test name, so the values are safe in the shell text.
-  - name: A later step reads the outputs and the file
+  - name: A later step checks the outputs and the file
     shell: |
-      echo "failed_count={{ step.triage.outputs.failed_count }} failed_test={{ step.triage.outputs.failed_test }}"
-      test "{{ step.triage.outputs.failed_count }}" = 1
-      test "{{ step.triage.outputs.failed_test }}" = TestCheckout
+      echo "failed_count={{ step.triage.outputs.failed_count }} log={{ step.triage.outputs.log_failed_test }} report={{ step.triage.outputs.report_failed_test }}"
+      test "{{ step.triage.outputs.failed_count }}" = 2
+      test "{{ step.triage.outputs.log_failed_test }}" = TestCheckout
+      test "{{ step.triage.outputs.report_failed_test }}" = TestPayment
       grep TestCheckout report.md
+      grep TestPayment report.md
