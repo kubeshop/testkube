@@ -59,8 +59,10 @@ spec:
       }
       # The AI Agent writes its files to the results folder of its step, as any step can.
       report="{{ step.triage.results }}/report.md"
+      # The AI Agent wrote the file. A line that starts with the byte 0x01 is an instruction for
+      # the init process, so the step prints the file without that byte.
       names() {
-        if grep -q "$1" "$report"; then echo "PASS: report.md names $1"; else echo "FAIL: report.md does not name $1:"; cat "$report"; exit 1; fi
+        if grep -q "$1" "$report"; then echo "PASS: report.md names $1"; else echo "FAIL: report.md does not name $1:"; tr -d '\001' < "$report"; exit 1; fi
       }
       equals "output failed_count" "{{ step.triage.outputs.failed_count }}" 2
       equals "output log_failed_test" "{{ step.triage.outputs.log_failed_test }}" TestCheckout
