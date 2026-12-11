@@ -62,6 +62,11 @@ const CapabilityControlPlaneResourcesAI Capability = "controlplane-resources-ai"
 // kinds may predate the Skill kind, and would refuse it.
 const CapabilityControlPlaneResourcesSkills Capability = "controlplane-resources-skills"
 
+// CapabilityControlPlaneResourcesQualityGates is whether the control plane takes Quality Gates
+// (the QualityGate kind) through the control_plane_resource arm. A control plane serves Quality
+// Gates only on PostgreSQL with them turned on, and one that predates their sync refuses them.
+const CapabilityControlPlaneResourcesQualityGates Capability = "controlplane-resources-qualitygates"
+
 // CapabilityMultiNamespaceSync is whether the control plane reads the namespace fields of the
 // sync API and the environment-id header, and keys GitOps ownership by (agentId, namespace).
 // Without it an agent must sync one namespace per Environment.

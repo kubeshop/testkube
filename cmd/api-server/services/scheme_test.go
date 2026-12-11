@@ -21,6 +21,7 @@ func TestNewControllerScheme(t *testing.T) {
 		{Group: "ai.testkube.io", Version: "v1alpha1", Kind: "MCPServer"},
 		{Group: "ai.testkube.io", Version: "v1alpha1", Kind: "LLMProvider"},
 		{Group: "insights.testkube.io", Version: "v1alpha1", Kind: "Board"},
+		{Group: "qualitygates.testkube.io", Version: "v1alpha1", Kind: "QualityGate"},
 		{Group: "tests.testkube.io", Version: "v1", Kind: "TestTrigger"},
 		{Group: "testworkflows.testkube.io", Version: "v1", Kind: "TestWorkflow"},
 	} {
