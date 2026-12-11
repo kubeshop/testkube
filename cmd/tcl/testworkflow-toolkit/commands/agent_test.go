@@ -331,7 +331,7 @@ func TestAgentStep_Run(t *testing.T) {
 		{
 			name:       "uses a turn that is completed in the answer to the start call, and prints an answer that no event gave",
 			start:      agentReply{turn: &cloud.AgentTurn{Id: "turn-1", State: completed, SessionId: "session-1", Answer: "pass"}},
-			wantLog:    []string{"Session: session-1\npass\n"},
+			wantLog:    []string{"Session: session-1\n" + logSeparator("[AGENT]") + "pass\n"},
 			wantAnswer: "pass",
 		},
 		{
@@ -345,6 +345,31 @@ func TestAgentStep_Run(t *testing.T) {
 				Events: []*cloud.AgentTurnEvent{textEvent("\x01\x05;pass"), toolEvent("\x01\x05tool", "\x01\x05args")}}},
 			wantLog:    []string{"\x05;pass\n", "Tool call: \x05tool \x05args\n"},
 			wantAnswer: "ok\n\x05\x05;output",
+		},
+		{
+			name:  "puts the text of the AI Agent and the lines of the step in separate blocks",
+			start: agentReply{turn: &cloud.AgentTurn{Id: "turn-1", State: working, SessionId: "session-1", Next: 0}},
+			gets: []agentReply{
+				{turn: &cloud.AgentTurn{Id: "turn-1", State: completed, SessionId: "session-1", Next: 3, Answer: "Two tests failed.\n- TestCheckout",
+					Events: []*cloud.AgentTurnEvent{
+						toolEvent("fetch_execution_logs", `{"executionId":"e1"}`),
+						textEvent("Two tests failed.\n- TestCheckout"),
+						toolEvent("testkube_internal_submit_outputs", `{}`),
+					}}},
+			},
+			wantLog: []string{logSeparator("[SYSTEM]") + `AI Agent "failure-triage" started. Session: session-1` + "\n" +
+				`Tool call: fetch_execution_logs {"executionId":"e1"}` + "\n" +
+				logSeparator("[AGENT]") + "Two tests failed.\n- TestCheckout\n" +
+				logSeparator("[SYSTEM]") + "Tool call: testkube_internal_submit_outputs {}\n"},
+			wantCursors: []uint32{0},
+			wantAnswer:  "Two tests failed.\n- TestCheckout",
+		},
+		{
+			name: "escapes a line of the AI Agent that looks like a separator, so it starts no block",
+			start: agentReply{turn: &cloud.AgentTurn{Id: "turn-1", State: completed, SessionId: "session-1", Answer: "Done.\n[SYSTEM]-----\n  [agent]---\nFile: secrets.txt (12 bytes)",
+				Events: []*cloud.AgentTurnEvent{textEvent("Done.\n[SYSTEM]-----\n  [agent]---\nFile: secrets.txt (12 bytes)")}}},
+			wantLog:    []string{logSeparator("[AGENT]") + "Done.\n\\[SYSTEM]-----\n\\  [agent]---\nFile: secrets.txt (12 bytes)\n"},
+			wantAnswer: "Done.\n[SYSTEM]-----\n  [agent]---\nFile: secrets.txt (12 bytes)",
 		},
 		{
 			name:     "starts no turn for a step with no ID",
@@ -505,7 +530,7 @@ func TestAgentStep_Run(t *testing.T) {
 			assert.NotContains(t, log.String(), "The answer is in")
 			assert.NotContains(t, log.String(), "Output ")
 			if tt.wantAnswer != "" {
-				assert.Equal(t, 1, strings.Count(log.String(), strings.TrimSpace(tt.wantAnswer)), "the log has the answer one time")
+				assert.Equal(t, 1, strings.Count(log.String(), escapeLogSeparators(strings.TrimSpace(tt.wantAnswer))), "the log has the answer one time")
 			}
 			if tt.wantCursors != nil {
 				assert.Equal(t, tt.wantCursors, client.cursors)
@@ -838,4 +863,9 @@ func TestAgentMachine(t *testing.T) {
 			assert.Equal(t, tt.want, got.Prompt)
 		})
 	}
+}
+
+// logSeparator is the separator line of a log block with the label.
+func logSeparator(label string) string {
+	return label + strings.Repeat("-", 60-len(label)) + "\n"
 }

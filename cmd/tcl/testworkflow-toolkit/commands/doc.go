@@ -21,10 +21,13 @@
 //
 // agent.go runs the `agent` step: one turn of an AI Agent that runs in the control plane. The
 // command starts the turn, reads it until its end, prints its tool calls and text to the step
-// log, and writes the answer to a file. The log shows what the AI Agent returned, as it is: the
-// command adds one line for the start, one for each tool call and one for each file of the AI
-// Agent, and no line for the answer file or for the outputs. A later step reads those through
-// expressions. The command also writes the file agent.json in the results directory of the
+// log, and writes the answer to a file. The log has blocks, so a reader sees which lines the
+// model wrote: a [SYSTEM] block holds the lines of the step (the start, each tool call, each file
+// and the warnings), and an [AGENT] block holds the text of the AI Agent, as it is. A separator
+// line starts a block when the source changes. The text of the AI Agent can come from an
+// attacker, so a line of it that starts like a separator gets a backslash, and only the step can
+// start a block. The log has no line for the answer file or for the outputs. A later step reads
+// those through expressions. The command also writes the file agent.json in the results directory of the
 // step, with the session and the name of the AI Agent. The init process reads it for
 // step.<id>.agent.session and step.<id>.agent.name. The command writes it when the control plane
 // first gives the session ID, so a failed turn has it too. The session is not a step output: the

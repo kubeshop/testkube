@@ -42,6 +42,19 @@ import (
 // agentSubject names the agent step in an error of its definition.
 const agentSubject = "The agent step"
 
+// The log of an agent step has blocks, so a reader sees which lines the model wrote. A block
+// starts with a separator line that names its source, and the step prints a separator only when
+// the source changes.
+const (
+	// agentLogSystem marks the lines that the step writes: the start, the tool calls, the files
+	// and the warnings.
+	agentLogSystem = "SYSTEM"
+	// agentLogAgent marks the text of the AI Agent, as the model wrote it.
+	agentLogAgent = "AGENT"
+	// agentLogSeparatorWidth is the width of a separator line, the source included.
+	agentLogSeparatorWidth = 60
+)
+
 const (
 	agentPollInterval = 2 * time.Second
 	// agentCallTimeout limits one call, so a connection that hangs counts as a failed call.
@@ -134,6 +147,8 @@ type agentStep struct {
 	pollInterval time.Duration
 	// lastText is the last text of the AI Agent that the step printed.
 	lastText string
+	// logSource is the source of the current block of the log. It is empty before the first block.
+	logSource string
 }
 
 // run runs the turn and gives the declared outputs a value. When the turn gives no valid
@@ -323,11 +338,12 @@ func (s *agentStep) printEvents(events []*cloud.AgentTurnEvent) {
 	}
 }
 
-// printText prints a text of the AI Agent and keeps it, so the step does not print the answer
-// a second time.
+// printText prints a text of the AI Agent in an AGENT block and keeps it, so the step does not
+// print the answer a second time.
 func (s *agentStep) printText(text string) {
 	if text = strings.TrimSpace(text); text != "" {
-		s.printf("%s\n", text)
+		s.startLogBlock(agentLogAgent)
+		fmt.Fprintf(s.out, "%s\n", escapeLogSeparators(text))
 		s.lastText = text
 	}
 }
@@ -492,8 +508,34 @@ func (s *agentStep) toolOutputs() bool {
 	return capabilities.Enabled(s.capabilities, capabilities.CapabilityAgentStepOutputs)
 }
 
+// printf prints a line of the step in a SYSTEM block.
 func (s *agentStep) printf(format string, args ...any) {
+	s.startLogBlock(agentLogSystem)
 	fmt.Fprintf(s.out, format, args...)
+}
+
+// startLogBlock prints the separator of a block when the source changes.
+func (s *agentStep) startLogBlock(source string) {
+	if s.logSource == source {
+		return
+	}
+	s.logSource = source
+	label := "[" + source + "]"
+	fmt.Fprintf(s.out, "%s%s\n", label, strings.Repeat("-", agentLogSeparatorWidth-len(label)))
+}
+
+// escapeLogSeparators puts a backslash before each line of the model that starts like a
+// separator. The model can read text from an attacker, and an unescaped line could start a block
+// that looks like a SYSTEM block, with lines that seem to come from the step.
+func escapeLogSeparators(text string) string {
+	lines := strings.Split(text, "\n")
+	for i, line := range lines {
+		start := strings.ToUpper(strings.TrimLeft(line, " \t"))
+		if strings.HasPrefix(start, "["+agentLogSystem+"]") || strings.HasPrefix(start, "["+agentLogAgent+"]") {
+			lines[i] = "\\" + line
+		}
+	}
+	return strings.Join(lines, "\n")
 }
 
 // writeStepFile writes a file that the next steps read. They can run as a different user.
