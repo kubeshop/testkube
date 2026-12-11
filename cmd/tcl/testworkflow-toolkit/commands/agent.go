@@ -19,6 +19,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/spf13/cobra"
@@ -343,7 +345,7 @@ func (s *agentStep) printEvents(events []*cloud.AgentTurnEvent) {
 func (s *agentStep) printText(text string) {
 	if text = strings.TrimSpace(text); text != "" {
 		s.startLogBlock(agentLogAgent)
-		fmt.Fprintf(s.out, "%s\n", escapeLogSeparators(text))
+		fmt.Fprintf(s.out, "%s\n", logText(text))
 		s.lastText = text
 	}
 }
@@ -508,11 +510,26 @@ func (s *agentStep) toolOutputs() bool {
 	return capabilities.Enabled(s.capabilities, capabilities.CapabilityAgentStepOutputs)
 }
 
-// printf prints a line of the step in a SYSTEM block.
+// printf prints a line of the step in a SYSTEM block. The arguments can hold text of the model,
+// such as the arguments of a tool call or the message of a failed turn, so the line goes through
+// logText too.
 func (s *agentStep) printf(format string, args ...any) {
 	s.startLogBlock(agentLogSystem)
-	fmt.Fprintf(s.out, format, args...)
+	fmt.Fprint(s.out, logText(fmt.Sprintf(format, args...)))
 }
+
+// finalError starts a SYSTEM block for the error that ends the step, because the error comes after
+// the last block and can follow text of the model. The text of the error can hold text of the
+// model, so it goes through logText. The error keeps its chain, so its stop reason stays.
+func (s *agentStep) finalError(err error) error {
+	s.startLogBlock(agentLogSystem)
+	return &logSafeError{err: err}
+}
+
+type logSafeError struct{ err error }
+
+func (e *logSafeError) Error() string { return logText(e.err.Error()) }
+func (e *logSafeError) Unwrap() error { return e.err }
 
 // startLogBlock prints the separator of a block when the source changes.
 func (s *agentStep) startLogBlock(source string) {
@@ -524,11 +541,15 @@ func (s *agentStep) startLogBlock(source string) {
 	fmt.Fprintf(s.out, "%s%s\n", label, strings.Repeat("-", agentLogSeparatorWidth-len(label)))
 }
 
-// escapeLogSeparators puts a backslash before each line of the model that starts like a
-// separator. The model can read text from an attacker, and an unescaped line could start a block
-// that looks like a SYSTEM block, with lines that seem to come from the step.
-func escapeLogSeparators(text string) string {
-	lines := strings.Split(text, "\n")
+// logText makes text safe for the log of the step. The model can read text from an attacker, and
+// that text must not start a block that looks like a SYSTEM block. A terminal hides the escape
+// sequences and the control bytes, and some of them move the cursor over a line, so logText
+// removes them first. A carriage return becomes a line break, so its line gets the check too.
+// Then each line that starts like a separator gets a backslash.
+func logText(text string) string {
+	text = strings.ReplaceAll(text, "\r\n", "\n")
+	text = strings.ReplaceAll(text, "\r", "\n")
+	lines := strings.Split(visibleText(text), "\n")
 	for i, line := range lines {
 		start := strings.ToUpper(strings.TrimLeft(line, " \t"))
 		if strings.HasPrefix(start, "["+agentLogSystem+"]") || strings.HasPrefix(start, "["+agentLogAgent+"]") {
@@ -536,6 +557,55 @@ func escapeLogSeparators(text string) string {
 		}
 	}
 	return strings.Join(lines, "\n")
+}
+
+// visibleText removes the escape sequences, the control characters other than a line break and a
+// tab, and the format characters, such as a zero width space or a change of text direction.
+func visibleText(text string) string {
+	var b strings.Builder
+	for i := 0; i < len(text); {
+		if text[i] == 0x1b {
+			i = skipEscapeSequence(text, i)
+			continue
+		}
+		r, size := utf8.DecodeRuneInString(text[i:])
+		i += size
+		if (unicode.IsControl(r) && r != '\n' && r != '\t') || unicode.Is(unicode.Cf, r) {
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
+// skipEscapeSequence returns the index after the escape sequence at i: a CSI sequence ends with a
+// byte from 0x40 to 0x7e, an OSC sequence ends with BEL or ESC \, and another sequence is two bytes.
+func skipEscapeSequence(text string, i int) int {
+	i++
+	if i >= len(text) {
+		return i
+	}
+	switch text[i] {
+	case '[':
+		for i++; i < len(text); i++ {
+			if text[i] >= 0x40 && text[i] <= 0x7e {
+				return i + 1
+			}
+		}
+		return i
+	case ']':
+		for i++; i < len(text); i++ {
+			if text[i] == 0x07 {
+				return i + 1
+			}
+			if text[i] == 0x1b && i+1 < len(text) && text[i+1] == '\\' {
+				return i + 2
+			}
+		}
+		return i
+	default:
+		return i + 1
+	}
 }
 
 // writeStepFile writes a file that the next steps read. They can run as a different user.
@@ -595,7 +665,7 @@ func NewAgentCmd() *cobra.Command {
 				toolkitcommon.Fail(step.failWithDefaults(spec.Outputs, err))
 			}
 			if err := step.run(cmd.Context(), resolved); err != nil {
-				toolkitcommon.Fail(err)
+				toolkitcommon.Fail(step.finalError(err))
 			}
 		},
 	}
