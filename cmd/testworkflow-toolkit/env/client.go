@@ -2,9 +2,7 @@ package env
 
 import (
 	"context"
-	"crypto/tls"
 	"crypto/x509"
-	"errors"
 	"fmt"
 	"math"
 	"net"
@@ -42,7 +40,6 @@ import (
 	"github.com/kubeshop/testkube/pkg/k8sclient"
 	"github.com/kubeshop/testkube/pkg/log"
 	"github.com/kubeshop/testkube/pkg/secret"
-	"github.com/kubeshop/testkube/pkg/testworkflows/testworkflowconfig"
 	"github.com/kubeshop/testkube/pkg/ui"
 )
 
@@ -213,7 +210,7 @@ func CloudInternal() (cloud.TestKubeCloudAPIClient, error) {
 		if err != nil {
 			return nil, fmt.Errorf("failed to load the system CA certificates: %w", err)
 		}
-		tlsConfig, err := controlPlaneTLSConfig(cfg, systemRoots)
+		tlsConfig, err := cfg.TLSConfig(systemRoots)
 		if err != nil {
 			return nil, fmt.Errorf("failed to connect with Cloud: %w", err)
 		}
@@ -224,23 +221,6 @@ func CloudInternal() (cloud.TestKubeCloudAPIClient, error) {
 		cloudClient = cloud.NewTestKubeCloudAPIClient(cloudConn)
 	}
 	return cloudClient, nil
-}
-
-// controlPlaneTLSConfig returns the TLS settings for the connection to the control plane.
-// They are the same settings that the runner uses, so the toolkit verifies the certificate
-// unless the runner skips the verification. A nil result means a connection without TLS.
-func controlPlaneTLSConfig(conn testworkflowconfig.WorkerConnectionConfig, systemRoots *x509.CertPool) (*tls.Config, error) {
-	if conn.TlsInsecure {
-		return nil, nil
-	}
-	if conn.SkipVerify {
-		return &tls.Config{MinVersion: tls.VersionTLS12, InsecureSkipVerify: true}, nil //nolint:gosec // only when the runner skips the verification
-	}
-	roots := systemRoots.Clone()
-	if conn.RootCAs != "" && !roots.AppendCertsFromPEM([]byte(conn.RootCAs)) {
-		return nil, errors.New("the CA certificates of the runner contain no valid PEM certificate")
-	}
-	return &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: roots}, nil
 }
 
 func Cloud() (controlplaneclient.Client, error) {

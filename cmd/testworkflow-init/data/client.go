@@ -2,8 +2,13 @@ package data
 
 import (
 	"context"
+	"crypto/x509"
 	"strings"
 	"sync"
+
+	// The init process runs in the image of a step, and that image can have no CA
+	// certificates. The fallback roots let it verify a public certificate there.
+	_ "golang.org/x/crypto/x509roots/fallback"
 
 	"github.com/kubeshop/testkube/cmd/testworkflow-init/constants"
 	"github.com/kubeshop/testkube/cmd/testworkflow-init/output"
@@ -34,7 +39,15 @@ func CloudClient() controlplaneclient.Client {
 		cfg := GetState().InternalConfig
 		conn := cfg.Worker.Connection
 		logger := log.NewSilent()
-		grpcConn, err := agentclient.NewVeryInsecureGRPCClientDoNotUseThisClientUnlessYouAreReallySureYouKnowWhatYouAreDoing(context.Background(), conn.TlsInsecure, conn.Url, logger)
+		systemRoots, err := x509.SystemCertPool()
+		if err != nil {
+			output.ExitErrorf(constants.CodeInternal, "failed to load the system CA certificates: %s", err.Error())
+		}
+		tlsConfig, err := conn.TLSConfig(systemRoots)
+		if err != nil {
+			output.ExitErrorf(constants.CodeInternal, "failed to connect with the Control Plane: %s", err.Error())
+		}
+		grpcConn, err := agentclient.NewGRPCConnectionWithTLSConfig(context.Background(), tlsConfig, conn.Url, logger)
 		if err != nil {
 			output.ExitErrorf(constants.CodeInternal, "failed to connect with the Control Plane: %s", err.Error())
 		}

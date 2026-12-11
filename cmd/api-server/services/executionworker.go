@@ -41,6 +41,7 @@ func CreateExecutionWorker(
 		namespacesConfig[n] = kubernetesworker.NamespaceConfig{DefaultServiceAccountName: s}
 	}
 	insecureRegistries := commons.TrimAndFilterRegistries(cfg.InsecureRegistries)
+	pinnedCAs, rootCAs := executionCAs(cfg)
 	return executionworker.NewKubernetes(clientSet, processor, kubernetesworker.Config{
 		Cluster: kubernetesworker.ClusterConfig{
 			Id:                 clusterId,
@@ -60,7 +61,8 @@ func CreateExecutionWorker(
 			ApiKey:      cfg.TestkubeProAPIKey, // TODO: Build hash with the runner's API Key?
 			SkipVerify:  cfg.TestkubeProSkipVerify,
 			TlsInsecure: cfg.TestkubeProTLSInsecure,
-			RootCAs:     executionRootCAs(cfg),
+			PinnedCAs:   pinnedCAs,
+			RootCAs:     rootCAs,
 
 			// TODO: Prepare ControlPlane interface for OSS, so we may unify the communication
 			LocalApiUrl: fmt.Sprintf("http://%s:%d", cfg.APIServerFullname, cfg.APIServerPort),
@@ -102,40 +104,48 @@ func CreateExecutionWorker(
 // They go in a pod annotation, and Kubernetes limits the size of all annotations together.
 const maxRootCAsSize = 32 * 1024
 
-// executionRootCAs returns the custom CA certificates that the runner trusts for the control plane,
-// so that the toolkit in the execution pod can verify the same certificate.
-func executionRootCAs(cfg *config.Config) string {
+// executionCAs returns the custom CA certificates that the runner trusts for the control plane,
+// so that the execution pod can verify the same certificate.
+func executionCAs(cfg *config.Config) (pinned, roots string) {
 	if cfg.TestkubeProTLSInsecure || cfg.TestkubeProSkipVerify {
-		return ""
+		return "", ""
 	}
-	rootCAs, err := controlPlaneRootCAs(cfg.TestkubeProCAFile, os.Getenv("SSL_CERT_DIR")) //nolint:staticcheck // the runner still reads the deprecated CA file
+	pinned, roots, err := controlPlaneCAs(cfg.TestkubeProCAFile, os.Getenv("SSL_CERT_DIR")) //nolint:staticcheck // the runner still reads the deprecated CA file
 	if err != nil {
 		log.DefaultLogger.Warnw("execution pods do not get the custom CA certificates of the runner", "error", err)
-		return ""
+		return "", ""
 	}
-	return rootCAs
+	return pinned, roots
 }
 
-// controlPlaneRootCAs reads the PEM certificates from caFile and from the files in the certDirs list.
-// The list has the format of SSL_CERT_DIR, which the runner uses to add CA certificates to the system roots.
-func controlPlaneRootCAs(caFile, certDirs string) (string, error) {
-	var files []string
+// controlPlaneCAs reads the CA certificates that the runner uses for the control plane.
+// With a caFile, the runner trusts only that file, so its certificates are pinned and the
+// directories are not read. Otherwise the runner adds the files in certDirs to the system roots.
+// The certDirs list has the format of SSL_CERT_DIR.
+func controlPlaneCAs(caFile, certDirs string) (pinned, roots string, err error) {
 	if caFile != "" {
-		files = append(files, caFile)
+		pinned, err = readPEMCertificates([]string{caFile})
+		return pinned, "", err
 	}
+	var files []string
 	for _, dir := range filepath.SplitList(certDirs) {
 		entries, err := os.ReadDir(dir)
 		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}
 		if err != nil {
-			return "", fmt.Errorf("read CA directory %s: %w", dir, err)
+			return "", "", fmt.Errorf("read CA directory %s: %w", dir, err)
 		}
 		for _, entry := range entries {
 			files = append(files, filepath.Join(dir, entry.Name()))
 		}
 	}
+	roots, err = readPEMCertificates(files)
+	return "", roots, err
+}
 
+// readPEMCertificates returns the PEM certificates of the files and ignores other PEM blocks.
+func readPEMCertificates(files []string) (string, error) {
 	var out []byte
 	for _, file := range files {
 		info, err := os.Stat(file)
