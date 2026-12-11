@@ -46,6 +46,12 @@ func CheckName(name string) error {
 	if strings.ContainsFunc(name, unicode.IsControl) {
 		return fmt.Errorf("the file name %q has a control character: use only printable characters", name)
 	}
+	// A format character, such as a bidirectional override or a zero width space, makes the name
+	// in the log look different from the file. A line or paragraph separator starts a new line in
+	// some viewers of the log.
+	if strings.ContainsFunc(name, isHiddenCharacter) {
+		return fmt.Errorf("the file name %q has a format character or a line separator: use only printable characters", name)
+	}
 	if strings.Contains(name, `\`) {
 		return fmt.Errorf(`the file name %q has a "\": use "/" between the folders`, name)
 	}
@@ -60,7 +66,20 @@ func CheckName(name string) error {
 	if name == "." {
 		return errors.New(`the file name "." is the folder itself: give the name of a file in it`)
 	}
+	// A later step can give the name to a command, which then reads an element that starts with
+	// "-" as an option.
+	for _, element := range strings.Split(name, "/") {
+		if strings.HasPrefix(element, "-") {
+			return fmt.Errorf(`the file name %q has a part that starts with "-", which a command reads as an option: start the part with another character`, name)
+		}
+	}
 	return nil
+}
+
+// isHiddenCharacter reports whether r is a format character, a line separator or a paragraph
+// separator.
+func isHiddenCharacter(r rune) bool {
+	return unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp)
 }
 
 // Check returns an error when the files of one turn break a rule: a name that CheckName
