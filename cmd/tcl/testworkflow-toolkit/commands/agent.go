@@ -20,7 +20,6 @@ import (
 	"strings"
 	"time"
 	"unicode"
-	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/spf13/cobra"
@@ -542,73 +541,28 @@ func (s *agentStep) startLogBlock(source string) {
 }
 
 // logText makes text safe for the log of the step. The model can read text from an attacker, and
-// that text must not start a block that looks like a SYSTEM block. A terminal hides the escape
-// sequences and the control bytes, and some of them move the cursor over a line, so logText
-// removes them first. A carriage return, a line separator and a paragraph separator become a line
-// break, because a viewer of the log can start a new line at each, so their lines get the check
-// too. Then each line that starts like a separator, after any space, gets a backslash.
+// that text must not start a block that looks like a SYSTEM block. Control characters can move
+// the cursor over a line, so logText removes them. Without the ESC byte, an escape sequence shows
+// as plain text. A carriage return and the Unicode line and paragraph separators become a line
+// break, so their lines get the check too. Then each line that starts like a separator, after any
+// space, gets a backslash. The text stays as the model wrote it in all other places, so a reader
+// can copy it from the log.
 func logText(text string) string {
 	text = strings.NewReplacer("\r\n", "\n", "\r", "\n", "\u2028", "\n", "\u2029", "\n").Replace(text)
-	lines := strings.Split(visibleText(text), "\n")
+	text = strings.Map(func(r rune) rune {
+		if r != '\n' && r != '\t' && (unicode.IsControl(r) || unicode.Is(unicode.Cf, r)) {
+			return -1
+		}
+		return r
+	}, text)
+	lines := strings.Split(text, "\n")
 	for i, line := range lines {
-		// A terminal shows a space such as U+00A0 or U+3000 the same as an ASCII space.
 		start := strings.ToUpper(strings.TrimLeftFunc(line, unicode.IsSpace))
 		if strings.HasPrefix(start, "["+agentLogSystem+"]") || strings.HasPrefix(start, "["+agentLogAgent+"]") {
 			lines[i] = "\\" + line
 		}
 	}
 	return strings.Join(lines, "\n")
-}
-
-// visibleText removes the escape sequences, the control characters other than a line break and a
-// tab, and the format characters, such as a zero width space or a change of text direction.
-func visibleText(text string) string {
-	var b strings.Builder
-	for i := 0; i < len(text); {
-		if text[i] == 0x1b {
-			i = skipEscapeSequence(text, i)
-			continue
-		}
-		r, size := utf8.DecodeRuneInString(text[i:])
-		i += size
-		if (unicode.IsControl(r) && r != '\n' && r != '\t') || unicode.Is(unicode.Cf, r) {
-			continue
-		}
-		b.WriteRune(r)
-	}
-	return b.String()
-}
-
-// skipEscapeSequence returns the index after the escape sequence at i: a CSI sequence ends with a
-// byte from 0x40 to 0x7e, an OSC sequence ends with BEL or ESC \, and another sequence is two bytes.
-// A sequence also ends before a line break and does not remove it. Otherwise text with no end of
-// the sequence joins the next line to its own, and that line does not get the separator check.
-func skipEscapeSequence(text string, i int) int {
-	i++
-	if i >= len(text) || text[i] == '\n' {
-		return i
-	}
-	switch text[i] {
-	case '[':
-		for i++; i < len(text) && text[i] != '\n'; i++ {
-			if text[i] >= 0x40 && text[i] <= 0x7e {
-				return i + 1
-			}
-		}
-		return i
-	case ']':
-		for i++; i < len(text) && text[i] != '\n'; i++ {
-			if text[i] == 0x07 {
-				return i + 1
-			}
-			if text[i] == 0x1b && i+1 < len(text) && text[i+1] == '\\' {
-				return i + 2
-			}
-		}
-		return i
-	default:
-		return i + 1
-	}
 }
 
 // writeStepFile writes a file that the next steps read. They can run as a different user.
