@@ -1,6 +1,7 @@
 package expressions
 
 import (
+	math2 "math"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -65,4 +66,44 @@ func TestEvalTemplate_LargeNumbers(t *testing.T) {
 			assert.Equal(t, want, got)
 		})
 	}
+}
+
+func TestToInt_OutOfRange(t *testing.T) {
+	tests := []struct {
+		name  string
+		value interface{}
+		want  int64
+		err   string
+	}{
+		{name: "the largest float below 2^63", value: 9.2e18, want: 9200000000000000000},
+		{name: "-2^63 is in range", value: -9223372036854775808.0, want: -9223372036854775808},
+		{name: "2^63", value: 9223372036854775808.0, err: "error while converting value to integer: 9223372036854776000 does not fit in an integer"},
+		{name: "a large float", value: 1e300, err: "error while converting value to integer: 1e+300 does not fit in an integer"},
+		{name: "a large negative float", value: -1e19, err: "error while converting value to integer: -10000000000000000000 does not fit in an integer"},
+		{name: "NaN", value: math2.NaN(), err: "error while converting value to integer: NaN does not fit in an integer"},
+		{name: "infinity", value: math2.Inf(1), err: "error while converting value to integer: +Inf does not fit in an integer"},
+		{name: "a large float string", value: "1e300", err: "error while converting value to integer: 1e+300 does not fit in an integer"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := toInt(tt.value)
+			if tt.err != "" {
+				assert.EqualError(t, err, tt.err)
+				return
+			}
+			assert.NoError(t, err)
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
+func TestFloorCeilRoundInt_OutOfRange(t *testing.T) {
+	for _, expr := range []string{`floor(1e300)`, `ceil(-1e19)`, `round(1e19)`, `int(1e300)`, `int(9.3e18)`, `floor((-2) ** 0.5)`} {
+		t.Run(expr, func(t *testing.T) {
+			_, err := Compile(expr)
+			assert.ErrorContains(t, err, "does not fit in an integer")
+		})
+	}
+	assert.Equal(t, `9200000000000000000`, MustCompile(`floor(9.2e18)`).String())
+	assert.Equal(t, `-3`, MustCompile(`int(-3.9)`).String())
 }
