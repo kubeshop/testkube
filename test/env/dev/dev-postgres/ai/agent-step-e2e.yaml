@@ -1,11 +1,11 @@
 # The AI Agent of the agent-step-e2e workflow. The built-in Testkube link lists no tools, so every Testkube tool is off
 # and a turn has only the internal tools. Without the link, a new AI Agent gets the default Testkube tools.
+# It has no displayName: the step finds an AI Agent by its name, and the name defaults to metadata.name.
 apiVersion: ai.testkube.io/v1alpha1
 kind: AIAgent
 metadata:
   name: agent-step-e2e
 spec:
-  displayName: Agent step e2e
   description: The AI Agent of the agent-step-e2e workflow. It has no MCP tools, so a turn has only the internal tools.
   instructions: You are an automated test. Do exactly what the prompt says and nothing else.
   mcpServers:
