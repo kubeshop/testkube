@@ -1,12 +1,15 @@
-# The AI Agent of the agent-step-e2e workflow. The built-in Testkube link lists no tools, so every Testkube tool is off
-# and a turn has only the internal tools. Without the link, a new AI Agent gets the default Testkube tools.
+# The AI Agent of the agent-step-e2e workflow. Of the Testkube tools it has only fetch_execution_logs, so a
+# turn can read the log of its own execution and nothing else. Without the testkube link, a new AI Agent
+# gets the default Testkube tools.
 # It has no displayName: the step finds an AI Agent by its name, and the name defaults to metadata.name.
 apiVersion: ai.testkube.io/v1alpha1
 kind: AIAgent
 metadata:
   name: agent-step-e2e
 spec:
-  description: The AI Agent of the agent-step-e2e workflow. It has no MCP tools, so a turn has only the internal tools.
+  description: The AI Agent of the agent-step-e2e workflow. It reads the log of an execution and reports the failed test.
   instructions: You are an automated test. Do exactly what the prompt says and nothing else.
   mcpServers:
   - name: testkube
+    tools:
+      fetch_execution_logs: { enabled: true, autoApproved: true }
