@@ -62,7 +62,10 @@ spec:
     condition: always
     container:
       env:
+      - name: STATUS
+        value: "{{ step.stopped.status }}"
       - name: VERDICT
         value: "{{ step.stopped.outputs.verdict }}"
     shell: |
+      test "$STATUS" = timeout || { echo "status: got '$STATUS', want timeout"; exit 1; }
       test "$VERDICT" = no-go || { echo "verdict: got '$VERDICT', want the default no-go"; exit 1; }
