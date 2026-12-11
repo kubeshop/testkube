@@ -132,7 +132,7 @@ func TestAgentStep_Run(t *testing.T) {
 		capabilitiesErr error
 		// retry runs the step after an attempt that left its answer and its turn data.
 		retry bool
-		// earlierFiles are the files of an earlier attempt in the files folder of the step.
+		// earlierFiles are the files of an earlier attempt in the results folder of the step.
 		earlierFiles map[string]string
 
 		wantErr     string
@@ -143,11 +143,11 @@ func TestAgentStep_Run(t *testing.T) {
 		wantOutputs map[string]string
 		// wantAnswer is the content of the file with the answer. Empty means no file.
 		wantAnswer string
-		// wantFiles are the files in the files folder of the step after the step. Nil means none.
+		// wantFiles are the files in the results folder of the step after the step. Nil means none.
 		wantFiles map[string]string
 	}{
 		{
-			name: "writes the files of a completed turn to the files folder of the step, with folders",
+			name: "writes the files of a completed turn to the results folder of the step, with folders",
 			start: agentReply{turn: &cloud.AgentTurn{Id: "turn-1", State: completed, SessionId: "session-1", Answer: "Done.", Files: []*cloud.AgentTurnFile{
 				{Name: "reports/2024/b.csv", Content: "b,c\n"},
 				{Name: "summary.md", Content: "# Summary"},
@@ -156,6 +156,14 @@ func TestAgentStep_Run(t *testing.T) {
 			wantLog:    []string{"File: reports/2024/b.csv (4 bytes)\n", "File: summary.md (9 bytes)\n", "File: verdict.txt (1 byte)\n"},
 			wantAnswer: "Done.",
 			wantFiles:  map[string]string{"reports/2024/b.csv": "b,c\n", "summary.md": "# Summary", "verdict.txt": "y"},
+		},
+		{
+			name: "keeps the answer apart from a file of the AI Agent with the same name",
+			start: agentReply{turn: &cloud.AgentTurn{Id: "turn-1", State: completed, SessionId: "session-1", Answer: "Done.", Files: []*cloud.AgentTurnFile{
+				{Name: agentResponseFile, Content: "mine"},
+			}}},
+			wantAnswer: "Done.",
+			wantFiles:  map[string]string{agentResponseFile: "mine"},
 		},
 		{
 			name:         "removes the files of an earlier attempt, so a file of the same name is the new one",
@@ -408,13 +416,14 @@ func TestAgentStep_Run(t *testing.T) {
 			if tt.noStepID {
 				step.resultsDir = ""
 			}
-			filesDir := filepath.Join(dir, "results", data.StepAgentFilesName)
+			resultsDir := filepath.Join(dir, "results")
+			dataDir := data.StepAgentDataDir(resultsDir)
 			for name, content := range tt.earlierFiles {
-				require.NoError(t, writeStepFile(filepath.Join(filesDir, filepath.FromSlash(name)), content))
+				require.NoError(t, writeStepFile(filepath.Join(resultsDir, filepath.FromSlash(name)), content))
 			}
 			if tt.retry {
-				require.NoError(t, writeStepFile(filepath.Join(step.resultsDir, agentResponseFile), "Go."))
-				require.NoError(t, writeStepFile(filepath.Join(step.resultsDir, data.StepAgentFile), `{"session":"session-1","name":"failure-triage"}`))
+				require.NoError(t, writeStepFile(filepath.Join(dataDir, agentResponseFile), "Go."))
+				require.NoError(t, writeStepFile(filepath.Join(dataDir, data.StepAgentFile), `{"session":"session-1","name":"failure-triage"}`))
 			}
 
 			spec := testworkflowsv1.StepAgent{Name: "failure-triage", Prompt: "Find the cause.", Model: "fast-model", Thinking: "low", AutoApprove: []string{"create_issue"}, Outputs: tt.outputs}
@@ -479,9 +488,9 @@ func TestAgentStep_Run(t *testing.T) {
 			if wantFiles == nil {
 				wantFiles = map[string]string{}
 			}
-			assert.Equal(t, wantFiles, readTree(t, filesDir))
+			assert.Equal(t, wantFiles, readTree(t, resultsDir))
 			assert.NoFileExists(t, filepath.Join(dir, "escape.txt"))
-			files := readDir(t, filepath.Join(dir, "results"))
+			files := readDir(t, dataDir)
 			if session := wantAgentSession(tt.noStepID, tt.start, tt.gets); session != "" {
 				var info map[string]string
 				require.NoError(t, json.Unmarshal([]byte(files[data.StepAgentFile]), &info))
@@ -791,15 +800,15 @@ func TestAgentMachine(t *testing.T) {
 	}
 }
 
-// TestAgentStep_WriteFiles covers a file that exists in the files folder when the step writes.
+// TestAgentStep_WriteFiles covers a file that exists in the results folder when the step writes.
 // One turn cannot cause it, because Check refuses two files with one name.
 func TestAgentStep_WriteFiles(t *testing.T) {
 	results := t.TempDir()
 	step := &agentStep{resultsDir: results, out: &bytes.Buffer{}}
-	require.NoError(t, writeStepFile(filepath.Join(step.filesDir(), "keep.txt"), "keep"))
+	require.NoError(t, writeStepFile(filepath.Join(step.resultsDir, "keep.txt"), "keep"))
 
 	err := step.writeFiles([]*cloud.AgentTurnFile{{Name: "a/ok.txt", Content: "ok"}, {Name: "keep.txt", Content: "new"}})
 
 	require.ErrorContains(t, err, `cannot write the file "keep.txt" of the AI Agent: a file with this name exists`)
-	assert.Equal(t, map[string]string{"keep.txt": "keep"}, readTree(t, step.filesDir()), "the step removes the files that it wrote and keeps the file that existed")
+	assert.Equal(t, map[string]string{"keep.txt": "keep"}, readTree(t, step.resultsDir), "the step removes the files that it wrote and keeps the file that existed")
 }

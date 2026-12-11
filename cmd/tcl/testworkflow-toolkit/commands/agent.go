@@ -53,7 +53,7 @@ const (
 	agentPollFailureLimit = 10
 )
 
-// agentResponseFile is the file in the step results directory that holds the answer. The
+// agentResponseFile is the file in the agent data folder of the step that holds the answer. The
 // answer is not a step output, because a step output has a size limit and an answer has none.
 // A later step gets its path from step.<id>.agent.responseFile.
 const agentResponseFile = data.StepAgentResponseName
@@ -123,7 +123,7 @@ type agentStep struct {
 	// outputsDir is the directory that the init process reads the step outputs from.
 	outputsDir string
 	// resultsDir is the results directory of the step. It is empty when the step has no ID. It
-	// holds the answer, the data of the turn and the folder with the files of the AI Agent.
+	// holds the files of the AI Agent.
 	resultsDir   string
 	pollInterval time.Duration
 	// lastText is the last text of the AI Agent that the step printed.
@@ -336,7 +336,7 @@ func (s *agentStep) writeAnswer(turn *cloud.AgentTurn, outputs map[string]testwo
 	// A turn can end on the outputs tool with no text. It then has no answer file, so
 	// step.<id>.agent.responseFile has no value, and a later step does not read an empty file.
 	if trimmed != "" {
-		if err := writeStepFile(filepath.Join(s.resultsDir, agentResponseFile), answer); err != nil {
+		if err := writeStepFile(filepath.Join(s.dataDir(), agentResponseFile), answer); err != nil {
 			return fmt.Errorf("cannot write the answer of the AI Agent: %w", err)
 		}
 	}
@@ -361,17 +361,18 @@ func (s *agentStep) writeAnswer(turn *cloud.AgentTurn, outputs map[string]testwo
 	return s.writeOutputs(values)
 }
 
-// filesDir is the folder of the files of the AI Agent. The AI Agent reads text from logs and
-// tools that an attacker can control, so it writes only to a folder of its own step. It cannot
-// change a file of the repository or of an earlier step, which a later step can run.
-func (s *agentStep) filesDir() string {
-	return filepath.Join(s.resultsDir, data.StepAgentFilesName)
+// dataDir is the folder with the answer and the data of the turn. It is not in the results
+// folder, because the AI Agent owns the whole results folder of its step.
+func (s *agentStep) dataDir() string {
+	return data.StepAgentDataDir(s.resultsDir)
 }
 
-// writeFiles writes the files of the AI Agent to the files folder of the step. It checks all
-// files before it writes one, and it removes the files that it wrote when a later write fails,
-// so a failed step leaves no part of the files. It prints the name of each file, because the
-// author matches the names in the artifact paths of the step.
+// writeFiles writes the files of the AI Agent to the results folder of the step, where a later
+// step reads them at step.<id>.results, as it reads the files of any step. The AI Agent reads
+// text that an attacker can control, so it writes only there: it cannot change a file of the
+// repository or of an earlier step, which a later step can run. The step checks all files before
+// it writes one, and it removes the files that it wrote when a later write fails, so a failed
+// step leaves no part of the files. It prints the name of each file.
 func (s *agentStep) writeFiles(files []*cloud.AgentTurnFile) error {
 	if len(files) == 0 {
 		return nil
@@ -380,13 +381,13 @@ func (s *agentStep) writeFiles(files []*cloud.AgentTurnFile) error {
 		return fmt.Errorf("the AI Agent wrote files that the step cannot write: %w", err)
 	}
 	// A later step can run as another user, so the modes are the same as in writeStepFile.
-	if err := os.MkdirAll(s.filesDir(), 0o777); err != nil {
-		return fmt.Errorf("cannot make the folder for the files of the AI Agent: %w", err)
+	if err := os.MkdirAll(s.resultsDir, 0o777); err != nil {
+		return fmt.Errorf("cannot make the results folder of the step: %w", err)
 	}
 	// The root keeps each write in the folder, also when a symbolic link changes after CheckLinks.
-	root, err := os.OpenRoot(s.filesDir())
+	root, err := os.OpenRoot(s.resultsDir)
 	if err != nil {
-		return fmt.Errorf("cannot open the folder for the files of the AI Agent: %w", err)
+		return fmt.Errorf("cannot open the results folder of the step: %w", err)
 	}
 	defer root.Close()
 	if err := agentfiles.CheckLinks(root, files); err != nil {
@@ -447,17 +448,21 @@ func byteCount(n int) string {
 }
 
 // removeTurnFiles removes the answer, the data and the files of the turn of an earlier attempt.
-// A retry of the step uses the same results directory, and the init process clears only the step
-// outputs. Without this, a later step reads the answer, the session or the files of the attempt
-// that failed.
+// A retry of the step uses the same folders, and the init process clears only the step outputs.
+// Without this, a later step reads the answer, the session or the files of the attempt that
+// failed. Only this step writes in its results folder, so the step empties it.
 func (s *agentStep) removeTurnFiles() error {
-	for _, name := range []string{agentResponseFile, data.StepAgentFile} {
-		if err := os.Remove(filepath.Join(s.resultsDir, name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return fmt.Errorf("cannot remove the %s file of an earlier attempt: %w", name, err)
-		}
+	if err := os.RemoveAll(s.dataDir()); err != nil {
+		return fmt.Errorf("cannot remove the answer of an earlier attempt: %w", err)
 	}
-	if err := os.RemoveAll(s.filesDir()); err != nil {
-		return fmt.Errorf("cannot remove the files of an earlier attempt: %w", err)
+	entries, err := os.ReadDir(s.resultsDir)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("cannot read the files of an earlier attempt: %w", err)
+	}
+	for _, entry := range entries {
+		if err := os.RemoveAll(filepath.Join(s.resultsDir, entry.Name())); err != nil {
+			return fmt.Errorf("cannot remove the files of an earlier attempt: %w", err)
+		}
 	}
 	return nil
 }
@@ -468,7 +473,7 @@ func (s *agentStep) writeInfo(info map[string]string) error {
 	if err != nil {
 		return fmt.Errorf("cannot encode the data of the turn: %w", err)
 	}
-	if err := writeStepFile(filepath.Join(s.resultsDir, data.StepAgentFile), string(content)); err != nil {
+	if err := writeStepFile(filepath.Join(s.dataDir(), data.StepAgentFile), string(content)); err != nil {
 		return fmt.Errorf("cannot write the data of the turn: %w", err)
 	}
 	return nil
