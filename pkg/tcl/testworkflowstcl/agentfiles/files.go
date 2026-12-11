@@ -33,11 +33,11 @@ const (
 	MaxNameBytes = 255
 )
 
-// CheckName returns an error for a name that the step cannot write as a file in its working
-// directory. A valid name is a relative path in its short form, with "/" between the folders.
+// CheckName returns an error for a name that the step cannot write as a file in its files
+// folder. A valid name is a relative path in its short form, with "/" between the folders.
 func CheckName(name string) error {
 	if name == "" {
-		return errors.New("the file name is empty: give a path relative to the working directory, such as reports/result.csv")
+		return errors.New("the file name is empty: give a relative path, such as reports/result.csv")
 	}
 	if len(name) > MaxNameBytes {
 		return fmt.Errorf("the file name has %d bytes, and the maximum is %d: use a shorter name", len(name), MaxNameBytes)
@@ -50,7 +50,7 @@ func CheckName(name string) error {
 		return fmt.Errorf(`the file name %q has a "\": use "/" between the folders`, name)
 	}
 	if !filepath.IsLocal(filepath.FromSlash(name)) {
-		return fmt.Errorf(`the file name %q is not in the working directory: give a relative path with no ".." that goes above it`, name)
+		return fmt.Errorf(`the file name %q goes above its folder: give a relative path with no ".." that goes above it`, name)
 	}
 	// The author matches the names in the artifact paths of the step, so a name must have one
 	// form only.
@@ -58,7 +58,7 @@ func CheckName(name string) error {
 		return fmt.Errorf("the file name %q is not in its short form: write it as %q", name, clean)
 	}
 	if name == "." {
-		return errors.New(`the file name "." is the working directory: give the name of a file in it`)
+		return errors.New(`the file name "." is the folder itself: give the name of a file in it`)
 	}
 	return nil
 }
@@ -100,25 +100,9 @@ func Check(files []*cloud.AgentTurnFile) error {
 	return nil
 }
 
-// CheckReserved returns an error when a file, written in the absolute directory workDir, is in
-// one of the reserved folders or is one of them. The workflow processes keep their own data in
-// these folders, and a working directory such as "/" contains them.
-func CheckReserved(workDir string, files []*cloud.AgentTurnFile, reserved []string) error {
-	for _, file := range files {
-		target := filepath.Join(workDir, filepath.FromSlash(file.GetName()))
-		for _, dir := range reserved {
-			if rel, err := filepath.Rel(dir, target); err == nil && filepath.IsLocal(rel) {
-				return fmt.Errorf("the file %q is in %s, which the step keeps for its own data: write the file in another folder", file.GetName(), dir)
-			}
-		}
-	}
-	return nil
-}
-
 // CheckLinks returns an error when the path of a file, in the root, has a symbolic link in an
-// element that exists. CheckReserved compares the names as text, so a link repo/link that points
-// to ../.steps/gate takes a file that CheckReserved accepts to a reserved folder. An earlier step
-// or a repository can make a link, so the step writes no file through one.
+// element that exists. A link can take a file out of the folder of the step, so the step writes
+// no file through one.
 func CheckLinks(root *os.Root, files []*cloud.AgentTurnFile) error {
 	for _, file := range files {
 		name := file.GetName()

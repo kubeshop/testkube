@@ -26,18 +26,18 @@ func TestCheckName(t *testing.T) {
 		in      string
 		wantErr string
 	}{
-		{name: "accepts a file in the working directory", in: "result.csv"},
+		{name: "accepts a file in the folder", in: "result.csv"},
 		{name: "accepts a file in nested folders", in: "reports/a.csv"},
 		{name: "accepts a name at the length limit", in: strings.Repeat("a", MaxNameBytes)},
 		{name: "refuses an empty name", in: "", wantErr: "the file name is empty"},
 		{name: "refuses a name above the length limit", in: strings.Repeat("a", MaxNameBytes+1), wantErr: "the file name has 256 bytes, and the maximum is 255"},
 		{name: "refuses a new line, which starts a new line in the step log", in: "a\n\x01\x05b", wantErr: "has a control character"},
 		{name: "refuses a backslash", in: `reports\a.csv`, wantErr: `use "/" between the folders`},
-		{name: "refuses an absolute path", in: "/etc/passwd", wantErr: "is not in the working directory"},
-		{name: "refuses a parent folder", in: "../a.csv", wantErr: "is not in the working directory"},
+		{name: "refuses an absolute path", in: "/etc/passwd", wantErr: "goes above its folder"},
+		{name: "refuses a parent folder", in: "../a.csv", wantErr: "goes above its folder"},
 		{name: "refuses a path that is not in its short form", in: "./reports//a.csv", wantErr: `write it as "reports/a.csv"`},
 		{name: "refuses a name that ends with a folder separator", in: "reports/", wantErr: `write it as "reports"`},
-		{name: "refuses the working directory", in: ".", wantErr: "is the working directory"},
+		{name: "refuses the folder itself", in: ".", wantErr: "is the folder itself"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -71,7 +71,7 @@ func TestCheck(t *testing.T) {
 		{
 			name:    "refuses a name that CheckName refuses",
 			files:   []*cloud.AgentTurnFile{{Name: "ok.txt"}, {Name: "../escape.txt"}},
-			wantErr: `the file name "../escape.txt" is not in the working directory`,
+			wantErr: `the file name "../escape.txt" goes above its folder`,
 		},
 		{
 			name:    "refuses a name that two files use",
@@ -100,37 +100,6 @@ func TestCheck(t *testing.T) {
 	}
 }
 
-func TestCheckReserved(t *testing.T) {
-	reserved := []string{"/.tktw", "/testkube/outputs", "/data/.steps"}
-	tests := []struct {
-		name    string
-		workDir string
-		files   []string
-		wantErr string
-	}{
-		{name: "accepts files in a working directory with no reserved folder", workDir: "/data", files: []string{"report.md", "steps/a.csv"}},
-		{name: "accepts a name that starts like a reserved folder", workDir: "/data", files: []string{".steps-copy/a.txt"}},
-		{name: "refuses a file in the step results folder", workDir: "/data", files: []string{"ok.md", ".steps/ref/agent.json"}, wantErr: `the file ".steps/ref/agent.json" is in /data/.steps`},
-		{name: "refuses a file that replaces a reserved folder", workDir: "/data", files: []string{".steps"}, wantErr: `the file ".steps" is in /data/.steps`},
-		{name: "refuses a file in the internal folder from the root directory", workDir: "/", files: []string{".tktw/bin/sh"}, wantErr: `is in /.tktw`},
-		{name: "refuses every file of a working directory in a reserved folder", workDir: "/.tktw/tmp", files: []string{"a.txt"}, wantErr: `is in /.tktw`},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			files := make([]*cloud.AgentTurnFile, len(tt.files))
-			for i, name := range tt.files {
-				files[i] = &cloud.AgentTurnFile{Name: name}
-			}
-			err := CheckReserved(tt.workDir, files, reserved)
-			if tt.wantErr == "" {
-				require.NoError(t, err)
-				return
-			}
-			require.ErrorContains(t, err, tt.wantErr)
-		})
-	}
-}
-
 func sizedFiles(n, size int) []*cloud.AgentTurnFile {
 	files := make([]*cloud.AgentTurnFile, n)
 	for i := range files {
@@ -149,7 +118,7 @@ func TestCheckLinks(t *testing.T) {
 		{name: "accepts a file in folders that do not exist", file: "new/reports/a.csv"},
 		{name: "accepts a file that replaces a file", file: "repo/a.txt"},
 		{
-			name:    "refuses a file in a link to a reserved folder, because CheckReserved reads only the name",
+			name:    "refuses a file in a link to another folder",
 			file:    "repo/link/agent.json",
 			wantErr: `the file "repo/link/agent.json" is in the symbolic link "repo/link"`,
 		},
