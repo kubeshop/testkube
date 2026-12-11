@@ -182,8 +182,11 @@ func validateQualityGateWorkflowRef(ref *qualitygatesv1.QualityGateWorkflowRef, 
 //     through a list again, so it costs one step per item;
 //   - gives _wc only a path under its item (_.value.b, as a.*.b writes it), so
 //     it cannot compute a bigger value per item;
-//   - writes + at most maxQualityGatePassConcats times, strings included, so a
-//     concatenation repeats a value only as often as it is written.
+//   - joins values at most maxQualityGatePassConcats times, strings included:
+//     each + counts once, and so does each argument after the first of a
+//     function that joins its arguments (qualityGatePassJoins: string and
+//     hash, whose string(a, a, a) is a + a + a), so a value is repeated only
+//     as often as it is written.
 //
 // The Control Plane checks a stored pass with QualityGatePassProblems again
 // before it runs it.
@@ -192,7 +195,13 @@ var qualityGatePassFunctions = []string{
 	"round", "string", "trim",
 }
 
-// maxQualityGatePassConcats is how many times a pass may write +.
+// qualityGatePassJoins are the functions a pass may call that join their
+// arguments into one value, so each argument after the first counts toward
+// maxQualityGatePassConcats as a + does.
+var qualityGatePassJoins = []string{"hash", "string"}
+
+// maxQualityGatePassConcats is how many times a pass may join values: each +,
+// and each argument after the first of a qualityGatePassJoins function.
 const maxQualityGatePassConcats = 16
 
 // QualityGatePassProblems returns what a parsed pass reads, calls and
@@ -212,8 +221,12 @@ func QualityGatePassProblems(expr expressions.Expression) (expressions.Usage, []
 			problems = append(problems, fn+"() is not one of the functions a pass may call ("+strings.Join(qualityGatePassFunctions[1:], ", ")+", and wildcards such as executions.*.status)")
 		}
 	}
-	if n := uses.Operators["+"]; n > maxQualityGatePassConcats {
-		problems = append(problems, fmt.Sprintf("writes + %d times; a pass may write it at most %d times", n, maxQualityGatePassConcats))
+	joins := uses.Operators["+"]
+	for _, fn := range qualityGatePassJoins {
+		joins += uses.ExtraArguments[fn]
+	}
+	if joins > maxQualityGatePassConcats {
+		problems = append(problems, fmt.Sprintf("joins values %d times (each + and each argument of string() or hash() after the first); a pass may join them at most %d times", joins, maxQualityGatePassConcats))
 	}
 	for _, s := range uses.Compiled {
 		switch s.Function {

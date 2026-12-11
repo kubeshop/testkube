@@ -111,3 +111,17 @@ func TestUses_OperatorsAndCompiledStrings(t *testing.T) {
 	assert.True(t, wildcard.Accessor, wildcard.Expression)
 	assert.NotContains(t, u.Reads, "_.value.name", "the item is left out of the outer reads")
 }
+
+// Uses counts the arguments each call passes after its first, inside compiled strings too, so a
+// check can bound the functions that join their arguments.
+func TestUses_ExtraArguments(t *testing.T) {
+	parsed, err := Parse(`string(a, b, c) + string(d) + hash(e, f) != "" && len(filter(g, "string(_.value, _.value) != ''")) > 0`)
+	require.NoError(t, err)
+	u, err := Uses(parsed)
+	require.NoError(t, err)
+	assert.Equal(t, 3, u.ExtraArguments["string"], "2 from string(a, b, c), 1 from the filter, none from string(d)")
+	assert.Equal(t, 1, u.ExtraArguments["hash"])
+	assert.Equal(t, 1, u.ExtraArguments["filter"])
+	require.Len(t, u.Compiled, 1)
+	assert.Equal(t, 1, u.Compiled[0].Usage.ExtraArguments["string"])
+}

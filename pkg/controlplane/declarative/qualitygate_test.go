@@ -269,7 +269,8 @@ func TestQualityGatePassFunctionsExist(t *testing.T) {
 // A pass stays in the subset whose values never grow past a small multiple of what it reads,
 // because the Control Plane runs it on every evaluation: no function that escapes, repeats or
 // makes values (tojson, map, split, join), filter reading only its item without going through a
-// list again, _wc given only a path, and a bounded number of +.
+// list again, _wc given only a path, and a bounded number of joins: each + and each argument of
+// string() or hash() after the first.
 func TestNormalize_QualityGatePassDoesNotExpand(t *testing.T) {
 	nested := `"\""`
 	for range 32 {
@@ -284,9 +285,15 @@ func TestNormalize_QualityGatePassDoesNotExpand(t *testing.T) {
 		`len(filter(executions, "len(filter(_.value.steps, '_.value.ok')) > 0")) > 0`: "goes through a list again",
 		`len(filter(executions, "len(_.value.steps.*.ok) > 0")) > 0`:                  "goes through a list again",
 		`len(_wc(executions, "_.value.name + _.value.name")) > 0`:                     "_wc() takes only a path",
-		strings.Repeat(`execution.name + `, 17) + `"" != ""`:                          "writes + 17 times",
+		strings.Repeat(`execution.name + `, 17) + `"" != ""`:                          "joins values 17 times",
+		// string() and hash() join their arguments, so each after the first counts as a +.
+		"hash(string(executions" + strings.Repeat(", executions", 17) + `)) != ""`:                    "joins values 17 times",
+		"hash(executions" + strings.Repeat(", executions", 17) + `) != ""`:                            "joins values 17 times",
+		`string(executions, executions) + "" + "" != ""` + strings.Repeat(` + ""`, 14):                "joins values 17 times",
+		`len(filter(executions, "string(_.value` + strings.Repeat(", _.value", 17) + `) != ''")) > 0`: "joins values 17 times",
 		// Inside the subset.
 		strings.Repeat(`execution.name + `, 16) + `"" != ""`:                                       "",
+		"string(executions" + strings.Repeat(", executions", 16) + `) != ""`:                       "",
 		`len(filter(executions, "_.value.status == 'passed' && _.value.name != ''")) > 0`:          "",
 		`string(execution.status) == "passed" && hash(execution.name) != "" && trim(" a ") == "a"`: "",
 		`at(executions, 0).status == "passed" && any(execution.status, "x") == "passed"`:           "",

@@ -32,6 +32,10 @@ type Usage struct {
 	Calls map[string]struct{}
 	// Operators counts each operator it applies, such as "+", once per place it is written.
 	Operators map[string]int
+	// ExtraArguments counts, by function, the arguments its calls pass after the first, spread or
+	// not, summed over the places it is called: string(a, b, c) adds 2 to "string". A function that
+	// joins its arguments, as string and hash do, repeats a value once for each.
+	ExtraArguments map[string]int
 	// Compiled are the strings it hands eval, map, filter and wildcards to compile, in the order
 	// they are written, each with its own Usage. Those Usages keep the item's reads.
 	Compiled []CompiledString
@@ -50,7 +54,12 @@ type CompiledString struct {
 }
 
 func newUsage() Usage {
-	return Usage{Reads: make(map[string]struct{}), Calls: make(map[string]struct{}), Operators: make(map[string]int)}
+	return Usage{
+		Reads:          make(map[string]struct{}),
+		Calls:          make(map[string]struct{}),
+		Operators:      make(map[string]int),
+		ExtraArguments: make(map[string]int),
+	}
 }
 
 // Uses returns every variable exp reads, every function it calls and every operator it applies
@@ -105,6 +114,9 @@ func (u *Usage) collect(exp Expression) error {
 		return nil
 	case *call:
 		u.Calls[e.name] = struct{}{}
+		if len(e.args) > 1 {
+			u.ExtraArguments[e.name] += len(e.args) - 1
+		}
 		for _, arg := range e.args {
 			if err := u.collect(arg.Expression); err != nil {
 				return err
@@ -153,6 +165,9 @@ func (u *Usage) collectString(c *call) error {
 	_, bare := parsed.(*accessor)
 	u.Compiled = append(u.Compiled, CompiledString{Function: c.name, Expression: str, Usage: inner, Accessor: bare})
 	maps.Copy(u.Calls, inner.Calls)
+	for fn, n := range inner.ExtraArguments {
+		u.ExtraArguments[fn] += n
+	}
 	for op, n := range inner.Operators {
 		u.Operators[op] += n
 	}

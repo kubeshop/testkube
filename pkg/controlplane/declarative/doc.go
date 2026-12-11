@@ -183,7 +183,9 @@
 // functions that give at most what they are given (len, int, float, bool,
 // string, floor, ceil, round, hash, at, trim, any, date, filter and
 // wildcards), a filter that reads only its item and does not go through a list
-// again, and at most 16 +. tojson, map, split, join, eval, range and jq are out:
+// again, and at most 16 joins: each + and each argument of string or hash after
+// the first, since string(a, a, a) repeats a as a + a + a does. tojson, map,
+// split, join, eval, range and jq are out:
 // each can make a short pass ask for gigabytes or more. The Control Plane
 // checks a stored pass with the same function before it runs it. Normalize writes
 // required: true on a check that leaves it out and drops an empty where,
