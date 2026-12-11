@@ -25,9 +25,37 @@ type state struct {
 	CurrentStatus string               `json:"s,omitempty"`
 	Output        map[string]string    `json:"o,omitempty"`
 	Steps         map[string]*StepData `json:"S,omitempty"`
+	// StepOutputs holds the step outputs as text, by step ID and then by name. It is apart from Output, because
+	// the output accessor compiles each value of Output as an expression, and a step output can come from outside
+	// the workflow. Only the step accessor reads it, and only the outputs directory of a step writes it.
+	StepOutputs map[string]map[string]string `json:"so,omitempty"`
 
 	Signature          []testworkflowconfig.SignatureConfig       `json:"G,omitempty"`
 	ContainerResources testworkflowconfig.ContainerResourceConfig `json:"R,omitempty"`
+
+	// Sensitive holds the values that credential() and identity_token() resolved at runtime. They live only in the
+	// process that resolved them, so they travel with the state for the next containers to keep masking them.
+	Sensitive []string `json:"x,omitempty"`
+}
+
+// AddSensitiveValues records values resolved at runtime as sensitive, so the containers after this one mask them too.
+func (s *state) AddSensitiveValues(values ...string) {
+	stateMu.Lock()
+	defer stateMu.Unlock()
+
+	for _, value := range values {
+		if value != "" && !slices.Contains(s.Sensitive, value) {
+			s.Sensitive = append(s.Sensitive, value)
+		}
+	}
+}
+
+// GetSensitiveValues returns the values that earlier containers, or this one, resolved at runtime as sensitive.
+func (s *state) GetSensitiveValues() []string {
+	stateMu.RLock()
+	defer stateMu.RUnlock()
+
+	return slices.Clone(s.Sensitive)
 }
 
 func (s *state) GetActions(groupIndex int) ([]lite.LiteAction, error) {
@@ -125,40 +153,30 @@ func (s *state) GetStepByID(id string) *StepData {
 	return nil
 }
 
-func stepOutputKey(stepId, name string) string {
-	return "step." + stepId + "." + name
-}
-
-func stepOutputPrefix(stepId string) string {
-	return "step." + stepId + "."
-}
-
 func (s *state) SetStepOutput(stepId, name, value string) {
 	stateMu.Lock()
 	defer stateMu.Unlock()
 
-	if s.Output == nil {
-		s.Output = make(map[string]string)
+	if s.StepOutputs == nil {
+		s.StepOutputs = make(map[string]map[string]string)
 	}
-	s.Output[stepOutputKey(stepId, name)] = value
+	if s.StepOutputs[stepId] == nil {
+		s.StepOutputs[stepId] = make(map[string]string)
+	}
+	s.StepOutputs[stepId][name] = value
 }
 
 func (s *state) ClearStepOutputs(stepId string) {
 	stateMu.Lock()
 	defer stateMu.Unlock()
 
-	prefix := stepOutputPrefix(stepId)
-	for k := range s.Output {
-		if strings.HasPrefix(k, prefix) {
-			delete(s.Output, k)
-		}
-	}
+	delete(s.StepOutputs, stepId)
 }
 
+// GetStepOutput returns the text of a step output. The text is a plain value, and no expression compiles it.
 func (s *state) GetStepOutput(stepId, name string) (interface{}, bool, error) {
-	key := stepOutputKey(stepId, name)
 	stateMu.RLock()
-	v, ok := s.Output[key]
+	v, ok := s.StepOutputs[stepId][name]
 	stateMu.RUnlock()
 
 	if !ok {

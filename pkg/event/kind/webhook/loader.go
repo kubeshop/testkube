@@ -66,7 +66,7 @@ type WebhooksLoader struct {
 	maintenance                   maintenance.State
 }
 
-// WithMaintenance stops webhook deliveries while state is in drain or read-only.
+// WithMaintenance stops webhook deliveries while state is in cordon or read-only.
 func WithMaintenance(state maintenance.State) WebhookLoaderOption {
 	return func(loader *WebhooksLoader) {
 		loader.maintenance = state

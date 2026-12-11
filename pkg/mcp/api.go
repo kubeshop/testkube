@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -692,6 +693,10 @@ func (c *APIClient) RunWorkflow(ctx context.Context, params tools.RunWorkflowPar
 
 	if params.Target != nil {
 		body["target"] = convertTargetToExecutionTarget(params.Target)
+	}
+
+	if params.Silent {
+		maps.Copy(body, tools.SilentExecutionFields())
 	}
 
 	return c.makeRequest(ctx, APIRequest{

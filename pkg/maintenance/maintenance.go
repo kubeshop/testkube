@@ -16,18 +16,18 @@ type Mode int32
 
 const (
 	None Mode = iota
-	Drain
+	Cordon
 	ReadOnly
 )
 
 const (
 	noneName     = "none"
-	drainName    = "drain"
+	cordonName   = "cordon"
 	readOnlyName = "read-only"
 )
 
 // Names lists the modes as the CLI and the REST API spell them.
-var Names = []string{noneName, drainName, readOnlyName}
+var Names = []string{noneName, cordonName, readOnlyName}
 
 // ErrMaintenance is returned (wrapped) when an action is refused because of the maintenance mode.
 var ErrMaintenance = errors.New("maintenance mode")
@@ -61,8 +61,8 @@ func Parse(s string) (Mode, error) {
 	switch strings.ToLower(strings.TrimSpace(s)) {
 	case "", noneName:
 		return None, nil
-	case drainName:
-		return Drain, nil
+	case cordonName:
+		return Cordon, nil
 	case readOnlyName, "readonly", "read_only":
 		return ReadOnly, nil
 	}
@@ -73,8 +73,8 @@ func (m Mode) String() string {
 	switch m {
 	case None:
 		return noneName
-	case Drain:
-		return drainName
+	case Cordon:
+		return cordonName
 	default:
 		return readOnlyName
 	}
@@ -107,8 +107,8 @@ func FromProto(m cloud.MaintenanceMode) Mode {
 	switch m {
 	case cloud.MaintenanceMode_MAINTENANCE_MODE_NONE:
 		return None
-	case cloud.MaintenanceMode_MAINTENANCE_MODE_DRAIN:
-		return Drain
+	case cloud.MaintenanceMode_MAINTENANCE_MODE_CORDON:
+		return Cordon
 	default:
 		return ReadOnly
 	}
@@ -119,8 +119,8 @@ func (m Mode) ToProto() cloud.MaintenanceMode {
 	switch m {
 	case None:
 		return cloud.MaintenanceMode_MAINTENANCE_MODE_NONE
-	case Drain:
-		return cloud.MaintenanceMode_MAINTENANCE_MODE_DRAIN
+	case Cordon:
+		return cloud.MaintenanceMode_MAINTENANCE_MODE_CORDON
 	default:
 		return cloud.MaintenanceMode_MAINTENANCE_MODE_READ_ONLY
 	}

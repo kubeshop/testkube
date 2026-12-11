@@ -29,6 +29,16 @@ const CapabilityDependencyCache Capability = "tw-cache"
 // `agent` step of a Test Workflow.
 const CapabilityAgentStep Capability = "tw-agent-step"
 
+// CapabilityAgentStepOutputs is whether the control plane gives the AI Agent of an `agent` step
+// a tool that takes the outputs that the step declares. Without it the step asks for the outputs
+// as a block in the answer.
+const CapabilityAgentStepOutputs Capability = "tw-agent-step-outputs"
+
+// CapabilityAgentStepSettings is whether the control plane applies the model, the reasoning
+// effort and the tool approvals that an `agent` step sets. Without it the step refuses these
+// settings, because the turn would run with the settings of the AI Agent and give no error.
+const CapabilityAgentStepSettings Capability = "tw-agent-step-settings"
+
 // CapabilitySourceOfTruth is whether the control plane is ready to act as source of truth.
 // When this capability is present, newer versions of the agent MUST migrate which entails
 // pushing data to the control plane and handing over control to let the control plane be the new source of truth.
@@ -51,6 +61,11 @@ const CapabilityControlPlaneResourcesAI Capability = "controlplane-resources-ai"
 // apart from CapabilityControlPlaneResourcesAI because a control plane that takes the other AI
 // kinds may predate the Skill kind, and would refuse it.
 const CapabilityControlPlaneResourcesSkills Capability = "controlplane-resources-skills"
+
+// CapabilityControlPlaneResourcesQualityGates is whether the control plane takes Quality Gates
+// (the QualityGate kind) through the control_plane_resource arm. A control plane serves Quality
+// Gates only on PostgreSQL with them turned on, and one that predates their sync refuses them.
+const CapabilityControlPlaneResourcesQualityGates Capability = "controlplane-resources-qualitygates"
 
 // CapabilityMultiNamespaceSync is whether the control plane reads the namespace fields of the
 // sync API and the environment-id header, and keys GitOps ownership by (agentId, namespace).

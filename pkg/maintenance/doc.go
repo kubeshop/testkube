@@ -6,14 +6,14 @@
 // There are three modes, ordered from least to most restrictive:
 //
 //   - none: normal operation.
-//   - drain: no new work. The Control Plane dispatches no new executions to the runner, and the
+//   - cordon: no new work. The Control Plane dispatches no new executions to the runner, and the
 //     agent fires no crons, triggers or webhooks, and schedules no executions from its own API. Executions already
 //     running keep sending their status, logs, artifacts and results, and cancel and abort still
 //     reach them, so they finish cleanly.
-//   - read-only: drain, and the agent also stops its own writes to the Control Plane: the GitOps
+//   - read-only: cordon, and the agent also stops its own writes to the Control Plane: the GitOps
 //     sync from Kubernetes, the cluster inventory push, webhook delivery results, and mutating
 //     calls to its local API. Reads are still served. Executions that were already running still
-//     report until they finish, so drain a runner before making it read-only.
+//     report until they finish, so cordon a runner before making it read-only.
 //
 // The Control Plane has a mode for the whole install and one for each runner. The agent obeys
 // the stricter of the two (Max). Both arrive in GetProContext (ProContextResponse.maintenance_mode
@@ -47,7 +47,7 @@
 //
 // The start of an execution is not gated here. The Control Plane decides what to dispatch and
 // learns a mode change before the runner, which sees it only at its next poll, so a start that
-// arrives while the runner still has drain or read-only is the Control Plane ending the
+// arrives while the runner still has cordon or read-only is the Control Plane ending the
 // maintenance. The runner runs it (pkg/runner/grpc); declining it would abort an execution the
 // maintenance kept in the queue.
 //

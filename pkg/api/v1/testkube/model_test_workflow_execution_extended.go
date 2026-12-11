@@ -83,6 +83,18 @@ func (e *TestWorkflowExecution) ContainsExecuteAction() bool {
 // Agents the execution can run reads them here, because the workflow pod cannot change
 // the stored workflow.
 func (e *TestWorkflowExecution) AgentSteps() []TestWorkflowStepAgent {
+	return e.agentSteps(false)
+}
+
+// RequiredAgentSteps returns the agent operations whose failure fails the execution. It leaves
+// out an optional or negative step, a step that runs only on a condition such as "failed", the
+// steps under such a step, and a parallel step that starts no worker. A check before the
+// execution starts can then fail the execution only for a step that would fail it.
+func (e *TestWorkflowExecution) RequiredAgentSteps() []TestWorkflowStepAgent {
+	return e.agentSteps(true)
+}
+
+func (e *TestWorkflowExecution) agentSteps(requiredOnly bool) []TestWorkflowStepAgent {
 	if e == nil || e.ResolvedWorkflow == nil || e.ResolvedWorkflow.Spec == nil {
 		return nil
 	}
@@ -91,7 +103,7 @@ func (e *TestWorkflowExecution) AgentSteps() []TestWorkflowStepAgent {
 	var agents []TestWorkflowStepAgent
 	for _, steps := range [][]TestWorkflowStep{spec.Setup, spec.Steps, spec.After} {
 		for i := range steps {
-			agents = append(agents, steps[i].AgentSteps()...)
+			agents = append(agents, steps[i].agentSteps(requiredOnly)...)
 		}
 	}
 	return agents

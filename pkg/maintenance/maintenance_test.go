@@ -27,8 +27,8 @@ func TestParse(t *testing.T) {
 	}{
 		{in: "", want: None},
 		{in: "none", want: None},
-		{in: "drain", want: Drain},
-		{in: " Drain ", want: Drain},
+		{in: "cordon", want: Cordon},
+		{in: " Cordon ", want: Cordon},
 		{in: "read-only", want: ReadOnly},
 		{in: "readonly", want: ReadOnly},
 		{in: "read_only", want: ReadOnly},
@@ -58,7 +58,7 @@ func TestModePermissions(t *testing.T) {
 		protoVal cloud.MaintenanceMode
 	}{
 		{mode: None, newWork: true, writes: true, protoVal: cloud.MaintenanceMode_MAINTENANCE_MODE_NONE},
-		{mode: Drain, newWork: false, writes: true, protoVal: cloud.MaintenanceMode_MAINTENANCE_MODE_DRAIN},
+		{mode: Cordon, newWork: false, writes: true, protoVal: cloud.MaintenanceMode_MAINTENANCE_MODE_CORDON},
 		{mode: ReadOnly, newWork: false, writes: false, protoVal: cloud.MaintenanceMode_MAINTENANCE_MODE_READ_ONLY},
 	}
 	for _, c := range cases {
@@ -78,8 +78,8 @@ func TestFromProtoUnknownIsReadOnly(t *testing.T) {
 
 func TestMax(t *testing.T) {
 	assert.Equal(t, None, Max())
-	assert.Equal(t, Drain, Max(None, Drain))
-	assert.Equal(t, ReadOnly, Max(ReadOnly, Drain))
+	assert.Equal(t, Cordon, Max(None, Cordon))
+	assert.Equal(t, ReadOnly, Max(ReadOnly, Cordon))
 }
 
 func TestNilState(t *testing.T) {
@@ -89,7 +89,7 @@ func TestNilState(t *testing.T) {
 }
 
 func TestCheckNewWorkWrapsErrMaintenance(t *testing.T) {
-	err := CheckNewWork(Static(Drain))
+	err := CheckNewWork(Static(Cordon))
 	assert.ErrorIs(t, err, ErrMaintenance)
 }
 
@@ -104,15 +104,15 @@ func (f *fakeSource) Modes(context.Context) (Mode, Mode, error) {
 
 func TestWatcherRefresh(t *testing.T) {
 	source := &fakeSource{}
-	w := NewWatcher(source, Drain, time.Hour, zap.NewNop().Sugar())
-	assert.Equal(t, Drain, w.Mode(), "starts in the initial mode")
+	w := NewWatcher(source, Cordon, time.Hour, zap.NewNop().Sugar())
+	assert.Equal(t, Cordon, w.Mode(), "starts in the initial mode")
 
 	require.NoError(t, w.Refresh(context.Background()))
 	assert.Equal(t, None, w.Mode())
 
-	source.runner = Drain
+	source.runner = Cordon
 	require.NoError(t, w.Refresh(context.Background()))
-	assert.Equal(t, Drain, w.Mode(), "the runner mode applies")
+	assert.Equal(t, Cordon, w.Mode(), "the runner mode applies")
 
 	source.controlPlane = ReadOnly
 	require.NoError(t, w.Refresh(context.Background()))
@@ -125,12 +125,12 @@ func TestWatcherRefresh(t *testing.T) {
 }
 
 func TestWatcherRunStopsWithContext(t *testing.T) {
-	source := &fakeSource{runner: Drain}
+	source := &fakeSource{runner: Cordon}
 	w := NewWatcher(source, None, time.Millisecond, zap.NewNop().Sugar())
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error)
 	go func() { done <- w.Run(ctx) }()
-	assert.Eventually(t, func() bool { return w.Mode() == Drain }, time.Second, time.Millisecond)
+	assert.Eventually(t, func() bool { return w.Mode() == Cordon }, time.Second, time.Millisecond)
 	cancel()
 	assert.NoError(t, <-done)
 }
@@ -163,14 +163,14 @@ func (f *fakeProContextGetter) GetProContext(ctx context.Context, _ *emptypb.Emp
 
 func TestProContextSource(t *testing.T) {
 	getter := &fakeProContextGetter{res: &cloud.ProContextResponse{
-		MaintenanceMode: cloud.MaintenanceMode_MAINTENANCE_MODE_DRAIN,
+		MaintenanceMode: cloud.MaintenanceMode_MAINTENANCE_MODE_CORDON,
 		Agent:           &cloud.ProContextAgent{MaintenanceMode: cloud.MaintenanceMode_MAINTENANCE_MODE_READ_ONLY},
 	}}
 	source := NewProContextSource(getter, metadata.Pairs("api-key", "key"))
 
 	controlPlane, runner, err := source.Modes(context.Background())
 	require.NoError(t, err)
-	assert.Equal(t, Drain, controlPlane)
+	assert.Equal(t, Cordon, controlPlane)
 	assert.Equal(t, ReadOnly, runner)
 	assert.Equal(t, []string{"key"}, getter.md.Get("api-key"))
 }
@@ -182,7 +182,7 @@ func TestModesFromOlderControlPlane(t *testing.T) {
 }
 
 func TestIsError(t *testing.T) {
-	local := CheckNewWork(Static(Drain))
+	local := CheckNewWork(Static(Cordon))
 	assert.True(t, IsError(local))
 	assert.True(t, IsError(GRPCError(local)), "the Control Plane's gRPC form")
 	assert.True(t, IsError(fmt.Errorf("schedule: %w", GRPCError(local))))

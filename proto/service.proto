@@ -41,6 +41,10 @@ service TestKubeCloudAPI {
     rpc FinishExecution(FinishExecutionRequest) returns (FinishExecutionResponse);
     rpc GetGitHubToken(GetGitHubTokenRequest) returns (GetGitHubTokenResponse);
     rpc GetGitAccess(GetGitAccessRequest) returns (GetGitAccessResponse);
+    // GetIdentityToken mints a short-lived, signed identity token for the execution,
+    // scoped to the requested audience, so a workflow can exchange it with a cloud
+    // provider (federated identity) instead of storing long-lived credentials.
+    rpc GetIdentityToken(GetIdentityTokenRequest) returns (GetIdentityTokenResponse);
 
     // Execution
     rpc SaveExecutionArtifactPresigned(SaveExecutionArtifactPresignedRequest) returns (SaveExecutionArtifactPresignedResponse);
@@ -221,12 +225,12 @@ enum PlanStatus {
 }
 
 // MaintenanceMode is the maintenance level of the Control Plane or of one runner.
-// The levels are ordered: NONE < DRAIN < READ_ONLY. See pkg/maintenance/doc.go.
+// The levels are ordered: NONE < CORDON < READ_ONLY. See pkg/maintenance/doc.go.
 enum MaintenanceMode {
   MAINTENANCE_MODE_NONE = 0;
   // No new executions, crons, triggers or webhooks; running executions finish.
-  MAINTENANCE_MODE_DRAIN = 1;
-  // As DRAIN, and nothing is written; only reads are served.
+  MAINTENANCE_MODE_CORDON = 1;
+  // As CORDON, and nothing is written; only reads are served.
   MAINTENANCE_MODE_READ_ONLY = 2;
 }
 
@@ -606,6 +610,17 @@ message GetGitHubTokenRequest {
 }
 
 message GetGitHubTokenResponse {
+  string token = 1;
+}
+
+message GetIdentityTokenRequest {
+  string execution_id = 1;
+  // audience is the "aud" claim of the token, e.g. "sts.amazonaws.com".
+  string audience = 2;
+}
+
+message GetIdentityTokenResponse {
+  // token is a signed JWT whose subject identifies the execution.
   string token = 1;
 }
 
@@ -1188,6 +1203,19 @@ message StartAgentTurnRequest {
   string step_ref = 2;   // reference of the step in the execution
   string agent_name = 3; // name of the AI Agent in the environment
   string prompt = 4;     // the message for the AI Agent, with its expressions resolved
+  // The outputs that the step declares: a JSON object of output name to parameter schema.
+  // A control plane with the capability tw-agent-step-outputs gives the AI Agent a tool that
+  // takes these outputs. Empty when the step declares none.
+  string outputs_schema = 5;
+  // The step writes the files of a completed turn, so the control plane may give the AI Agent
+  // a tool that writes files.
+  bool accepts_files = 6;
+  // The model and the reasoning effort for the turn. Empty means the setting of the AI Agent.
+  // A control plane with the capability tw-agent-step-settings applies them.
+  string model = 7;
+  string thinking = 8;
+  // The exact names of the tools that run with no approval in this turn only.
+  repeated string auto_approve = 9;
 }
 
 message GetAgentTurnRequest {
@@ -1213,4 +1241,16 @@ message AgentTurn {
   uint32 next = 5;                    // the cursor for the next GetAgentTurn call
   string answer = 6;                  // the answer of the AI Agent; set for a completed turn
   string session_id = 7;              // the session of the AI Agent that holds the turn
+  // The outputs that the AI Agent gave with its tool: a JSON object of output name to value.
+  // The step checks them against its schemas. Empty when the AI Agent gave none.
+  string outputs = 8;
+  // The files that the AI Agent wrote; set for a completed turn.
+  repeated AgentTurnFile files = 9;
+}
+
+// AgentTurnFile is one file that the AI Agent wrote in a turn. The step writes it to its
+// working directory.
+message AgentTurnFile {
+  string name = 1;    // the path of the file, relative to the working directory, with "/"
+  string content = 2; // the text of the file
 }

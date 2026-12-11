@@ -18,6 +18,8 @@
 
 {{ include "testkube-crds.item.insights.testkube.io_boards.yaml" . }}
 
+{{ include "testkube-crds.item.qualitygates.testkube.io_qualitygates.yaml" . }}
+
 {{ include "testkube-crds.item.tests.testkube.io_scripts.yaml" . }}
 
 {{ include "testkube-crds.item.tests.testkube.io_templates.yaml" . }}
@@ -1538,6 +1540,303 @@ spec:
                   Shared makes the board visible to the whole organization. It defaults
                   to true, and a board synced by a GitOps agent is always shared.
                 type: boolean
+            type: object
+          status:
+            description: |-
+              ControlPlaneResourceStatus is the Control Plane's view of a resource. The Control Plane
+              fills it in when it exports a resource, and ignores it when one is applied:
+              ownership is never taken from a request body.
+            properties:
+              creationSource:
+                description: 'CreationSource records how the resource was created:
+                  ui, api or gitops.'
+                type: string
+              gitOpsOwner:
+                description: |-
+                  GitOpsOwner is the GitOps agent that owns the resource. While it is set,
+                  the resource is read-only everywhere else.
+                properties:
+                  agentId:
+                    description: AgentID is the authoritative identifier of the owning
+                      agent.
+                    type: string
+                  agentName:
+                    description: AgentName is for display only, and may be stale after
+                      a rename.
+                    type: string
+                required:
+                - agentId
+                type: object
+              id:
+                description: ID is the Control Plane's identifier of the resource.
+                type: string
+              lastModificationSource:
+                description: |-
+                  LastModificationSource records how the resource was last changed: ui,
+                  api or gitops.
+                type: string
+            type: object
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}
+{{- end }}
+
+{{- define "testkube-crds.item.qualitygates.testkube.io_qualitygates.yaml" -}}
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.21.0
+  name: qualitygates.qualitygates.testkube.io
+spec:
+  group: qualitygates.testkube.io
+  names:
+    kind: QualityGate
+    listKind: QualityGateList
+    plural: qualitygates
+    singular: qualitygate
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.subject
+      name: Subject
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          QualityGate is a policy that judges existing Test Workflow Executions and
+          gives one verdict per subject. Quality Gates are environment-scoped in the
+          Control Plane, and metadata.name is the gate's name.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: QualityGateSpec is what a gate judges and how.
+            properties:
+              checks:
+                description: Checks are the gate's rules, in the order they are shown.
+                items:
+                  description: |-
+                    QualityGateCheck is one named rule: set exactly one of workflowRef, for a
+                    check decided by Test Workflow Executions, or manual, for a check a person
+                    approves. A workflowRef check that resolves to several Test Workflows passes
+                    when every one of them passes.
+                  properties:
+                    manual:
+                      description: Manual makes the check one a person approves or
+                        rejects.
+                      properties:
+                        approvers:
+                          description: |-
+                            Approvers may approve or reject the check. Empty means anyone with
+                            write access to the environment.
+                          items:
+                            description: QualityGateCollaborator is a user, by email.
+                            properties:
+                              email:
+                                description: Email of the user.
+                                type: string
+                              kind:
+                                description: Kind of the collaborator.
+                                enum:
+                                - user
+                                type: string
+                            required:
+                            - email
+                            - kind
+                            type: object
+                          type: array
+                        inputs:
+                          additionalProperties:
+                            description: |-
+                              QualityGateManualInput is one value an approval gives, using the field names
+                              of a Test Workflow config parameter.
+                            properties:
+                              default:
+                                description: |-
+                                  Default makes the input optional; an approval without it stores this
+                                  value.
+                                type: string
+                              description:
+                                description: Description of the value.
+                                type: string
+                              enum:
+                                description: Enum lists the allowed values. Not for
+                                  booleans.
+                                items:
+                                  type: string
+                                type: array
+                              maxLength:
+                                description: MaxLength is the longest string allowed.
+                                format: int64
+                                type: integer
+                              maximum:
+                                description: Maximum is the highest integer or number
+                                  allowed.
+                                format: int64
+                                type: integer
+                              minLength:
+                                description: MinLength is the shortest string allowed.
+                                format: int64
+                                type: integer
+                              minimum:
+                                description: Minimum is the lowest integer or number
+                                  allowed.
+                                format: int64
+                                type: integer
+                              pattern:
+                                description: Pattern is a regular expression a string
+                                  must match.
+                                type: string
+                              type:
+                                description: Type of the value. It defaults to string.
+                                enum:
+                                - string
+                                - integer
+                                - number
+                                - boolean
+                                type: string
+                            type: object
+                          description: Inputs are the values an approval must give,
+                            by name.
+                          type: object
+                        prompt:
+                          description: Prompt says what the approver is asked to confirm.
+                          type: string
+                      type: object
+                    name:
+                      description: Name is unique in the gate.
+                      minLength: 1
+                      type: string
+                    pass:
+                      description: |-
+                        Pass is an expression that decides a workflowRef check in place of its
+                        Executions' statuses, written without {{`{{`}} {{`}}`}}. It reads executions, one
+                        entry per Test Workflow, and execution, set only when workflowRef names
+                        one Test Workflow.
+                      maxLength: 1000
+                      type: string
+                    required:
+                      description: |-
+                        Required makes the check block the verdict. An advisory check (false)
+                        is shown but does not block it. It defaults to true.
+                      type: boolean
+                    workflowRef:
+                      description: WorkflowRef names the Test Workflows the check
+                        judges.
+                      properties:
+                        name:
+                          description: Name of one Test Workflow.
+                          type: string
+                        selector:
+                          description: |-
+                            Selector selects Test Workflows by label, so a Test Workflow labelled
+                            later is included.
+                          properties:
+                            matchLabels:
+                              additionalProperties:
+                                type: string
+                              description: MatchLabels selects the Test Workflows
+                                that have all of these labels.
+                              type: object
+                          required:
+                          - matchLabels
+                          type: object
+                      type: object
+                  required:
+                  - name
+                  type: object
+                minItems: 1
+                type: array
+              decisions:
+                description: Decisions lists who may override the verdict of the gate's
+                  evaluations.
+                properties:
+                  hold:
+                    description: Hold lists who may hold an evaluation, and release
+                      a hold.
+                    items:
+                      description: QualityGateCollaborator is a user, by email.
+                      properties:
+                        email:
+                          description: Email of the user.
+                          type: string
+                        kind:
+                          description: Kind of the collaborator.
+                          enum:
+                          - user
+                          type: string
+                      required:
+                      - email
+                      - kind
+                      type: object
+                    type: array
+                  waive:
+                    description: Waive lists who may make a failed or pending evaluation
+                      pass.
+                    items:
+                      description: QualityGateCollaborator is a user, by email.
+                      properties:
+                        email:
+                          description: Email of the user.
+                          type: string
+                        kind:
+                          description: Kind of the collaborator.
+                          enum:
+                          - user
+                          type: string
+                      required:
+                      - email
+                      - kind
+                      type: object
+                    type: array
+                type: object
+              description:
+                description: Description of the gate.
+                type: string
+              subject:
+                description: |-
+                  Subject lists the Execution tag keys that identify what is judged, such
+                  as release, or repo and pr. Empty means one ongoing evaluation. It
+                  cannot be changed once the gate exists.
+                items:
+                  type: string
+                maxItems: 10
+                type: array
+              where:
+                description: Where limits the Executions that count, for the whole
+                  gate.
+                properties:
+                  tags:
+                    additionalProperties:
+                      type: string
+                    description: Tags an Execution must have, matched exactly.
+                    type: object
+                type: object
+            required:
+            - checks
             type: object
           status:
             description: |-
@@ -9408,13 +9707,101 @@ spec:
                       agent:
                         description: run an AI Agent of the environment
                         properties:
+                          autoApprove:
+                            description: |-
+                              exact names of the tools that run with no approval in this step only, with no wildcard;
+                              a Testkube tool that changes or runs a workflow is refused. Without the list, a tool that
+                              needs approval fails the step
+                            items:
+                              type: string
+                            type: array
                           model:
                             description: model for the turn; when empty, the AI Agent uses its default model
                             type: string
                           name:
-                            description: name of the AI Agent
+                            description: |-
+                              name of the AI Agent: a literal name or one config value of the workflow. The processor
+                              refuses other expressions, because the Control Plane checks the name in the stored workflow.
                             minLength: 1
                             type: string
+                          outputs:
+                            additionalProperties:
+                              properties:
+                                default:
+                                  description: default value - if not provided, the parameter is required
+                                  anyOf:
+                                    - type: integer
+                                    - type: string
+                                  x-kubernetes-int-or-string: true
+                                description:
+                                  description: parameter description
+                                  type: string
+                                enum:
+                                  description: the list of allowed values, when limited
+                                  items:
+                                    type: string
+                                  type: array
+                                example:
+                                  description: exemplary value
+                                  anyOf:
+                                    - type: integer
+                                    - type: string
+                                  x-kubernetes-int-or-string: true
+                                exclusiveMaximum:
+                                  description: maximum value for the number (exclusive)
+                                  format: int64
+                                  type: integer
+                                exclusiveMinimum:
+                                  description: minimum value for the number (exclusive)
+                                  format: int64
+                                  type: integer
+                                format:
+                                  description: predefined format for the string
+                                  type: string
+                                maxLength:
+                                  description: maximum length for the string
+                                  format: int64
+                                  type: integer
+                                maximum:
+                                  description: maximum value for the number (inclusive)
+                                  format: int64
+                                  type: integer
+                                minLength:
+                                  description: minimum length for the string
+                                  format: int64
+                                  type: integer
+                                minimum:
+                                  description: minimum value for the number (inclusive)
+                                  format: int64
+                                  type: integer
+                                multipleOf:
+                                  description: the number needs to be multiple of this value
+                                  format: int64
+                                  type: integer
+                                pattern:
+                                  description: regular expression to match
+                                  type: string
+                                sensitive:
+                                  description: whether this value should be stored in the secret
+                                  type: boolean
+                                type:
+                                  default: string
+                                  description: type of the parameter
+                                  enum:
+                                    - string
+                                    - integer
+                                    - number
+                                    - boolean
+                                  type: string
+                              type: object
+                            description: |-
+                              values that the AI Agent must give with its answer, at most 32; the step checks each value
+                              against its schema and publishes it as a step output. The default of a value also applies
+                              when the turn fails, so it must be a value that is safe for a later step to act on.
+                              The AI Agent chooses each value, and it can read text from an attacker, for example in a
+                              log. A string with no enum is untrusted text: anchor its pattern with ^ and $, and give it
+                              to a shell through an environment variable or shellquote(), never in the command line
+                            type: object
                           prompt:
                             description: message for the AI Agent
                             type: string
@@ -10631,13 +11018,101 @@ spec:
                           agent:
                             description: run an AI Agent of the environment
                             properties:
+                              autoApprove:
+                                description: |-
+                                  exact names of the tools that run with no approval in this step only, with no wildcard;
+                                  a Testkube tool that changes or runs a workflow is refused. Without the list, a tool that
+                                  needs approval fails the step
+                                items:
+                                  type: string
+                                type: array
                               model:
                                 description: model for the turn; when empty, the AI Agent uses its default model
                                 type: string
                               name:
-                                description: name of the AI Agent
+                                description: |-
+                                  name of the AI Agent: a literal name or one config value of the workflow. The processor
+                                  refuses other expressions, because the Control Plane checks the name in the stored workflow.
                                 minLength: 1
                                 type: string
+                              outputs:
+                                additionalProperties:
+                                  properties:
+                                    default:
+                                      description: default value - if not provided, the parameter is required
+                                      anyOf:
+                                        - type: integer
+                                        - type: string
+                                      x-kubernetes-int-or-string: true
+                                    description:
+                                      description: parameter description
+                                      type: string
+                                    enum:
+                                      description: the list of allowed values, when limited
+                                      items:
+                                        type: string
+                                      type: array
+                                    example:
+                                      description: exemplary value
+                                      anyOf:
+                                        - type: integer
+                                        - type: string
+                                      x-kubernetes-int-or-string: true
+                                    exclusiveMaximum:
+                                      description: maximum value for the number (exclusive)
+                                      format: int64
+                                      type: integer
+                                    exclusiveMinimum:
+                                      description: minimum value for the number (exclusive)
+                                      format: int64
+                                      type: integer
+                                    format:
+                                      description: predefined format for the string
+                                      type: string
+                                    maxLength:
+                                      description: maximum length for the string
+                                      format: int64
+                                      type: integer
+                                    maximum:
+                                      description: maximum value for the number (inclusive)
+                                      format: int64
+                                      type: integer
+                                    minLength:
+                                      description: minimum length for the string
+                                      format: int64
+                                      type: integer
+                                    minimum:
+                                      description: minimum value for the number (inclusive)
+                                      format: int64
+                                      type: integer
+                                    multipleOf:
+                                      description: the number needs to be multiple of this value
+                                      format: int64
+                                      type: integer
+                                    pattern:
+                                      description: regular expression to match
+                                      type: string
+                                    sensitive:
+                                      description: whether this value should be stored in the secret
+                                      type: boolean
+                                    type:
+                                      default: string
+                                      description: type of the parameter
+                                      enum:
+                                        - string
+                                        - integer
+                                        - number
+                                        - boolean
+                                      type: string
+                                  type: object
+                                description: |-
+                                  values that the AI Agent must give with its answer, at most 32; the step checks each value
+                                  against its schema and publishes it as a step output. The default of a value also applies
+                                  when the turn fails, so it must be a value that is safe for a later step to act on.
+                                  The AI Agent chooses each value, and it can read text from an attacker, for example in a
+                                  log. A string with no enum is untrusted text: anchor its pattern with ^ and $, and give it
+                                  to a shell through an environment variable or shellquote(), never in the command line
+                                type: object
                               prompt:
                                 description: message for the AI Agent
                                 type: string
@@ -15448,13 +15923,101 @@ spec:
                       agent:
                         description: run an AI Agent of the environment
                         properties:
+                          autoApprove:
+                            description: |-
+                              exact names of the tools that run with no approval in this step only, with no wildcard;
+                              a Testkube tool that changes or runs a workflow is refused. Without the list, a tool that
+                              needs approval fails the step
+                            items:
+                              type: string
+                            type: array
                           model:
                             description: model for the turn; when empty, the AI Agent uses its default model
                             type: string
                           name:
-                            description: name of the AI Agent
+                            description: |-
+                              name of the AI Agent: a literal name or one config value of the workflow. The processor
+                              refuses other expressions, because the Control Plane checks the name in the stored workflow.
                             minLength: 1
                             type: string
+                          outputs:
+                            additionalProperties:
+                              properties:
+                                default:
+                                  description: default value - if not provided, the parameter is required
+                                  anyOf:
+                                    - type: integer
+                                    - type: string
+                                  x-kubernetes-int-or-string: true
+                                description:
+                                  description: parameter description
+                                  type: string
+                                enum:
+                                  description: the list of allowed values, when limited
+                                  items:
+                                    type: string
+                                  type: array
+                                example:
+                                  description: exemplary value
+                                  anyOf:
+                                    - type: integer
+                                    - type: string
+                                  x-kubernetes-int-or-string: true
+                                exclusiveMaximum:
+                                  description: maximum value for the number (exclusive)
+                                  format: int64
+                                  type: integer
+                                exclusiveMinimum:
+                                  description: minimum value for the number (exclusive)
+                                  format: int64
+                                  type: integer
+                                format:
+                                  description: predefined format for the string
+                                  type: string
+                                maxLength:
+                                  description: maximum length for the string
+                                  format: int64
+                                  type: integer
+                                maximum:
+                                  description: maximum value for the number (inclusive)
+                                  format: int64
+                                  type: integer
+                                minLength:
+                                  description: minimum length for the string
+                                  format: int64
+                                  type: integer
+                                minimum:
+                                  description: minimum value for the number (inclusive)
+                                  format: int64
+                                  type: integer
+                                multipleOf:
+                                  description: the number needs to be multiple of this value
+                                  format: int64
+                                  type: integer
+                                pattern:
+                                  description: regular expression to match
+                                  type: string
+                                sensitive:
+                                  description: whether this value should be stored in the secret
+                                  type: boolean
+                                type:
+                                  default: string
+                                  description: type of the parameter
+                                  enum:
+                                    - string
+                                    - integer
+                                    - number
+                                    - boolean
+                                  type: string
+                              type: object
+                            description: |-
+                              values that the AI Agent must give with its answer, at most 32; the step checks each value
+                              against its schema and publishes it as a step output. The default of a value also applies
+                              when the turn fails, so it must be a value that is safe for a later step to act on.
+                              The AI Agent chooses each value, and it can read text from an attacker, for example in a
+                              log. A string with no enum is untrusted text: anchor its pattern with ^ and $, and give it
+                              to a shell through an environment variable or shellquote(), never in the command line
+                            type: object
                           prompt:
                             description: message for the AI Agent
                             type: string
@@ -16671,13 +17234,101 @@ spec:
                           agent:
                             description: run an AI Agent of the environment
                             properties:
+                              autoApprove:
+                                description: |-
+                                  exact names of the tools that run with no approval in this step only, with no wildcard;
+                                  a Testkube tool that changes or runs a workflow is refused. Without the list, a tool that
+                                  needs approval fails the step
+                                items:
+                                  type: string
+                                type: array
                               model:
                                 description: model for the turn; when empty, the AI Agent uses its default model
                                 type: string
                               name:
-                                description: name of the AI Agent
+                                description: |-
+                                  name of the AI Agent: a literal name or one config value of the workflow. The processor
+                                  refuses other expressions, because the Control Plane checks the name in the stored workflow.
                                 minLength: 1
                                 type: string
+                              outputs:
+                                additionalProperties:
+                                  properties:
+                                    default:
+                                      description: default value - if not provided, the parameter is required
+                                      anyOf:
+                                        - type: integer
+                                        - type: string
+                                      x-kubernetes-int-or-string: true
+                                    description:
+                                      description: parameter description
+                                      type: string
+                                    enum:
+                                      description: the list of allowed values, when limited
+                                      items:
+                                        type: string
+                                      type: array
+                                    example:
+                                      description: exemplary value
+                                      anyOf:
+                                        - type: integer
+                                        - type: string
+                                      x-kubernetes-int-or-string: true
+                                    exclusiveMaximum:
+                                      description: maximum value for the number (exclusive)
+                                      format: int64
+                                      type: integer
+                                    exclusiveMinimum:
+                                      description: minimum value for the number (exclusive)
+                                      format: int64
+                                      type: integer
+                                    format:
+                                      description: predefined format for the string
+                                      type: string
+                                    maxLength:
+                                      description: maximum length for the string
+                                      format: int64
+                                      type: integer
+                                    maximum:
+                                      description: maximum value for the number (inclusive)
+                                      format: int64
+                                      type: integer
+                                    minLength:
+                                      description: minimum length for the string
+                                      format: int64
+                                      type: integer
+                                    minimum:
+                                      description: minimum value for the number (inclusive)
+                                      format: int64
+                                      type: integer
+                                    multipleOf:
+                                      description: the number needs to be multiple of this value
+                                      format: int64
+                                      type: integer
+                                    pattern:
+                                      description: regular expression to match
+                                      type: string
+                                    sensitive:
+                                      description: whether this value should be stored in the secret
+                                      type: boolean
+                                    type:
+                                      default: string
+                                      description: type of the parameter
+                                      enum:
+                                        - string
+                                        - integer
+                                        - number
+                                        - boolean
+                                      type: string
+                                  type: object
+                                description: |-
+                                  values that the AI Agent must give with its answer, at most 32; the step checks each value
+                                  against its schema and publishes it as a step output. The default of a value also applies
+                                  when the turn fails, so it must be a value that is safe for a later step to act on.
+                                  The AI Agent chooses each value, and it can read text from an attacker, for example in a
+                                  log. A string with no enum is untrusted text: anchor its pattern with ^ and $, and give it
+                                  to a shell through an environment variable or shellquote(), never in the command line
+                                type: object
                               prompt:
                                 description: message for the AI Agent
                                 type: string
@@ -19100,13 +19751,101 @@ spec:
                       agent:
                         description: run an AI Agent of the environment
                         properties:
+                          autoApprove:
+                            description: |-
+                              exact names of the tools that run with no approval in this step only, with no wildcard;
+                              a Testkube tool that changes or runs a workflow is refused. Without the list, a tool that
+                              needs approval fails the step
+                            items:
+                              type: string
+                            type: array
                           model:
                             description: model for the turn; when empty, the AI Agent uses its default model
                             type: string
                           name:
-                            description: name of the AI Agent
+                            description: |-
+                              name of the AI Agent: a literal name or one config value of the workflow. The processor
+                              refuses other expressions, because the Control Plane checks the name in the stored workflow.
                             minLength: 1
                             type: string
+                          outputs:
+                            additionalProperties:
+                              properties:
+                                default:
+                                  description: default value - if not provided, the parameter is required
+                                  anyOf:
+                                    - type: integer
+                                    - type: string
+                                  x-kubernetes-int-or-string: true
+                                description:
+                                  description: parameter description
+                                  type: string
+                                enum:
+                                  description: the list of allowed values, when limited
+                                  items:
+                                    type: string
+                                  type: array
+                                example:
+                                  description: exemplary value
+                                  anyOf:
+                                    - type: integer
+                                    - type: string
+                                  x-kubernetes-int-or-string: true
+                                exclusiveMaximum:
+                                  description: maximum value for the number (exclusive)
+                                  format: int64
+                                  type: integer
+                                exclusiveMinimum:
+                                  description: minimum value for the number (exclusive)
+                                  format: int64
+                                  type: integer
+                                format:
+                                  description: predefined format for the string
+                                  type: string
+                                maxLength:
+                                  description: maximum length for the string
+                                  format: int64
+                                  type: integer
+                                maximum:
+                                  description: maximum value for the number (inclusive)
+                                  format: int64
+                                  type: integer
+                                minLength:
+                                  description: minimum length for the string
+                                  format: int64
+                                  type: integer
+                                minimum:
+                                  description: minimum value for the number (inclusive)
+                                  format: int64
+                                  type: integer
+                                multipleOf:
+                                  description: the number needs to be multiple of this value
+                                  format: int64
+                                  type: integer
+                                pattern:
+                                  description: regular expression to match
+                                  type: string
+                                sensitive:
+                                  description: whether this value should be stored in the secret
+                                  type: boolean
+                                type:
+                                  default: string
+                                  description: type of the parameter
+                                  enum:
+                                    - string
+                                    - integer
+                                    - number
+                                    - boolean
+                                  type: string
+                              type: object
+                            description: |-
+                              values that the AI Agent must give with its answer, at most 32; the step checks each value
+                              against its schema and publishes it as a step output. The default of a value also applies
+                              when the turn fails, so it must be a value that is safe for a later step to act on.
+                              The AI Agent chooses each value, and it can read text from an attacker, for example in a
+                              log. A string with no enum is untrusted text: anchor its pattern with ^ and $, and give it
+                              to a shell through an environment variable or shellquote(), never in the command line
+                            type: object
                           prompt:
                             description: message for the AI Agent
                             type: string
@@ -20323,13 +21062,101 @@ spec:
                           agent:
                             description: run an AI Agent of the environment
                             properties:
+                              autoApprove:
+                                description: |-
+                                  exact names of the tools that run with no approval in this step only, with no wildcard;
+                                  a Testkube tool that changes or runs a workflow is refused. Without the list, a tool that
+                                  needs approval fails the step
+                                items:
+                                  type: string
+                                type: array
                               model:
                                 description: model for the turn; when empty, the AI Agent uses its default model
                                 type: string
                               name:
-                                description: name of the AI Agent
+                                description: |-
+                                  name of the AI Agent: a literal name or one config value of the workflow. The processor
+                                  refuses other expressions, because the Control Plane checks the name in the stored workflow.
                                 minLength: 1
                                 type: string
+                              outputs:
+                                additionalProperties:
+                                  properties:
+                                    default:
+                                      description: default value - if not provided, the parameter is required
+                                      anyOf:
+                                        - type: integer
+                                        - type: string
+                                      x-kubernetes-int-or-string: true
+                                    description:
+                                      description: parameter description
+                                      type: string
+                                    enum:
+                                      description: the list of allowed values, when limited
+                                      items:
+                                        type: string
+                                      type: array
+                                    example:
+                                      description: exemplary value
+                                      anyOf:
+                                        - type: integer
+                                        - type: string
+                                      x-kubernetes-int-or-string: true
+                                    exclusiveMaximum:
+                                      description: maximum value for the number (exclusive)
+                                      format: int64
+                                      type: integer
+                                    exclusiveMinimum:
+                                      description: minimum value for the number (exclusive)
+                                      format: int64
+                                      type: integer
+                                    format:
+                                      description: predefined format for the string
+                                      type: string
+                                    maxLength:
+                                      description: maximum length for the string
+                                      format: int64
+                                      type: integer
+                                    maximum:
+                                      description: maximum value for the number (inclusive)
+                                      format: int64
+                                      type: integer
+                                    minLength:
+                                      description: minimum length for the string
+                                      format: int64
+                                      type: integer
+                                    minimum:
+                                      description: minimum value for the number (inclusive)
+                                      format: int64
+                                      type: integer
+                                    multipleOf:
+                                      description: the number needs to be multiple of this value
+                                      format: int64
+                                      type: integer
+                                    pattern:
+                                      description: regular expression to match
+                                      type: string
+                                    sensitive:
+                                      description: whether this value should be stored in the secret
+                                      type: boolean
+                                    type:
+                                      default: string
+                                      description: type of the parameter
+                                      enum:
+                                        - string
+                                        - integer
+                                        - number
+                                        - boolean
+                                      type: string
+                                  type: object
+                                description: |-
+                                  values that the AI Agent must give with its answer, at most 32; the step checks each value
+                                  against its schema and publishes it as a step output. The default of a value also applies
+                                  when the turn fails, so it must be a value that is safe for a later step to act on.
+                                  The AI Agent chooses each value, and it can read text from an attacker, for example in a
+                                  log. A string with no enum is untrusted text: anchor its pattern with ^ and $, and give it
+                                  to a shell through an environment variable or shellquote(), never in the command line
+                                type: object
                               prompt:
                                 description: message for the AI Agent
                                 type: string
@@ -23074,13 +23901,101 @@ spec:
                       agent:
                         description: run an AI Agent of the environment
                         properties:
+                          autoApprove:
+                            description: |-
+                              exact names of the tools that run with no approval in this step only, with no wildcard;
+                              a Testkube tool that changes or runs a workflow is refused. Without the list, a tool that
+                              needs approval fails the step
+                            items:
+                              type: string
+                            type: array
                           model:
                             description: model for the turn; when empty, the AI Agent uses its default model
                             type: string
                           name:
-                            description: name of the AI Agent
+                            description: |-
+                              name of the AI Agent: a literal name or one config value of the workflow. The processor
+                              refuses other expressions, because the Control Plane checks the name in the stored workflow.
                             minLength: 1
                             type: string
+                          outputs:
+                            additionalProperties:
+                              properties:
+                                default:
+                                  description: default value - if not provided, the parameter is required
+                                  anyOf:
+                                    - type: integer
+                                    - type: string
+                                  x-kubernetes-int-or-string: true
+                                description:
+                                  description: parameter description
+                                  type: string
+                                enum:
+                                  description: the list of allowed values, when limited
+                                  items:
+                                    type: string
+                                  type: array
+                                example:
+                                  description: exemplary value
+                                  anyOf:
+                                    - type: integer
+                                    - type: string
+                                  x-kubernetes-int-or-string: true
+                                exclusiveMaximum:
+                                  description: maximum value for the number (exclusive)
+                                  format: int64
+                                  type: integer
+                                exclusiveMinimum:
+                                  description: minimum value for the number (exclusive)
+                                  format: int64
+                                  type: integer
+                                format:
+                                  description: predefined format for the string
+                                  type: string
+                                maxLength:
+                                  description: maximum length for the string
+                                  format: int64
+                                  type: integer
+                                maximum:
+                                  description: maximum value for the number (inclusive)
+                                  format: int64
+                                  type: integer
+                                minLength:
+                                  description: minimum length for the string
+                                  format: int64
+                                  type: integer
+                                minimum:
+                                  description: minimum value for the number (inclusive)
+                                  format: int64
+                                  type: integer
+                                multipleOf:
+                                  description: the number needs to be multiple of this value
+                                  format: int64
+                                  type: integer
+                                pattern:
+                                  description: regular expression to match
+                                  type: string
+                                sensitive:
+                                  description: whether this value should be stored in the secret
+                                  type: boolean
+                                type:
+                                  default: string
+                                  description: type of the parameter
+                                  enum:
+                                    - string
+                                    - integer
+                                    - number
+                                    - boolean
+                                  type: string
+                              type: object
+                            description: |-
+                              values that the AI Agent must give with its answer, at most 32; the step checks each value
+                              against its schema and publishes it as a step output. The default of a value also applies
+                              when the turn fails, so it must be a value that is safe for a later step to act on.
+                              The AI Agent chooses each value, and it can read text from an attacker, for example in a
+                              log. A string with no enum is untrusted text: anchor its pattern with ^ and $, and give it
+                              to a shell through an environment variable or shellquote(), never in the command line
+                            type: object
                           prompt:
                             description: message for the AI Agent
                             type: string
@@ -24294,13 +25209,101 @@ spec:
                           agent:
                             description: run an AI Agent of the environment
                             properties:
+                              autoApprove:
+                                description: |-
+                                  exact names of the tools that run with no approval in this step only, with no wildcard;
+                                  a Testkube tool that changes or runs a workflow is refused. Without the list, a tool that
+                                  needs approval fails the step
+                                items:
+                                  type: string
+                                type: array
                               model:
                                 description: model for the turn; when empty, the AI Agent uses its default model
                                 type: string
                               name:
-                                description: name of the AI Agent
+                                description: |-
+                                  name of the AI Agent: a literal name or one config value of the workflow. The processor
+                                  refuses other expressions, because the Control Plane checks the name in the stored workflow.
                                 minLength: 1
                                 type: string
+                              outputs:
+                                additionalProperties:
+                                  properties:
+                                    default:
+                                      description: default value - if not provided, the parameter is required
+                                      anyOf:
+                                        - type: integer
+                                        - type: string
+                                      x-kubernetes-int-or-string: true
+                                    description:
+                                      description: parameter description
+                                      type: string
+                                    enum:
+                                      description: the list of allowed values, when limited
+                                      items:
+                                        type: string
+                                      type: array
+                                    example:
+                                      description: exemplary value
+                                      anyOf:
+                                        - type: integer
+                                        - type: string
+                                      x-kubernetes-int-or-string: true
+                                    exclusiveMaximum:
+                                      description: maximum value for the number (exclusive)
+                                      format: int64
+                                      type: integer
+                                    exclusiveMinimum:
+                                      description: minimum value for the number (exclusive)
+                                      format: int64
+                                      type: integer
+                                    format:
+                                      description: predefined format for the string
+                                      type: string
+                                    maxLength:
+                                      description: maximum length for the string
+                                      format: int64
+                                      type: integer
+                                    maximum:
+                                      description: maximum value for the number (inclusive)
+                                      format: int64
+                                      type: integer
+                                    minLength:
+                                      description: minimum length for the string
+                                      format: int64
+                                      type: integer
+                                    minimum:
+                                      description: minimum value for the number (inclusive)
+                                      format: int64
+                                      type: integer
+                                    multipleOf:
+                                      description: the number needs to be multiple of this value
+                                      format: int64
+                                      type: integer
+                                    pattern:
+                                      description: regular expression to match
+                                      type: string
+                                    sensitive:
+                                      description: whether this value should be stored in the secret
+                                      type: boolean
+                                    type:
+                                      default: string
+                                      description: type of the parameter
+                                      enum:
+                                        - string
+                                        - integer
+                                        - number
+                                        - boolean
+                                      type: string
+                                  type: object
+                                description: |-
+                                  values that the AI Agent must give with its answer, at most 32; the step checks each value
+                                  against its schema and publishes it as a step output. The default of a value also applies
+                                  when the turn fails, so it must be a value that is safe for a later step to act on.
+                                  The AI Agent chooses each value, and it can read text from an attacker, for example in a
+                                  log. A string with no enum is untrusted text: anchor its pattern with ^ and $, and give it
+                                  to a shell through an environment variable or shellquote(), never in the command line
+                                type: object
                               prompt:
                                 description: message for the AI Agent
                                 type: string
@@ -28972,13 +29975,101 @@ spec:
                       agent:
                         description: run an AI Agent of the environment
                         properties:
+                          autoApprove:
+                            description: |-
+                              exact names of the tools that run with no approval in this step only, with no wildcard;
+                              a Testkube tool that changes or runs a workflow is refused. Without the list, a tool that
+                              needs approval fails the step
+                            items:
+                              type: string
+                            type: array
                           model:
                             description: model for the turn; when empty, the AI Agent uses its default model
                             type: string
                           name:
-                            description: name of the AI Agent
+                            description: |-
+                              name of the AI Agent: a literal name or one config value of the workflow. The processor
+                              refuses other expressions, because the Control Plane checks the name in the stored workflow.
                             minLength: 1
                             type: string
+                          outputs:
+                            additionalProperties:
+                              properties:
+                                default:
+                                  description: default value - if not provided, the parameter is required
+                                  anyOf:
+                                    - type: integer
+                                    - type: string
+                                  x-kubernetes-int-or-string: true
+                                description:
+                                  description: parameter description
+                                  type: string
+                                enum:
+                                  description: the list of allowed values, when limited
+                                  items:
+                                    type: string
+                                  type: array
+                                example:
+                                  description: exemplary value
+                                  anyOf:
+                                    - type: integer
+                                    - type: string
+                                  x-kubernetes-int-or-string: true
+                                exclusiveMaximum:
+                                  description: maximum value for the number (exclusive)
+                                  format: int64
+                                  type: integer
+                                exclusiveMinimum:
+                                  description: minimum value for the number (exclusive)
+                                  format: int64
+                                  type: integer
+                                format:
+                                  description: predefined format for the string
+                                  type: string
+                                maxLength:
+                                  description: maximum length for the string
+                                  format: int64
+                                  type: integer
+                                maximum:
+                                  description: maximum value for the number (inclusive)
+                                  format: int64
+                                  type: integer
+                                minLength:
+                                  description: minimum length for the string
+                                  format: int64
+                                  type: integer
+                                minimum:
+                                  description: minimum value for the number (inclusive)
+                                  format: int64
+                                  type: integer
+                                multipleOf:
+                                  description: the number needs to be multiple of this value
+                                  format: int64
+                                  type: integer
+                                pattern:
+                                  description: regular expression to match
+                                  type: string
+                                sensitive:
+                                  description: whether this value should be stored in the secret
+                                  type: boolean
+                                type:
+                                  default: string
+                                  description: type of the parameter
+                                  enum:
+                                    - string
+                                    - integer
+                                    - number
+                                    - boolean
+                                  type: string
+                              type: object
+                            description: |-
+                              values that the AI Agent must give with its answer, at most 32; the step checks each value
+                              against its schema and publishes it as a step output. The default of a value also applies
+                              when the turn fails, so it must be a value that is safe for a later step to act on.
+                              The AI Agent chooses each value, and it can read text from an attacker, for example in a
+                              log. A string with no enum is untrusted text: anchor its pattern with ^ and $, and give it
+                              to a shell through an environment variable or shellquote(), never in the command line
+                            type: object
                           prompt:
                             description: message for the AI Agent
                             type: string
@@ -30192,13 +31283,101 @@ spec:
                           agent:
                             description: run an AI Agent of the environment
                             properties:
+                              autoApprove:
+                                description: |-
+                                  exact names of the tools that run with no approval in this step only, with no wildcard;
+                                  a Testkube tool that changes or runs a workflow is refused. Without the list, a tool that
+                                  needs approval fails the step
+                                items:
+                                  type: string
+                                type: array
                               model:
                                 description: model for the turn; when empty, the AI Agent uses its default model
                                 type: string
                               name:
-                                description: name of the AI Agent
+                                description: |-
+                                  name of the AI Agent: a literal name or one config value of the workflow. The processor
+                                  refuses other expressions, because the Control Plane checks the name in the stored workflow.
                                 minLength: 1
                                 type: string
+                              outputs:
+                                additionalProperties:
+                                  properties:
+                                    default:
+                                      description: default value - if not provided, the parameter is required
+                                      anyOf:
+                                        - type: integer
+                                        - type: string
+                                      x-kubernetes-int-or-string: true
+                                    description:
+                                      description: parameter description
+                                      type: string
+                                    enum:
+                                      description: the list of allowed values, when limited
+                                      items:
+                                        type: string
+                                      type: array
+                                    example:
+                                      description: exemplary value
+                                      anyOf:
+                                        - type: integer
+                                        - type: string
+                                      x-kubernetes-int-or-string: true
+                                    exclusiveMaximum:
+                                      description: maximum value for the number (exclusive)
+                                      format: int64
+                                      type: integer
+                                    exclusiveMinimum:
+                                      description: minimum value for the number (exclusive)
+                                      format: int64
+                                      type: integer
+                                    format:
+                                      description: predefined format for the string
+                                      type: string
+                                    maxLength:
+                                      description: maximum length for the string
+                                      format: int64
+                                      type: integer
+                                    maximum:
+                                      description: maximum value for the number (inclusive)
+                                      format: int64
+                                      type: integer
+                                    minLength:
+                                      description: minimum length for the string
+                                      format: int64
+                                      type: integer
+                                    minimum:
+                                      description: minimum value for the number (inclusive)
+                                      format: int64
+                                      type: integer
+                                    multipleOf:
+                                      description: the number needs to be multiple of this value
+                                      format: int64
+                                      type: integer
+                                    pattern:
+                                      description: regular expression to match
+                                      type: string
+                                    sensitive:
+                                      description: whether this value should be stored in the secret
+                                      type: boolean
+                                    type:
+                                      default: string
+                                      description: type of the parameter
+                                      enum:
+                                        - string
+                                        - integer
+                                        - number
+                                        - boolean
+                                      type: string
+                                  type: object
+                                description: |-
+                                  values that the AI Agent must give with its answer, at most 32; the step checks each value
+                                  against its schema and publishes it as a step output. The default of a value also applies
+                                  when the turn fails, so it must be a value that is safe for a later step to act on.
+                                  The AI Agent chooses each value, and it can read text from an attacker, for example in a
+                                  log. A string with no enum is untrusted text: anchor its pattern with ^ and $, and give it
+                                  to a shell through an environment variable or shellquote(), never in the command line
+                                type: object
                               prompt:
                                 description: message for the AI Agent
                                 type: string
@@ -32502,13 +33681,101 @@ spec:
                       agent:
                         description: run an AI Agent of the environment
                         properties:
+                          autoApprove:
+                            description: |-
+                              exact names of the tools that run with no approval in this step only, with no wildcard;
+                              a Testkube tool that changes or runs a workflow is refused. Without the list, a tool that
+                              needs approval fails the step
+                            items:
+                              type: string
+                            type: array
                           model:
                             description: model for the turn; when empty, the AI Agent uses its default model
                             type: string
                           name:
-                            description: name of the AI Agent
+                            description: |-
+                              name of the AI Agent: a literal name or one config value of the workflow. The processor
+                              refuses other expressions, because the Control Plane checks the name in the stored workflow.
                             minLength: 1
                             type: string
+                          outputs:
+                            additionalProperties:
+                              properties:
+                                default:
+                                  description: default value - if not provided, the parameter is required
+                                  anyOf:
+                                    - type: integer
+                                    - type: string
+                                  x-kubernetes-int-or-string: true
+                                description:
+                                  description: parameter description
+                                  type: string
+                                enum:
+                                  description: the list of allowed values, when limited
+                                  items:
+                                    type: string
+                                  type: array
+                                example:
+                                  description: exemplary value
+                                  anyOf:
+                                    - type: integer
+                                    - type: string
+                                  x-kubernetes-int-or-string: true
+                                exclusiveMaximum:
+                                  description: maximum value for the number (exclusive)
+                                  format: int64
+                                  type: integer
+                                exclusiveMinimum:
+                                  description: minimum value for the number (exclusive)
+                                  format: int64
+                                  type: integer
+                                format:
+                                  description: predefined format for the string
+                                  type: string
+                                maxLength:
+                                  description: maximum length for the string
+                                  format: int64
+                                  type: integer
+                                maximum:
+                                  description: maximum value for the number (inclusive)
+                                  format: int64
+                                  type: integer
+                                minLength:
+                                  description: minimum length for the string
+                                  format: int64
+                                  type: integer
+                                minimum:
+                                  description: minimum value for the number (inclusive)
+                                  format: int64
+                                  type: integer
+                                multipleOf:
+                                  description: the number needs to be multiple of this value
+                                  format: int64
+                                  type: integer
+                                pattern:
+                                  description: regular expression to match
+                                  type: string
+                                sensitive:
+                                  description: whether this value should be stored in the secret
+                                  type: boolean
+                                type:
+                                  default: string
+                                  description: type of the parameter
+                                  enum:
+                                    - string
+                                    - integer
+                                    - number
+                                    - boolean
+                                  type: string
+                              type: object
+                            description: |-
+                              values that the AI Agent must give with its answer, at most 32; the step checks each value
+                              against its schema and publishes it as a step output. The default of a value also applies
+                              when the turn fails, so it must be a value that is safe for a later step to act on.
+                              The AI Agent chooses each value, and it can read text from an attacker, for example in a
+                              log. A string with no enum is untrusted text: anchor its pattern with ^ and $, and give it
+                              to a shell through an environment variable or shellquote(), never in the command line
+                            type: object
                           prompt:
                             description: message for the AI Agent
                             type: string
@@ -33722,13 +34989,101 @@ spec:
                           agent:
                             description: run an AI Agent of the environment
                             properties:
+                              autoApprove:
+                                description: |-
+                                  exact names of the tools that run with no approval in this step only, with no wildcard;
+                                  a Testkube tool that changes or runs a workflow is refused. Without the list, a tool that
+                                  needs approval fails the step
+                                items:
+                                  type: string
+                                type: array
                               model:
                                 description: model for the turn; when empty, the AI Agent uses its default model
                                 type: string
                               name:
-                                description: name of the AI Agent
+                                description: |-
+                                  name of the AI Agent: a literal name or one config value of the workflow. The processor
+                                  refuses other expressions, because the Control Plane checks the name in the stored workflow.
                                 minLength: 1
                                 type: string
+                              outputs:
+                                additionalProperties:
+                                  properties:
+                                    default:
+                                      description: default value - if not provided, the parameter is required
+                                      anyOf:
+                                        - type: integer
+                                        - type: string
+                                      x-kubernetes-int-or-string: true
+                                    description:
+                                      description: parameter description
+                                      type: string
+                                    enum:
+                                      description: the list of allowed values, when limited
+                                      items:
+                                        type: string
+                                      type: array
+                                    example:
+                                      description: exemplary value
+                                      anyOf:
+                                        - type: integer
+                                        - type: string
+                                      x-kubernetes-int-or-string: true
+                                    exclusiveMaximum:
+                                      description: maximum value for the number (exclusive)
+                                      format: int64
+                                      type: integer
+                                    exclusiveMinimum:
+                                      description: minimum value for the number (exclusive)
+                                      format: int64
+                                      type: integer
+                                    format:
+                                      description: predefined format for the string
+                                      type: string
+                                    maxLength:
+                                      description: maximum length for the string
+                                      format: int64
+                                      type: integer
+                                    maximum:
+                                      description: maximum value for the number (inclusive)
+                                      format: int64
+                                      type: integer
+                                    minLength:
+                                      description: minimum length for the string
+                                      format: int64
+                                      type: integer
+                                    minimum:
+                                      description: minimum value for the number (inclusive)
+                                      format: int64
+                                      type: integer
+                                    multipleOf:
+                                      description: the number needs to be multiple of this value
+                                      format: int64
+                                      type: integer
+                                    pattern:
+                                      description: regular expression to match
+                                      type: string
+                                    sensitive:
+                                      description: whether this value should be stored in the secret
+                                      type: boolean
+                                    type:
+                                      default: string
+                                      description: type of the parameter
+                                      enum:
+                                        - string
+                                        - integer
+                                        - number
+                                        - boolean
+                                      type: string
+                                  type: object
+                                description: |-
+                                  values that the AI Agent must give with its answer, at most 32; the step checks each value
+                                  against its schema and publishes it as a step output. The default of a value also applies
+                                  when the turn fails, so it must be a value that is safe for a later step to act on.
+                                  The AI Agent chooses each value, and it can read text from an attacker, for example in a
+                                  log. A string with no enum is untrusted text: anchor its pattern with ^ and $, and give it
+                                  to a shell through an environment variable or shellquote(), never in the command line
+                                type: object
                               prompt:
                                 description: message for the AI Agent
                                 type: string

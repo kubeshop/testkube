@@ -124,6 +124,23 @@ func NewMCPServer(cfg MCPServerConfig, client Client) (*server.MCPServer, error)
 	mcpServer.AddTool(tools.DeleteBoard(client))
 	mcpServer.AddTool(tools.RenderBoard(client))
 
+	// Quality Gate tools. Registered unconditionally: the Control Plane answers
+	// every Quality Gate route with 404 while the feature is off, so the tools
+	// pass that message on instead of being probed (see tools/doc.go).
+	mcpServer.AddTool(tools.ListQualityGates(client))
+	mcpServer.AddTool(tools.GetQualityGate(client))
+	mcpServer.AddTool(tools.CreateQualityGate(client))
+	mcpServer.AddTool(tools.UpdateQualityGate(client))
+	mcpServer.AddTool(tools.DeleteQualityGate(client))
+	mcpServer.AddTool(tools.ListQualityGateEvaluations(client))
+	mcpServer.AddTool(tools.CreateQualityGateEvaluation(client))
+	mcpServer.AddTool(tools.GetQualityGateEvaluation(client))
+	mcpServer.AddTool(tools.RecomputeQualityGateEvaluation(client))
+	mcpServer.AddTool(tools.ListQualityGateEvaluationHistory(client))
+	mcpServer.AddTool(tools.DeleteQualityGateEvaluation(client))
+	mcpServer.AddTool(tools.ListQualityGateAttestations(client))
+	mcpServer.AddTool(tools.CreateQualityGateAttestation(client))
+
 	return mcpServer, nil
 }
 

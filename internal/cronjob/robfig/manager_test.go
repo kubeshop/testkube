@@ -97,7 +97,7 @@ func TestJobSkipsInMaintenance(t *testing.T) {
 		wantCalls int
 	}{
 		{mode: maintenance.None, wantCalls: 1},
-		{mode: maintenance.Drain, wantCalls: 0},
+		{mode: maintenance.Cordon, wantCalls: 0},
 		{mode: maintenance.ReadOnly, wantCalls: 0},
 	}
 	for _, c := range cases {

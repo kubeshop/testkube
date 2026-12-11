@@ -260,9 +260,9 @@ rules:
       - list
       - watch
   {{- if include "testkube-runner.gitops.controlPlaneResources" . }}
-  # Control Plane resources (Insights Boards, AI Agents, MCP servers, LLM providers and Skills),
-  # which the GitOps runner syncs to the Control Plane. It only reads them, and the ConfigMaps
-  # above that a Skill's skillFrom reads its SKILL.md from.
+  # Control Plane resources (Insights Boards, AI Agents, MCP servers, LLM providers, Skills and
+  # Quality Gates), which the GitOps runner syncs to the Control Plane. It only reads them, and the
+  # ConfigMaps above that a Skill's skillFrom reads its SKILL.md from.
   - apiGroups:
       - "insights.testkube.io"
     resources:
@@ -278,6 +278,14 @@ rules:
       - mcpservers
       - llmproviders
       - skills
+    verbs:
+      - get
+      - list
+      - watch
+  - apiGroups:
+      - "qualitygates.testkube.io"
+    resources:
+      - qualitygates
     verbs:
       - get
       - list

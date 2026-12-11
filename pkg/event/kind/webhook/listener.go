@@ -190,7 +190,7 @@ func ListenerWithAgentID(agentID string) WebhookListenerOption {
 	}
 }
 
-// ListenerWithMaintenance stops deliveries while state is in drain or read-only. Events that
+// ListenerWithMaintenance stops deliveries while state is in cordon or read-only. Events that
 // arrive meanwhile are not delivered later.
 func ListenerWithMaintenance(state maintenance.State) WebhookListenerOption {
 	return func(wl *WebhookListener) {
@@ -428,7 +428,7 @@ func (l *WebhookListener) Notify(event testkube.Event) (result testkube.EventRes
 		if attempt > 0 {
 			time.Sleep(time.Duration(attempt) * l.sendRetryBaseDelay)
 		}
-		// Drain and read-only send no webhooks. Match only stops deliveries that have not started,
+		// Cordon and read-only send no webhooks. Match only stops deliveries that have not started,
 		// and the mode can change after it or during a retry delay, so check before every attempt.
 		// The check comes before the reset below, so a stopped retry keeps the subscriber's last
 		// response for the logs and the delivery result.

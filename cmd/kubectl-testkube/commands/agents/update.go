@@ -35,7 +35,7 @@ func NewUpdateAgentCommand() *cobra.Command {
 	cmd.Flags().StringVarP(&runnerMode, "runner-mode", "m", "", "runner mode, allowed values: independent, group, global")
 	cmd.Flags().StringVarP(&groupName, "group-name", "g", "", "group name used to target executions")
 	cmd.Flags().StringVar(&maintenanceMode, "maintenance-mode", "", "maintenance mode of the runner, allowed values: "+strings.Join(maintenance.Names, ", ")+
-		"; drain starts no new executions, crons, triggers or webhooks and lets running ones finish, read-only also stops the runner's own writes")
+		"; cordon starts no new executions, crons, triggers or webhooks and lets running ones finish, read-only also stops the runner's own writes")
 
 	return cmd
 }

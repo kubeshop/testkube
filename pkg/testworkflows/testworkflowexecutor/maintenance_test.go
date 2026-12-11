@@ -12,7 +12,7 @@ import (
 
 // The executor must refuse before it reaches the Control Plane; a nil gRPC client proves it does.
 func TestExecute_RefusedInMaintenance(t *testing.T) {
-	for _, mode := range []maintenance.Mode{maintenance.Drain, maintenance.ReadOnly} {
+	for _, mode := range []maintenance.Mode{maintenance.Cordon, maintenance.ReadOnly} {
 		t.Run(mode.String(), func(t *testing.T) {
 			e := New(nil, "", nil, nil, "org", "env", "agent", WithMaintenance(maintenance.Static(mode)))
 
