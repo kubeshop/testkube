@@ -110,8 +110,8 @@ var StepMachine = expressions.NewMachine().
 	})
 
 const (
-	// StepAgentFile is the file in the results directory of an agent step that holds the data of
-	// its turn. The toolkit writes it, and step.<id>.agent.<key> reads it.
+	// StepAgentFile is the file in the agent data folder of a step that holds the data of its
+	// turn. The toolkit writes it, and step.<id>.agent.<key> reads it.
 	//
 	// The data is not a step output. The outputs of all steps make one set of names for the
 	// workflow, which a parent workflow reads. A value that each agent step writes would take a
@@ -125,35 +125,36 @@ const (
 	// It is a path and not the text: the answer has no size limit, and its text can come from a
 	// tool, so a workflow must not put it in a shell line.
 	StepAgentResponseFile = "responseFile"
-	// StepAgentResponseName is the name of that file in the results directory of the step.
+	// StepAgentResponseName is the name of that file in the agent data folder of the step.
 	StepAgentResponseName = "response.md"
-	// StepAgentFilesDir is the key of the path of the folder with the files of the AI Agent.
-	StepAgentFilesDir = "filesDir"
-	// StepAgentFilesName is the name of that folder in the results directory of the step. The AI
-	// Agent writes only there, so it cannot change a file that an earlier step or a repository holds.
-	StepAgentFilesName = "files"
+	// stepAgentDataName is the folder next to the results folders where the toolkit keeps the
+	// answer and the data of each agent step. A step ID starts with a letter or a digit, so this
+	// folder is never the results folder of a step.
+	stepAgentDataName = ".agent"
 )
+
+// StepAgentDataDir returns the folder with the answer and the data of the turn of the agent step
+// whose results folder is resultsDir. The AI Agent writes its files to the results folder, so the
+// files of the toolkit live apart from them, and a later step reads them only through
+// step.<id>.agent.<key>.
+func StepAgentDataDir(resultsDir string) string {
+	return filepath.Join(filepath.Dir(resultsDir), stepAgentDataName, filepath.Base(resultsDir))
+}
 
 // stepAgentValue reads one value of the turn of an agent step. A step that is not an agent step,
 // or that started no turn, has no file, so the expression stays unresolved.
 func stepAgentValue(stepId, key string) (string, bool) {
-	// The paths come from the directory and not from the file of the turn, so the two cannot
-	// disagree. A turn that gave no answer or no file has no path.
-	switch key {
-	case StepAgentResponseFile:
-		path := filepath.Join(StepResultsDir(stepId), StepAgentResponseName)
+	// The path comes from the directory and not from the file of the turn, so the two cannot
+	// disagree. A turn that gave no answer has no path.
+	dataDir := StepAgentDataDir(StepResultsDir(stepId))
+	if key == StepAgentResponseFile {
+		path := filepath.Join(dataDir, StepAgentResponseName)
 		if info, err := os.Stat(path); err != nil || info.IsDir() {
 			return "", false
 		}
 		return path, true
-	case StepAgentFilesDir:
-		path := filepath.Join(StepResultsDir(stepId), StepAgentFilesName)
-		if info, err := os.Stat(path); err != nil || !info.IsDir() {
-			return "", false
-		}
-		return path, true
 	}
-	content, err := os.ReadFile(filepath.Join(StepResultsDir(stepId), StepAgentFile))
+	content, err := os.ReadFile(filepath.Join(dataDir, StepAgentFile))
 	if err != nil {
 		return "", false
 	}
