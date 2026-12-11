@@ -1,0 +1,24 @@
+apiVersion: qualitygates.testkube.io/v1alpha1
+kind: QualityGate
+metadata:
+  name: bad-pass
+spec:
+  checks:
+    - name: unknown-variable
+      workflowRef:
+        name: unit-tests
+      pass: coverage >= 80
+    - name: execution-with-selector
+      workflowRef:
+        selector:
+          matchLabels:
+            gate-group: e2e
+      pass: execution.status == "passed"
+    - name: does-not-compile
+      workflowRef:
+        name: unit-tests
+      pass: execution.status ==
+    - name: manual-with-pass
+      manual:
+        prompt: Sign off.
+      pass: "true"

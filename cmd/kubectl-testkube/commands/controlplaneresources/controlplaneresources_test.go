@@ -278,6 +278,36 @@ func TestCommandsPerKind(t *testing.T) {
 	assert.Equal(t, "board <name>", NewDeleteCmds(NewClient)[0].Use)
 }
 
+const qualityGate = `apiVersion: qualitygates.testkube.io/v1alpha1
+kind: QualityGate
+metadata:
+  name: release
+spec:
+  subject: [release]
+  checks:
+    - name: e2e
+      workflowRef:
+        name: cloud-ui-e2e
+`
+
+func TestApply_QualityGate(t *testing.T) {
+	c := &fakeClient{}
+	var out bytes.Buffer
+	require.NoError(t, Apply(context.Background(), c, read(t, qualityGate), ApplyOptions{}, &out))
+
+	assert.Equal(t, "qualitygate/release applied\n", out.String())
+	require.Len(t, c.applied, 1)
+	kind, err := declarative.KindOf(c.applied[0])
+	require.NoError(t, err)
+	assert.Equal(t, declarative.ScopeEnvironment, kind.Scope)
+
+	var gets []string
+	for _, cmd := range NewGetCmds(NewClient) {
+		gets = append(gets, cmd.Use)
+	}
+	assert.Contains(t, gets, "qualitygate [name]")
+}
+
 func TestCommandsUseTheirClientFactory(t *testing.T) {
 	c := &fakeClient{stored: map[string]declarative.Object{"a": storedBoard("a")}}
 	factory := func(*cobra.Command) (client.Client, error) { return c, nil }

@@ -153,6 +153,52 @@
 // Plane checks the same against the stored Skills, and answers 422. It also
 // refuses to delete a Skill that an agent refers to.
 //
+// # Quality Gates
+//
+// A QualityGate (qualitygates.testkube.io) is a policy that judges existing
+// Test Workflow Executions and gives one verdict per subject. It is
+// environment-scoped, and its metadata.name is the gate's name, unique in the
+// environment: up to 63 lower case letters, digits and '-'. Quality Gates
+// exist only in the Control Plane, which serves them on PostgreSQL when they
+// are turned on there; an agent without a Control Plane has none.
+//
+// The spec follows the Control Plane's QualityGateSpec field for field, and
+// Normalize checks what the Control Plane checks when it saves a gate
+// (normalizeQualityGateSpec): the subject and where tag rules (the Control
+// Plane matches Executions with a "k1=v1,k2=v2" selector, so keys and values
+// hold no ',' or '='), check names unique, exactly one of workflowRef and
+// manual per check and one of name and selector per workflowRef, manual inputs
+// whose enum values and default fit them, and collaborators by email. A pass
+// expression is parsed with pkg/expressions but never run, so checking it costs
+// no more than its length: expressions.Parse, not Compile, which would call
+// range(1000000000000) on the spot. It may read only executions, and execution
+// when the check names one Test Workflow, since a selector may match a
+// different number of Test Workflows later. What it reads and calls is taken
+// with expressions.Uses, which also reads the strings eval, map, filter and
+// wildcards compile when they run, and refuses one built at run time: the
+// evaluator binds only those two variables today, and the check keeps it so if
+// it ever binds more. Because the Control Plane runs the pass on every
+// evaluation, a pass is the subset of expressions whose values never grow past
+// a small multiple of the Executions it reads (QualityGatePassProblems): only
+// functions that give at most what they are given (len, int, float, bool,
+// string, floor, ceil, round, hash, at, trim, any, date, filter and
+// wildcards), a filter that reads only its item and does not go through a list
+// again, and at most 16 joins: each + and each argument of string or hash after
+// the first, since string(a, a, a) repeats a as a + a + a does. tojson, map,
+// split, join, eval, range and jq are out:
+// each can make a short pass ask for gigabytes or more. The Control Plane
+// checks a stored pass with the same function before it runs it. Normalize writes
+// required: true on a check that leaves it out and drops an empty where,
+// decisions, inputs or approvers list, as an export does. Checks keep their
+// order. Collaborators are not resolved to users on save.
+//
+// A gate's subject cannot change once the gate exists, because its evaluations
+// are keyed by it: the Control Plane refuses such an apply, and the gate has to
+// be deleted and applied again. A workflowRef check that resolves to several
+// Test Workflows passes only when every one of them passes, as in the
+// dashboard; whether a check could pass on some of them is not designed yet,
+// so the spec has no field for it.
+//
 // # Normalization
 //
 // Normalize validates an object and fills in its defaults, in place. It is

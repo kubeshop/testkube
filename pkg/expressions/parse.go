@@ -169,7 +169,11 @@ func parse(t []token) (e Expression, err error) {
 	return e, nil
 }
 
-func Compile(exp string) (Expression, error) {
+// Parse reads exp into its syntax tree without resolving it: no function is called, so the work
+// is bounded by the length of exp. Use it to check an expression written by someone else, such as
+// a manifest field; Compile also resolves what it can, which calls functions on constant
+// arguments.
+func Parse(exp string) (Expression, error) {
 	t, _, e := tokenize(exp, 0)
 	if e != nil {
 		return nil, fmt.Errorf("tokenizer error: %v", e)
@@ -177,6 +181,17 @@ func Compile(exp string) (Expression, error) {
 	v, e := parse(t)
 	if e != nil {
 		return nil, fmt.Errorf("parser error: %v", e)
+	}
+	return v, nil
+}
+
+// Compile parses exp and resolves what it can without a machine, calling functions on constant
+// arguments. Do not use it to check an untrusted expression: a call such as range(1000000000000)
+// is run here. Use Parse instead.
+func Compile(exp string) (Expression, error) {
+	v, err := Parse(exp)
+	if err != nil {
+		return nil, err
 	}
 	return v.Resolve()
 }
