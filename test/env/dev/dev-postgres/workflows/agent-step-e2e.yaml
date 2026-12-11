@@ -22,22 +22,20 @@ spec:
   steps:
   - name: A test run fails
     shell: |
-      cat > test.log <<'EOF'
-      --- PASS: TestLogin
-      --- FAIL: TestCheckout: total is 97.50, want 107.50
-      --- PASS: TestSearch
-      EOF
+      echo "--- PASS: TestLogin"
+      echo "--- FAIL: TestCheckout: total is 97.50, want 107.50"
+      echo "--- PASS: TestSearch"
 
+  # The AI Agent reads the log of this execution itself, with the Testkube tool fetch_execution_logs.
   - name: The AI Agent reads the log
     id: triage
     timeout: 5m
     agent:
       name: agent-step-e2e
       prompt: |
-        Read this test log. Give the number of failed tests and the name of the failed test.
+        Read the log of the Testkube execution {{ execution.id }}.
+        Give the number of failed tests and the name of the failed test.
         Write report.md with the name of the failed test and why it failed.
-
-        {{ file("/data/test.log") }}
       outputs:
         failed_count: { type: integer, default: 0 }
         failed_test: { type: string, pattern: '^(Test[A-Za-z]+|none)$', default: none }
