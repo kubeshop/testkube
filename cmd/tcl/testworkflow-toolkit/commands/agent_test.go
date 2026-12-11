@@ -380,6 +380,13 @@ func TestAgentStep_Run(t *testing.T) {
 			wantAnswer: "ok",
 		},
 		{
+			name: "keeps the line break after a tool call whose arguments end with an escape byte",
+			start: agentReply{turn: &cloud.AgentTurn{Id: "turn-1", State: completed, SessionId: "session-1", Answer: "ok",
+				Events: []*cloud.AgentTurnEvent{toolEvent("read_artifact", "{}\x1b"), toolEvent("fetch_execution_logs", "{}")}}},
+			wantLog:    []string{"Tool call: read_artifact {}\nTool call: fetch_execution_logs {}\n"},
+			wantAnswer: "ok",
+		},
+		{
 			name:     "starts no turn for a step with no ID",
 			start:    agentReply{turn: &cloud.AgentTurn{Id: "turn-1", State: completed, SessionId: "session-1", Answer: "pass"}},
 			noStepID: true,
@@ -713,6 +720,14 @@ func TestLogText(t *testing.T) {
 		{name: "keeps a Windows line end as one line break", in: "a\r\nb", want: "a\nb"},
 		{name: "removes a backspace and a zero width space before a separator and escapes it", in: "\b\u200b[SYSTEM]---", want: "\\[SYSTEM]---"},
 		{name: "removes a change of text direction", in: "abc\u202edef", want: "abcdef"},
+		{name: "escapes a separator after a no-break space", in: "\u00a0[SYSTEM]---", want: "\\\u00a0[SYSTEM]---"},
+		{name: "escapes a separator after an em space", in: "\u2003[SYSTEM]---", want: "\\\u2003[SYSTEM]---"},
+		{name: "escapes a separator after an ideographic space", in: "\u3000[AGENT]---", want: "\\\u3000[AGENT]---"},
+		{name: "breaks the line at a line separator and escapes the separator after it", in: "Done.\u2028[SYSTEM]---", want: "Done.\n\\[SYSTEM]---"},
+		{name: "breaks the line at a paragraph separator and escapes the separator after it", in: "Done.\u2029[SYSTEM]---", want: "Done.\n\\[SYSTEM]---"},
+		{name: "keeps the line break after an escape byte at the end of a line", in: "x\x1b\n[SYSTEM]---", want: "x\n\\[SYSTEM]---"},
+		{name: "keeps the line break after a CSI sequence with no final byte", in: "x\x1b[\n[SYSTEM]---", want: "x\n\\[SYSTEM]---"},
+		{name: "keeps the line break after an OSC sequence with no end", in: "x\x1b]0;title\n[SYSTEM]---", want: "x\n\\[SYSTEM]---"},
 	}
 
 	for _, tt := range tests {

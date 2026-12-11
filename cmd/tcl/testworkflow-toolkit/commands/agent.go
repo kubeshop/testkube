@@ -544,14 +544,15 @@ func (s *agentStep) startLogBlock(source string) {
 // logText makes text safe for the log of the step. The model can read text from an attacker, and
 // that text must not start a block that looks like a SYSTEM block. A terminal hides the escape
 // sequences and the control bytes, and some of them move the cursor over a line, so logText
-// removes them first. A carriage return becomes a line break, so its line gets the check too.
-// Then each line that starts like a separator gets a backslash.
+// removes them first. A carriage return, a line separator and a paragraph separator become a line
+// break, because a viewer of the log can start a new line at each, so their lines get the check
+// too. Then each line that starts like a separator, after any space, gets a backslash.
 func logText(text string) string {
-	text = strings.ReplaceAll(text, "\r\n", "\n")
-	text = strings.ReplaceAll(text, "\r", "\n")
+	text = strings.NewReplacer("\r\n", "\n", "\r", "\n", "\u2028", "\n", "\u2029", "\n").Replace(text)
 	lines := strings.Split(visibleText(text), "\n")
 	for i, line := range lines {
-		start := strings.ToUpper(strings.TrimLeft(line, " \t"))
+		// A terminal shows a space such as U+00A0 or U+3000 the same as an ASCII space.
+		start := strings.ToUpper(strings.TrimLeftFunc(line, unicode.IsSpace))
 		if strings.HasPrefix(start, "["+agentLogSystem+"]") || strings.HasPrefix(start, "["+agentLogAgent+"]") {
 			lines[i] = "\\" + line
 		}
@@ -580,21 +581,23 @@ func visibleText(text string) string {
 
 // skipEscapeSequence returns the index after the escape sequence at i: a CSI sequence ends with a
 // byte from 0x40 to 0x7e, an OSC sequence ends with BEL or ESC \, and another sequence is two bytes.
+// A sequence also ends before a line break and does not remove it. Otherwise text with no end of
+// the sequence joins the next line to its own, and that line does not get the separator check.
 func skipEscapeSequence(text string, i int) int {
 	i++
-	if i >= len(text) {
+	if i >= len(text) || text[i] == '\n' {
 		return i
 	}
 	switch text[i] {
 	case '[':
-		for i++; i < len(text); i++ {
+		for i++; i < len(text) && text[i] != '\n'; i++ {
 			if text[i] >= 0x40 && text[i] <= 0x7e {
 				return i + 1
 			}
 		}
 		return i
 	case ']':
-		for i++; i < len(text); i++ {
+		for i++; i < len(text) && text[i] != '\n'; i++ {
 			if text[i] == 0x07 {
 				return i + 1
 			}
