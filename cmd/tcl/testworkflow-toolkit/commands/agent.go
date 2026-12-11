@@ -52,7 +52,7 @@ const (
 	// agentLogAgent marks the text of the AI Agent, as the model wrote it.
 	agentLogAgent = "AGENT"
 	// agentLogSeparatorWidth is the width of a separator line, the source included.
-	agentLogSeparatorWidth = 60
+	agentLogSeparatorWidth = 100
 )
 
 const (

@@ -867,5 +867,5 @@ func TestAgentMachine(t *testing.T) {
 
 // logSeparator is the separator line of a log block with the label.
 func logSeparator(label string) string {
-	return label + strings.Repeat("-", 60-len(label)) + "\n"
+	return label + strings.Repeat("-", 100-len(label)) + "\n"
 }
