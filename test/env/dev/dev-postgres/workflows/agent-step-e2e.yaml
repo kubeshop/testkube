@@ -6,6 +6,11 @@ metadata:
     category: ai-testing
     core-tests: agent-step
 spec:
+  # The superagent runs the main images. The released global runner may not have the agent step yet.
+  execution:
+    target:
+      match:
+        runnertype: [superagent]
   container:
     image: busybox:1.36
     resources:
