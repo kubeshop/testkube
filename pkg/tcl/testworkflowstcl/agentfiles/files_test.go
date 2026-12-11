@@ -38,6 +38,13 @@ func TestCheckName(t *testing.T) {
 		{name: "refuses a path that is not in its short form", in: "./reports//a.csv", wantErr: `write it as "reports/a.csv"`},
 		{name: "refuses a name that ends with a folder separator", in: "reports/", wantErr: `write it as "reports"`},
 		{name: "refuses the folder itself", in: ".", wantErr: "is the folder itself"},
+		{name: "refuses a bidirectional override, which shows the name in reverse", in: "\u202egnp.exe", wantErr: "has a format character or a line separator"},
+		{name: "refuses a zero width space", in: "re\u200bport.md", wantErr: "has a format character or a line separator"},
+		{name: "refuses a line separator", in: "a\u2028File: b.txt", wantErr: "has a format character or a line separator"},
+		{name: "refuses a paragraph separator", in: "a\u2029File: b.txt", wantErr: "has a format character or a line separator"},
+		{name: "refuses a name that starts with a dash", in: "-rf", wantErr: `has a part that starts with "-"`},
+		{name: "refuses a folder that starts with a dash", in: "reports/--help/a.csv", wantErr: `has a part that starts with "-"`},
+		{name: "accepts a dash inside a name", in: "reports/a-b.csv"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -119,8 +126,8 @@ func TestCheckLinks(t *testing.T) {
 		{name: "accepts a file that replaces a file", file: "repo/a.txt"},
 		{
 			name:    "refuses a file in a link to another folder",
-			file:    "repo/link/agent.json",
-			wantErr: `the file "repo/link/agent.json" is in the symbolic link "repo/link"`,
+			file:    "repo/link/report.md",
+			wantErr: `the file "repo/link/report.md" is in the symbolic link "repo/link"`,
 		},
 		{
 			name:    "refuses a file that is a link",
