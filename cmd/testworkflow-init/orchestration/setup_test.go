@@ -303,8 +303,6 @@ func TestSetupInitialize_TableDriven(t *testing.T) {
 	}
 }
 
-// TestUseEnv_StepValues guards the documented way to give an untrusted step output to a shell:
-// an environment variable, whose value the shell does not parse as code.
 func TestUseEnv_StepValues(t *testing.T) {
 	keepProcessEnv(t)
 	t.Cleanup(data.ClearState)
