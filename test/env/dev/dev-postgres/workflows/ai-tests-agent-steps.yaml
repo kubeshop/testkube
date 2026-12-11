@@ -21,8 +21,11 @@ spec:
       cron: "20 */6 * * *"
   steps:
   # Each source names a different failed test, so each check proves that the AI Agent read that source.
+  # report.md in the working directory stands for a file of the repository. The AI Agent also
+  # writes a report.md, and it must not replace this one.
   - name: Unit tests print a log
     shell: |
+      echo OLD > report.md
       echo "--- PASS: TestLogin"
       echo "--- FAIL: TestCheckout: total is 97.50, want 107.50"
 
@@ -64,3 +67,4 @@ spec:
       equals "output report_failed_test" "{{ step.triage.outputs.report_failed_test }}" TestPayment
       names TestCheckout
       names TestPayment
+      equals "report.md in the working directory" "$(cat report.md)" OLD
