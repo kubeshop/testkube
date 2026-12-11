@@ -11,9 +11,7 @@
 //
 // The control plane applies them when the AI Agent writes a file, so the AI Agent gets the error
 // and can correct the file in the same turn. The toolkit applies them again before it writes the
-// files to the working directory of the step, because it trusts no other check. Only the toolkit
-// knows the absolute path of each file, so only the toolkit refuses a file in a folder where the
-// workflow processes keep their own data (CheckReserved). CheckReserved compares the names as
-// text, so the toolkit also refuses a file whose path goes through a symbolic link (CheckLinks):
-// a link can point to a reserved folder.
+// files to the files folder of the step, because it trusts no other check. The toolkit also
+// refuses a file whose path goes through a symbolic link (CheckLinks), because a link can take
+// the file out of that folder.
 package agentfiles

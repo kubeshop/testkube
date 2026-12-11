@@ -138,6 +138,7 @@ func TestStepMachine_Agent(t *testing.T) {
 	tests := map[string]struct {
 		file    string // content of the file of the turn; empty means no file
 		answer  bool   // whether the step has a file with the answer
+		files   bool   // whether the step has a folder with the files of the AI Agent
 		expr    string
 		wantVal string
 		wantOk  bool
@@ -164,6 +165,18 @@ func TestStepMachine_Agent(t *testing.T) {
 		"returns no path for a turn that gave no answer": {
 			file:   `{"session":"session-1"}`,
 			expr:   "step.gate.agent.responseFile",
+			wantOk: false,
+		},
+		"resolves the path of the folder with the files": {
+			file:    `{"session":"session-1"}`,
+			files:   true,
+			expr:    "step.gate.agent.filesDir",
+			wantVal: "<results>/gate/files",
+			wantOk:  true,
+		},
+		"returns no path for a turn that wrote no file": {
+			file:   `{"session":"session-1"}`,
+			expr:   "step.gate.agent.filesDir",
 			wantOk: false,
 		},
 		"returns nothing for a key that the turn does not have": {
@@ -201,6 +214,9 @@ func TestStepMachine_Agent(t *testing.T) {
 			}
 			if tc.answer {
 				require.NoError(t, os.WriteFile(filepath.Join(StepResultsDir("gate"), StepAgentResponseName), []byte("go"), 0o644))
+			}
+			if tc.files {
+				require.NoError(t, os.MkdirAll(filepath.Join(StepResultsDir("gate"), StepAgentFilesName), 0o755))
 			}
 			val, ok := resolveStepExpr(t, tc.expr)
 			assert.Equal(t, tc.wantOk, ok)

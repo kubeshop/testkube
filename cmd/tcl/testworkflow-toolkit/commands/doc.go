@@ -82,20 +82,19 @@
 //     its published form, such as 7.0, and sensitive or format on an output, because neither has
 //     an effect on an output.
 //   - The command tells the control plane that it accepts files, and the control plane can then
-//     give the AI Agent a tool that writes files. The author asks for the files in the prompt,
-//     and keeps them with the artifacts of the step, as for any other step. The command writes
-//     the files of a completed turn to the working directory of the step, after it checks the
-//     outputs and before it writes them. So a turn with outputs that are not valid writes no
-//     file. The artifacts of the step read their paths from the same directory. A turn that does
-//     not complete writes no file.
+//     give the AI Agent a tool that writes files. The author asks for the files in the prompt.
+//     The command writes the files of a completed turn to the folder files in the results
+//     directory of the step, after it checks the outputs and before it writes them. So a turn
+//     with outputs that are not valid writes no file, and a turn that does not complete writes no
+//     file. A later step reads the folder at step.<id>.agent.filesDir. The AI Agent reads text
+//     that an attacker can control, so it writes only to this folder: it cannot change a file of
+//     the repository or of an earlier step, which a later step can run.
 //   - The command checks all files with pkg/tcl/testworkflowstcl/agentfiles before it writes
-//     one. A name that is not a relative path in the working directory, a path through a
-//     symbolic link, or a breach of a limit, fails the step, and the step then writes no file.
-//     When a write fails, the command removes the files that it wrote, so a failed step leaves
-//     no part of the files. A file replaces a file with the same name. The command prints the
-//     name and the size of each file, because the author matches the names in the artifact
-//     paths. With no workingDir the step runs in the default directory of the container image,
-//     which the step often cannot write, so the author sets workingDir, for example to /data.
+//     one. A name that is not a relative path in the folder, a path through a symbolic link, or
+//     a breach of a limit, fails the step, and the step then writes no file. The command creates
+//     each file and replaces none. A retry removes the folder of the earlier attempt first. When
+//     a write fails, the command removes the files that it wrote, so a failed step leaves no
+//     part of the files. The command prints the name and the size of each file.
 //   - The processor gives an ID to each step, so each agent step has a results directory. When
 //     the step has no results directory, the command fails before it starts a turn.
 //   - The ID goes to the first stage of a step only, and the init process collects the outputs
