@@ -57,8 +57,8 @@ spec:
       equals() {
         if [ "$2" = "$3" ]; then echo "PASS: $1 is '$3'"; else echo "FAIL: $1 is '$2', want '$3'"; exit 1; fi
       }
-      # The AI Agent writes its files only to a folder of its own step.
-      report="{{ step.triage.agent.filesDir }}/report.md"
+      # The AI Agent writes its files to the results folder of its step, as any step can.
+      report="{{ step.triage.results }}/report.md"
       names() {
         if grep -q "$1" "$report"; then echo "PASS: report.md names $1"; else echo "FAIL: report.md does not name $1:"; cat "$report"; exit 1; fi
       }
