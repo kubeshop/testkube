@@ -12,6 +12,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 
+	"github.com/kubeshop/testkube/cmd/testworkflow-init/constants"
 	"github.com/kubeshop/testkube/cmd/testworkflow-init/data"
 	"github.com/kubeshop/testkube/cmd/testworkflow-init/output"
 	"github.com/kubeshop/testkube/pkg/controlplaneclient"
@@ -318,6 +319,48 @@ func TestSetupInitialize_TableDriven(t *testing.T) {
 			setup.initialize()
 
 			assert.Equal(t, tc.expectedEnvGroups, setup.envGroups)
+		})
+	}
+}
+
+// TestUseEnv_StepValues guards the documented way to give an untrusted step output to a shell:
+// an environment variable, whose value the shell does not parse as code.
+func TestUseEnv_StepValues(t *testing.T) {
+	original := os.Environ()
+	t.Cleanup(func() {
+		data.ClearState()
+		os.Clearenv()
+		for _, item := range original {
+			key, value, _ := strings.Cut(item, "=")
+			assert.NoError(t, os.Setenv(key, value))
+		}
+	})
+
+	tests := []struct {
+		name string
+		expr string
+		want string
+	}{
+		{name: "an output of an earlier step", expr: "{{ step.produce.outputs.word }}", want: "hello"},
+		{name: "an output with shell text stays one literal value", expr: "{{ step.produce.outputs.untrusted }}", want: `go"; $(id) #`},
+		{name: "the status of an earlier step", expr: "{{ step.produce.status }}", want: "timeout"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			data.ClearState()
+			timeout := constants.StepStatusTimeout
+			step := data.GetState().GetStep("rproduce")
+			step.Id = "produce"
+			step.Status = &timeout
+			data.GetState().SetStepOutput("produce", "word", "hello")
+			data.GetState().SetStepOutput("produce", "untrusted", `go"; $(id) #`)
+			os.Clearenv()
+			require.NoError(t, os.Setenv("_01C_VALUE", tt.expr))
+
+			setup := newSetup()
+			setup.initialize()
+			require.NoError(t, setup.UseEnv(context.Background(), "01"))
+			assert.Equal(t, tt.want, os.Getenv("VALUE"))
 		})
 	}
 }
