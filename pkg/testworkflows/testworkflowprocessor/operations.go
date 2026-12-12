@@ -43,6 +43,7 @@ func ProcessShellCommand(_ InternalProcessor, layer Intermediate, container stag
 	stage := stage.NewContainerStage(layer.NextRef(), shell)
 	stage.SetCategory("Run shell command")
 	stage.SetRetryPolicy(step.Retry)
+	stage.SetOperation(true)
 	return stage, nil
 }
 
@@ -54,6 +55,7 @@ func ProcessRunCommand(_ InternalProcessor, layer Intermediate, container stage.
 	stage := stage.NewContainerStage(layer.NextRef(), container)
 	stage.SetRetryPolicy(step.Retry)
 	stage.SetCategory("Run")
+	stage.SetOperation(true)
 	if step.Run.Shell != nil {
 		if step.Run.Command != nil || step.Run.Args != nil {
 			return nil, errors.New("run.shell should not be used in conjunction with run.command or run.args")
@@ -310,6 +312,8 @@ func ProcessArtifacts(_ InternalProcessor, layer Intermediate, container stage.C
 	stage.SetRetryPolicy(step.Retry)
 	stage.SetCondition("always")
 	stage.SetCategory("Upload artifacts")
+	// The upload is a part of the step, so step.results in the artifacts means the step.
+	stage.SetHelper(true)
 
 	// Allow to combine it within other containers
 	stage.SetPure(true)

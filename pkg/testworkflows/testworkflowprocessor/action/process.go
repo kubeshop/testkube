@@ -13,6 +13,40 @@ import (
 	stage2 "github.com/kubeshop/testkube/pkg/testworkflows/testworkflowprocessor/stage"
 )
 
+// childMachines makes step.results in a helper stage mean the step of its parent group.
+// At runtime, step.results is the results directory of the stage that runs. A helper stage, for
+// example the upload of the artifacts, has its own id, so step.results is then a directory that
+// nothing writes to. The helper stage gets step.<id>.results of the stage that runs the operation
+// of the step instead. A stage before the operation, such as delay, content.git or setup, can
+// own the id of the step, so the id of the group is correct only for a step with no operation.
+func childMachines(group stage2.GroupStage, child stage2.Stage, machines []expressions.Machine) []expressions.Machine {
+	helper, ok := child.(stage2.ContainerStage)
+	if !ok || !helper.Helper() || group.Id() == "" {
+		return machines
+	}
+	id := group.Id()
+	operations := 0
+	for _, ch := range group.Children() {
+		if c, ok := ch.(stage2.ContainerStage); ok && c.Operation() {
+			id = c.Id()
+			operations++
+		}
+	}
+	if operations > 1 {
+		// Each operation has its own results directory, so step.results has no single value. The
+		// error comes only when an expression of the helper stage reads step.results.
+		err := fmt.Errorf("step.results in the step %q is not clear, because the step runs more than one operation. Use step.<id>.results", group.Id())
+		return append([]expressions.Machine{expressions.NewMachine().RegisterAccessorExt(func(name string) (interface{}, bool, error) {
+			if name == "step.results" {
+				return nil, true, err
+			}
+			return nil, false, nil
+		})}, machines...)
+	}
+	results := expressions.MustCompile(fmt.Sprintf("step.%s.results", id))
+	return append([]expressions.Machine{expressions.NewMachine().Register("step.results", results)}, machines...)
+}
+
 func process(currentStatus string, parents []string, stage stage2.Stage, parentCondition string, inheritedPure *bool, machines ...expressions.Machine) (actions actiontypes.ActionList, err error) {
 	// Store the init status
 	actions = append(actions, actiontypes.Action{
@@ -112,7 +146,7 @@ func process(currentStatus string, parents []string, stage stage2.Stage, parentC
 		// Handle children
 		refs := make([]string, 0)
 		for _, ch := range group.Children() {
-			sub, err := process(currentStatus, parents, ch, group.Condition(), inheritedPure, machines...)
+			sub, err := process(currentStatus, parents, ch, group.Condition(), inheritedPure, childMachines(group, ch, machines)...)
 			if err != nil {
 				return nil, errors.Wrap(err, "processing group children")
 			}
