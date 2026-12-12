@@ -99,7 +99,7 @@ func CheckSchemas(schemas map[string]testworkflowsv1.ParameterSchema) error {
 			return err
 		}
 		if schema.Pattern != "" {
-			if _, err := regexp.Compile(schema.Pattern); err != nil {
+			if _, err := compilePattern(schema.Pattern); err != nil {
 				return fmt.Errorf("the output %q has a pattern that is not a regular expression: %w", n, err)
 			}
 		}

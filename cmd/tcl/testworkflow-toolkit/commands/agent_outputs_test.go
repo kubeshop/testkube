@@ -48,7 +48,7 @@ func TestAgentOutputsContract(t *testing.T) {
 			want: "\n\nEnd your answer with one fenced code block that has the language `testkube-outputs`. " +
 				"The block holds one JSON object with these fields, and nothing else:\n" +
 				"- \"blocked\": integer\n" +
-				"- \"id\": string, matches the regular expression ^shop-[a-z]+$\n" +
+				"- \"id\": string, the whole value matches the regular expression ^shop-[a-z]+$\n" +
 				"- \"verdict\": string, one of go, no-go, optional. go only when each suite passed\n",
 		},
 		{

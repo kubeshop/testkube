@@ -48,7 +48,7 @@ func agentOutputsContract(schemas map[string]testworkflowsv1.ParameterSchema) st
 			fmt.Fprintf(&b, ", one of %s", strings.Join(schema.Enum, ", "))
 		}
 		if schema.Pattern != "" {
-			fmt.Fprintf(&b, ", matches the regular expression %s", schema.Pattern)
+			fmt.Fprintf(&b, ", the whole value matches the regular expression %s", schema.Pattern)
 		}
 		for _, limit := range agentOutputLimits(schema) {
 			fmt.Fprintf(&b, ", %s", limit)

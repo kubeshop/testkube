@@ -167,6 +167,15 @@ func TestCheckSchemas(t *testing.T) {
 			schemas: map[string]testworkflowsv1.ParameterSchema{"id": {ParameterStringSchema: testworkflowsv1.ParameterStringSchema{Pattern: "("}}},
 			wantErr: `the output "id" has a pattern that is not a regular expression`,
 		},
+		{
+			name:    "refuses a pattern that is not valid alone, also when anchors around it would make it valid",
+			schemas: map[string]testworkflowsv1.ParameterSchema{"id": {ParameterStringSchema: testworkflowsv1.ParameterStringSchema{Pattern: "go)|(?:no-go"}}},
+			wantErr: "the output \"id\" has a pattern that is not a regular expression: error parsing regexp: unexpected ): `go)|(?:no-go`",
+		},
+		{
+			name:    "accepts a pattern with a quote that has no end",
+			schemas: map[string]testworkflowsv1.ParameterSchema{"id": {ParameterStringSchema: testworkflowsv1.ParameterStringSchema{Pattern: `\Qgo`}}},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
