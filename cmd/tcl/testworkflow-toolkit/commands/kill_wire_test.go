@@ -147,7 +147,7 @@ func TestRunKillOverTheWire(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			shortenCleanupRetryDelay(t)
+			clock := &fakeRetryClock{}
 			srv := stubAPIServer(t, tt.statuses, tt.bareBody)
 			cs := realClientSet(t, srv.URL)
 
@@ -164,7 +164,7 @@ func TestRunKillOverTheWire(t *testing.T) {
 
 			var err error
 			out := captureStdout(t, func() {
-				err = RunKill(context.Background(), worker, healthyClientSet(), "tk-dev", "ref", "svc-group", nil, nil)
+				err = runKill(context.Background(), clock, worker, healthyClientSet(), "tk-dev", "ref", "svc-group", nil, nil)
 			})
 
 			assert.Equal(t, tt.wantAttempts, attempts, "attempts")
@@ -184,7 +184,7 @@ func TestRunKillOverTheWire(t *testing.T) {
 // Once the sidecar is gone there is nothing to answer at all, so the delete never reaches the API
 // server. That is still the test's result rather than its verdict.
 func TestRunKillWhenTheSidecarIsGone(t *testing.T) {
-	shortenCleanupRetryDelay(t)
+	clock := &fakeRetryClock{}
 
 	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 	url := srv.URL
@@ -204,7 +204,7 @@ func TestRunKillWhenTheSidecarIsGone(t *testing.T) {
 
 	var err error
 	out := captureStdout(t, func() {
-		err = RunKill(context.Background(), worker, healthyClientSet(), "tk-dev", "ref", "svc-group", nil, nil)
+		err = runKill(context.Background(), clock, worker, healthyClientSet(), "tk-dev", "ref", "svc-group", nil, nil)
 	})
 
 	assert.NoError(t, err)

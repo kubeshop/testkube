@@ -33,15 +33,34 @@ type Policy struct {
 	// OnRetry runs after a failed attempt that gets another one, before the wait. The attempt
 	// starts at 0.
 	OnRetry func(attempt int, err error, wait time.Duration)
+	// Wait waits between two attempts. Nil means Sleep. A test sets it to move a fake clock, so
+	// the waits and a deadline come in the same order on each run.
+	Wait func(ctx context.Context, d time.Duration) error
+}
+
+// Sleep waits d, or returns the cause of ctx when ctx ends first.
+func Sleep(ctx context.Context, d time.Duration) error {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return context.Cause(ctx)
+	case <-timer.C:
+		return nil
+	}
 }
 
 // Do calls fn until it succeeds, until RetryIf rejects its error, until the attempts run out, or
 // until the context ends.
 func (p Policy) Do(ctx context.Context, fn func() error) error {
-	if err := ctx.Err(); err != nil {
-		return err
+	if ctx.Err() != nil {
+		return context.Cause(ctx)
 	}
 	attempts := max(p.Attempts, 1)
+	sleep := p.Wait
+	if sleep == nil {
+		sleep = Sleep
+	}
 	var err error
 	for attempt := range attempts {
 		if err = fn(); err == nil {
@@ -54,12 +73,8 @@ func (p Policy) Do(ctx context.Context, fn func() error) error {
 		if p.OnRetry != nil {
 			p.OnRetry(attempt, err, wait)
 		}
-		timer := time.NewTimer(wait)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return errors.Join(err, context.Cause(ctx))
-		case <-timer.C:
+		if waitErr := sleep(ctx, wait); waitErr != nil {
+			return errors.Join(err, waitErr)
 		}
 	}
 	return err

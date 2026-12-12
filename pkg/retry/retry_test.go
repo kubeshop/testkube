@@ -167,3 +167,53 @@ func TestPolicy_Do_OnRetry(t *testing.T) {
 	assert.Equal(t, []int{0, 1}, attempts, "OnRetry runs after each attempt that gets another one, and not after the last")
 	assert.Equal(t, []time.Duration{time.Millisecond, 2 * time.Millisecond}, waits)
 }
+
+func TestPolicy_Do_Wait(t *testing.T) {
+	stop := errors.New("stop")
+	tests := []struct {
+		name         string
+		waitErrAt    int
+		wantAttempts int
+		wantWaits    []time.Duration
+		wantErr      []error
+	}{
+		{
+			name:         "every wait goes to Wait with its delay",
+			waitErrAt:    -1,
+			wantAttempts: 3,
+			wantWaits:    []time.Duration{time.Hour, 2 * time.Hour},
+			wantErr:      []error{errBusy},
+		},
+		{
+			name:         "an error from Wait stops the retries and joins the last error",
+			waitErrAt:    0,
+			wantAttempts: 1,
+			wantWaits:    []time.Duration{time.Hour},
+			wantErr:      []error{errBusy, stop},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var waits []time.Duration
+			calls := 0
+			policy := Policy{Attempts: 3, Delay: time.Hour, Wait: func(_ context.Context, d time.Duration) error {
+				waits = append(waits, d)
+				if len(waits)-1 == tt.waitErrAt {
+					return stop
+				}
+				return nil
+			}}
+
+			err := policy.Do(context.Background(), func() error {
+				calls++
+				return errBusy
+			})
+
+			assert.Equal(t, tt.wantAttempts, calls)
+			assert.Equal(t, tt.wantWaits, waits)
+			for _, want := range tt.wantErr {
+				assert.ErrorIs(t, err, want)
+			}
+		})
+	}
+}
