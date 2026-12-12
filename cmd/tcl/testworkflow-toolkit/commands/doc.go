@@ -21,10 +21,18 @@
 //
 // agent.go runs the `agent` step: one turn of an AI Agent that runs in the control plane. The
 // command starts the turn, reads it until its end, prints its tool calls and text to the step
-// log, and writes the answer to a file. The log shows what the AI Agent returned, as it is: the
-// command adds one line for the start, one for each tool call and one for each file of the AI
-// Agent, and no line for the answer file or for the outputs. A later step reads those through
-// expressions. The command also writes the file agent.json in the results directory of the
+// log, and writes the answer to a file. The log has blocks, so a reader sees which lines the
+// model wrote: a [SYSTEM] block holds the lines of the step (the start, each tool call, each file
+// and the warnings), and an [AGENT] block holds the text of the AI Agent, as it is. A separator
+// line starts a block when the source changes. The text of the AI Agent can come from an
+// attacker, so only the step can start a block. Each line of the log, the text of a tool call and
+// the error that ends the step included, loses its control characters, because they can move the
+// cursor over a line. Each entry of a [SYSTEM] block stays on one line: a line break in text of the
+// model there shows as the two characters \n or \r. In an [AGENT] block, a carriage return becomes
+// a line break. Then a line that starts like a separator, after any space, combining mark or blank
+// filler letter, gets a backslash. All other text stays as the model wrote it, so a reader can copy it.
+// A look-alike letter can still draw a false separator; the chat of the step is the true record. The log has no line for the answer file or for the outputs. A later step reads
+// those through expressions. The command also writes the file agent.json in the results directory of the
 // step, with the session and the name of the AI Agent. The init process reads it for
 // step.<id>.agent.session and step.<id>.agent.name. The command writes it when the control plane
 // first gives the session ID, so a failed turn has it too. The session is not a step output: the

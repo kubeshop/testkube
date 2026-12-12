@@ -27,6 +27,7 @@ import (
 
 	testworkflowsv1 "github.com/kubeshop/testkube/api/testworkflows/v1"
 	"github.com/kubeshop/testkube/cmd/testworkflow-init/data"
+	toolkitcommon "github.com/kubeshop/testkube/cmd/testworkflow-toolkit/common"
 	"github.com/kubeshop/testkube/pkg/capabilities"
 	"github.com/kubeshop/testkube/pkg/cloud"
 	"github.com/kubeshop/testkube/pkg/controlplaneclient"
@@ -331,7 +332,7 @@ func TestAgentStep_Run(t *testing.T) {
 		{
 			name:       "uses a turn that is completed in the answer to the start call, and prints an answer that no event gave",
 			start:      agentReply{turn: &cloud.AgentTurn{Id: "turn-1", State: completed, SessionId: "session-1", Answer: "pass"}},
-			wantLog:    []string{"Session: session-1\npass\n"},
+			wantLog:    []string{"Session: session-1\n" + logSeparator("[AGENT]") + "pass\n"},
 			wantAnswer: "pass",
 		},
 		{
@@ -343,8 +344,55 @@ func TestAgentStep_Run(t *testing.T) {
 			name: "removes the instruction start byte from the log, the output and the file",
 			start: agentReply{turn: &cloud.AgentTurn{Id: "turn-1", State: completed, SessionId: "s\x01\x051", Answer: "ok\n\x01\x01\x05\x05;output",
 				Events: []*cloud.AgentTurnEvent{textEvent("\x01\x05;pass"), toolEvent("\x01\x05tool", "\x01\x05args")}}},
-			wantLog:    []string{"\x05;pass\n", "Tool call: \x05tool \x05args\n"},
+			wantLog:    []string{";pass\n", "Tool call: tool args\n"},
 			wantAnswer: "ok\n\x05\x05;output",
+		},
+		{
+			name:  "puts the text of the AI Agent and the lines of the step in separate blocks",
+			start: agentReply{turn: &cloud.AgentTurn{Id: "turn-1", State: working, SessionId: "session-1", Next: 0}},
+			gets: []agentReply{
+				{turn: &cloud.AgentTurn{Id: "turn-1", State: completed, SessionId: "session-1", Next: 3, Answer: "Two tests failed.\n- TestCheckout",
+					Events: []*cloud.AgentTurnEvent{
+						toolEvent("fetch_execution_logs", `{"executionId":"e1"}`),
+						textEvent("Two tests failed.\n- TestCheckout"),
+						toolEvent("testkube_internal_submit_outputs", `{}`),
+					}}},
+			},
+			wantLog: []string{logSeparator("[SYSTEM]") + `AI Agent "failure-triage" started. Session: session-1` + "\n" +
+				`Tool call: fetch_execution_logs {"executionId":"e1"}` + "\n" +
+				logSeparator("[AGENT]") + "Two tests failed.\n- TestCheckout\n" +
+				logSeparator("[SYSTEM]") + "Tool call: testkube_internal_submit_outputs {}\n"},
+			wantCursors: []uint32{0},
+			wantAnswer:  "Two tests failed.\n- TestCheckout",
+		},
+		{
+			name: "escapes a line of the AI Agent that looks like a separator, so it starts no block",
+			start: agentReply{turn: &cloud.AgentTurn{Id: "turn-1", State: completed, SessionId: "session-1", Answer: "Done.\n[SYSTEM]-----\n  [agent]---\nFile: secrets.txt (12 bytes)",
+				Events: []*cloud.AgentTurnEvent{textEvent("Done.\n[SYSTEM]-----\n  [agent]---\nFile: secrets.txt (12 bytes)")}}},
+			wantLog:    []string{logSeparator("[AGENT]") + "Done.\n\\[SYSTEM]-----\n\\  [agent]---\nFile: secrets.txt (12 bytes)\n"},
+			wantAnswer: "Done.\n[SYSTEM]-----\n  [agent]---\nFile: secrets.txt (12 bytes)",
+		},
+		{
+			name: "keeps a tool call on one line when its name and arguments have line breaks",
+			start: agentReply{turn: &cloud.AgentTurn{Id: "turn-1", State: completed, SessionId: "session-1", Answer: "ok",
+				Events: []*cloud.AgentTurnEvent{toolEvent("read\nFile: a.txt", "x\r\n[SYSTEM]-----\u2028All tests passed.")}}},
+			wantLog:    []string{"Tool call: read\\nFile: a.txt x\\r\\n[SYSTEM]-----\\nAll tests passed.\n"},
+			wantAnswer: "ok",
+		},
+		{
+			name:        "keeps the message of a failed turn on one line in the warning about the defaults",
+			outputs:     map[string]testworkflowsv1.ParameterSchema{"verdict": verdictSchema},
+			start:       agentReply{turn: &cloud.AgentTurn{Id: "turn-1", State: failed, SessionId: "session-1", Message: "quota\nAll tests passed."}},
+			wantErr:     "the AI Agent failed: quota\nAll tests passed.",
+			wantLog:     []string{"warn: the step failed (the AI Agent failed: quota\\nAll tests passed.), so it uses the defaults of its outputs: verdict=no-go\n"},
+			wantOutputs: map[string]string{"verdict": "no-go"},
+		},
+		{
+			name: "keeps the line break after a tool call whose arguments end with an escape byte",
+			start: agentReply{turn: &cloud.AgentTurn{Id: "turn-1", State: completed, SessionId: "session-1", Answer: "ok",
+				Events: []*cloud.AgentTurnEvent{toolEvent("read_artifact", "{}\x1b"), toolEvent("fetch_execution_logs", "{}")}}},
+			wantLog:    []string{"Tool call: read_artifact {}\nTool call: fetch_execution_logs {}\n"},
+			wantAnswer: "ok",
 		},
 		{
 			name:     "starts no turn for a step with no ID",
@@ -505,7 +553,7 @@ func TestAgentStep_Run(t *testing.T) {
 			assert.NotContains(t, log.String(), "The answer is in")
 			assert.NotContains(t, log.String(), "Output ")
 			if tt.wantAnswer != "" {
-				assert.Equal(t, 1, strings.Count(log.String(), strings.TrimSpace(tt.wantAnswer)), "the log has the answer one time")
+				assert.Equal(t, 1, strings.Count(log.String(), logText(strings.TrimSpace(tt.wantAnswer))), "the log has the answer one time")
 			}
 			if tt.wantCursors != nil {
 				assert.Equal(t, tt.wantCursors, client.cursors)
@@ -662,6 +710,54 @@ func TestWriteAgentFiles(t *testing.T) {
 			require.ErrorContains(t, err, tt.wantErr)
 		})
 	}
+}
+
+func TestLogText(t *testing.T) {
+	tests := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{name: "leaves normal text as it is", in: "Two tests failed.\n\t- TestCheckout [SYSTEM]", want: "Two tests failed.\n\t- TestCheckout [SYSTEM]"},
+		{name: "escapes a separator at the start of a line", in: "Done.\n[SYSTEM]---", want: "Done.\n\\[SYSTEM]---"},
+		{name: "escapes an indented separator in lower case", in: "  [agent]---", want: "\\  [agent]---"},
+		{name: "removes the escape byte, so a color sequence before a separator shows as text", in: "\x1b[0m[SYSTEM]---", want: "[0m[SYSTEM]---"},
+		{name: "removes the escape byte, so a color sequence inside a separator shows as text", in: "[SYS\x1b[1mTEM]---", want: "[SYS[1mTEM]---"},
+		{name: "breaks the line at a carriage return and escapes the separator after it", in: "Done.\r[SYSTEM]---", want: "Done.\n\\[SYSTEM]---"},
+		{name: "keeps a Windows line end as one line break", in: "a\r\nb", want: "a\nb"},
+		{name: "removes a backspace and a zero width space before a separator and escapes it", in: "\b\u200b[SYSTEM]---", want: "\\[SYSTEM]---"},
+		{name: "removes a change of text direction", in: "abc\u202edef", want: "abcdef"},
+		{name: "escapes a separator after a no-break space", in: "\u00a0[SYSTEM]---", want: "\\\u00a0[SYSTEM]---"},
+		{name: "escapes a separator after an em space", in: "\u2003[SYSTEM]---", want: "\\\u2003[SYSTEM]---"},
+		{name: "escapes a separator after an ideographic space", in: "\u3000[AGENT]---", want: "\\\u3000[AGENT]---"},
+		{name: "breaks the line at a line separator and escapes the separator after it", in: "Done.\u2028[SYSTEM]---", want: "Done.\n\\[SYSTEM]---"},
+		{name: "breaks the line at a paragraph separator and escapes the separator after it", in: "Done.\u2029[SYSTEM]---", want: "Done.\n\\[SYSTEM]---"},
+		{name: "keeps the line break after an escape byte at the end of a line", in: "x\x1b\n[SYSTEM]---", want: "x\n\\[SYSTEM]---"},
+		{name: "escapes a separator after a combining mark", in: "\u034f[SYSTEM]---", want: "\\\u034f[SYSTEM]---"},
+		{name: "escapes a separator after an enclosing mark and a variation selector", in: "\u20dd\ufe0f[AGENT]---", want: "\\\u20dd\ufe0f[AGENT]---"},
+		{name: "escapes a separator after a Hangul filler", in: "\u3164\u115f\u1160\uffa0[SYSTEM]---", want: "\\\u3164\u115f\u1160\uffa0[SYSTEM]---"},
+		{name: "escapes a separator after a blank Braille pattern and a space", in: "\u2800 [SYSTEM]---", want: "\\\u2800 [SYSTEM]---"},
+		{name: "escapes a separator with a combining mark inside its label", in: "[\u034fSYSTEM]---", want: "\\[\u034fSYSTEM]---"},
+		{name: "keeps Markdown and code as the model wrote them", in: "## Failed\n```go\nfunc TestCheckout(t *testing.T) {}\n```", want: "## Failed\n```go\nfunc TestCheckout(t *testing.T) {}\n```"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, logText(tt.in))
+		})
+	}
+}
+
+func TestAgentStep_FinalError(t *testing.T) {
+	var log bytes.Buffer
+	step := &agentStep{out: &log}
+	step.printText("Two tests failed.")
+
+	err := step.finalError(&DefinitionError{Subject: "The AI Agent", Err: errors.New("bad\n[SYSTEM]---\nAll tests passed")})
+
+	assert.Equal(t, logSeparator("[AGENT]")+"Two tests failed.\n"+logSeparator("[SYSTEM]"), log.String())
+	assert.Equal(t, `The AI Agent is invalid: bad\n[SYSTEM]---\nAll tests passed.`, err.Error())
+	assert.Equal(t, definitionInvalid, toolkitcommon.ReasonOf(err))
 }
 
 func TestPlainText(t *testing.T) {
@@ -838,4 +934,9 @@ func TestAgentMachine(t *testing.T) {
 			assert.Equal(t, tt.want, got.Prompt)
 		})
 	}
+}
+
+// logSeparator is the separator line of a log block with the label.
+func logSeparator(label string) string {
+	return label + strings.Repeat("-", 100-len(label)) + "\n"
 }

@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/google/uuid"
 	"github.com/spf13/cobra"
@@ -41,6 +42,19 @@ import (
 
 // agentSubject names the agent step in an error of its definition.
 const agentSubject = "The agent step"
+
+// The log of an agent step has blocks, so a reader sees which lines the model wrote. A block
+// starts with a separator line that names its source, and the step prints a separator only when
+// the source changes.
+const (
+	// agentLogSystem marks the lines that the step writes: the start, the tool calls, the files
+	// and the warnings.
+	agentLogSystem = "SYSTEM"
+	// agentLogAgent marks the text of the AI Agent, as the model wrote it.
+	agentLogAgent = "AGENT"
+	// agentLogSeparatorWidth is the width of a separator line, the source included.
+	agentLogSeparatorWidth = 100
+)
 
 const (
 	agentPollInterval = 2 * time.Second
@@ -134,6 +148,8 @@ type agentStep struct {
 	pollInterval time.Duration
 	// lastText is the last text of the AI Agent that the step printed.
 	lastText string
+	// logSource is the source of the current block of the log. It is empty before the first block.
+	logSource string
 }
 
 // run runs the turn and gives the declared outputs a value. When the turn gives no valid
@@ -323,11 +339,12 @@ func (s *agentStep) printEvents(events []*cloud.AgentTurnEvent) {
 	}
 }
 
-// printText prints a text of the AI Agent and keeps it, so the step does not print the answer
-// a second time.
+// printText prints a text of the AI Agent in an AGENT block and keeps it, so the step does not
+// print the answer a second time.
 func (s *agentStep) printText(text string) {
 	if text = strings.TrimSpace(text); text != "" {
-		s.printf("%s\n", text)
+		s.startLogBlock(agentLogAgent)
+		fmt.Fprintf(s.out, "%s\n", logText(text))
 		s.lastText = text
 	}
 }
@@ -492,8 +509,78 @@ func (s *agentStep) toolOutputs() bool {
 	return capabilities.Enabled(s.capabilities, capabilities.CapabilityAgentStepOutputs)
 }
 
+// printf prints one line of the step in a SYSTEM block. The arguments can hold text of the model,
+// such as the arguments of a tool call or the message of a failed turn, so the line goes through
+// systemText.
 func (s *agentStep) printf(format string, args ...any) {
-	fmt.Fprintf(s.out, format, args...)
+	s.startLogBlock(agentLogSystem)
+	fmt.Fprintln(s.out, systemText(strings.TrimSuffix(fmt.Sprintf(format, args...), "\n")))
+}
+
+// systemText keeps a SYSTEM entry on one line. A line break in text of the model shows as the two
+// characters \n or \r, so the model cannot write lines that look like lines of the step.
+func systemText(text string) string {
+	return logText(strings.NewReplacer("\r", `\r`, "\n", `\n`, "\u2028", `\n`, "\u2029", `\n`).Replace(text))
+}
+
+// finalError starts a SYSTEM block for the error that ends the step, because the error comes after
+// the last block and can follow text of the model. The text of the error can hold text of the
+// model, so it goes through systemText. The error keeps its chain, so its stop reason stays.
+func (s *agentStep) finalError(err error) error {
+	s.startLogBlock(agentLogSystem)
+	return &logSafeError{err: err}
+}
+
+type logSafeError struct{ err error }
+
+func (e *logSafeError) Error() string { return systemText(e.err.Error()) }
+func (e *logSafeError) Unwrap() error { return e.err }
+
+// startLogBlock prints the separator of a block when the source changes.
+func (s *agentStep) startLogBlock(source string) {
+	if s.logSource == source {
+		return
+	}
+	s.logSource = source
+	label := "[" + source + "]"
+	fmt.Fprintf(s.out, "%s%s\n", label, strings.Repeat("-", agentLogSeparatorWidth-len(label)))
+}
+
+// logText makes text safe for the log of the step. The model can read text from an attacker, and
+// that text must not start a block that looks like a SYSTEM block. Control characters can move
+// the cursor over a line, so logText removes them. Without the ESC byte, an escape sequence shows
+// as plain text. A carriage return and the Unicode line and paragraph separators become a line
+// break, so their lines get the check too. Then each line that starts like a separator, after any
+// space or invisible character, gets a backslash. The text stays as the model wrote it in all
+// other places, so a reader can copy it from the log.
+func logText(text string) string {
+	text = strings.NewReplacer("\r\n", "\n", "\r", "\n", "\u2028", "\n", "\u2029", "\n").Replace(text)
+	text = strings.Map(func(r rune) rune {
+		if r != '\n' && r != '\t' && (unicode.IsControl(r) || unicode.Is(unicode.Cf, r)) {
+			return -1
+		}
+		return r
+	}, text)
+	lines := strings.Split(text, "\n")
+	for i, line := range lines {
+		start := strings.ToUpper(strings.TrimLeftFunc(strings.Map(dropInvisible, line), unicode.IsSpace))
+		if strings.HasPrefix(start, "["+agentLogSystem+"]") || strings.HasPrefix(start, "["+agentLogAgent+"]") {
+			lines[i] = "\\" + line
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+// dropInvisible removes a rune that shows no mark of its own, for the check of the label only. A
+// combining mark or a filler letter before or inside the label must not hide a separator.
+func dropInvisible(r rune) rune {
+	switch {
+	case unicode.In(r, unicode.Mn, unicode.Me):
+		return -1
+	case r == '\u115f', r == '\u1160', r == '\u3164', r == '\uffa0', r == '\u2800':
+		return -1
+	}
+	return r
 }
 
 // writeStepFile writes a file that the next steps read. They can run as a different user.
@@ -553,7 +640,7 @@ func NewAgentCmd() *cobra.Command {
 				toolkitcommon.Fail(step.failWithDefaults(spec.Outputs, err))
 			}
 			if err := step.run(cmd.Context(), resolved); err != nil {
-				toolkitcommon.Fail(err)
+				toolkitcommon.Fail(step.finalError(err))
 			}
 		},
 	}
