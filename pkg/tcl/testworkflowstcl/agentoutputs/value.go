@@ -143,17 +143,32 @@ func checkString(schema testworkflowsv1.ParameterStringSchema, text string) erro
 		if err != nil {
 			return fmt.Errorf("the pattern is not a regular expression: %w", err)
 		}
-		if !pattern.MatchString(text) {
+		if !matchesWhole(pattern, text) {
 			return fmt.Errorf("the value %q does not match the pattern %s", text, schema.Pattern)
 		}
 	}
 	return nil
 }
 
-// compilePattern compiles a pattern that must match the whole value. A pattern such as go|no-go
-// would otherwise accept a value with more text, and a later step can give that text to a shell.
+// compilePattern compiles the pattern as the author wrote it, so the error is the error of that
+// pattern. Text around the pattern, such as ^(?: and )$, can make a pattern that is not valid
+// compile with other alternatives, or make a valid pattern such as \Qgo fail.
 func compilePattern(pattern string) (*regexp.Regexp, error) {
-	return regexp.Compile("^(?:" + pattern + ")$")
+	compiled, err := regexp.Compile(pattern)
+	if err != nil {
+		return nil, err
+	}
+	// The leftmost-longest match starts at 0 and ends at the end of the text when a match of the
+	// whole text exists.
+	compiled.Longest()
+	return compiled, nil
+}
+
+// matchesWhole reports whether the pattern matches the whole text. A pattern such as go|no-go
+// would otherwise accept a value with more text, and a later step can give that text to a shell.
+func matchesWhole(pattern *regexp.Regexp, text string) bool {
+	match := pattern.FindStringIndex(text)
+	return match != nil && match[0] == 0 && match[1] == len(text)
 }
 
 func checkNumber(schema testworkflowsv1.ParameterNumberSchema, number float64) error {
