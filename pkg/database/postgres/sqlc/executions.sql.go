@@ -4527,7 +4527,12 @@ func (q *Queries) UpdateTestWorkflowExecutionResultStrict(ctx context.Context, a
 const updateTestWorkflowExecutionTags = `-- name: UpdateTestWorkflowExecutionTags :execrows
 UPDATE test_workflow_executions
 SET tags = $1
-WHERE (id = $2 OR name = $2) AND (organization_id = $3 AND environment_id = $4)
+WHERE id = (
+    SELECT e.id FROM test_workflow_executions e
+    WHERE (e.id = $2 OR e.name = $2) AND (e.organization_id = $3 AND e.environment_id = $4)
+    ORDER BY (e.id = $2) DESC
+    LIMIT 1
+)
 `
 
 type UpdateTestWorkflowExecutionTagsParams struct {
@@ -4537,6 +4542,7 @@ type UpdateTestWorkflowExecutionTagsParams struct {
 	EnvironmentID  string `db:"environment_id" json:"environment_id"`
 }
 
+// A name can be equal to the ID of a different execution, so update only the row that the read by ID picks.
 func (q *Queries) UpdateTestWorkflowExecutionTags(ctx context.Context, arg UpdateTestWorkflowExecutionTagsParams) (int64, error) {
 	result, err := q.db.Exec(ctx, updateTestWorkflowExecutionTags,
 		arg.Tags,
