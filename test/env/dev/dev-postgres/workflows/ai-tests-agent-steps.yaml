@@ -70,3 +70,7 @@ spec:
       names TestCheckout
       names TestPayment
       equals "report.md in the working directory" "$(cat report.md)" OLD
+    # The files and the answer of the AI Agent, also when a check fails. The step of the AI Agent
+    # cannot read its own results folder in its artifacts, so this step uploads them.
+    artifacts:
+      paths: ["{{ step.triage.results }}/*"]
