@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"time"
 
+	"go.mongodb.org/mongo-driver/v2/bson"
+
 	"github.com/kubeshop/testkube/pkg/api/v1/testkube"
 )
 
@@ -127,7 +129,7 @@ func WithDisableWebhooks(disabled bool) ExecutionOption {
 
 func NewExecution(name string, opts ...ExecutionOption) testkube.TestWorkflowExecution {
 	e := testkube.TestWorkflowExecution{
-		Id:   fmt.Sprintf("exec-%s-%d", name, time.Now().UnixNano()),
+		Id:   fmt.Sprintf("exec-%s-%s", name, bson.NewObjectID().Hex()),
 		Name: name,
 		Workflow: &testkube.TestWorkflow{
 			Name: name,
