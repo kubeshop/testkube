@@ -26,8 +26,27 @@ import (
 
 const cleanupRetryCount = 5
 
-// cleanupRetryDelay is a var so tests can shorten it, matching pkg/runner's overridable delay.
-var cleanupRetryDelay = 500 * time.Millisecond
+const cleanupRetryDelay = 500 * time.Millisecond
+
+// retryClock gives the waits between two attempts and the deadline of the health phase. Both come
+// from one clock, so a test can replace it and get the same order of waits and deadline on each run.
+type retryClock interface {
+	// wait returns nil after d, or the cause of ctx when ctx ends first.
+	wait(ctx context.Context, d time.Duration) error
+	// withTimeout returns a context that ends with context.DeadlineExceeded after d.
+	withTimeout(ctx context.Context, d time.Duration) (context.Context, context.CancelFunc)
+}
+
+// systemClock is the retryClock of the command: it uses the real time.
+type systemClock struct{}
+
+func (systemClock) wait(ctx context.Context, d time.Duration) error {
+	return retry.Sleep(ctx, d)
+}
+
+func (systemClock) withTimeout(ctx context.Context, d time.Duration) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(ctx, d)
+}
 
 // cleanupRetryBudget is the longest time that one call under cleanupPolicy waits between attempts.
 func cleanupRetryBudget() time.Duration {
@@ -176,8 +195,8 @@ func isFullyTransientCleanupError(err error) bool {
 	return total > 0 && transient == total
 }
 
-// cleanupPolicy retries a call of the services cleanup while another attempt could help. It reads
-// cleanupRetryDelay on each call, so a test can shorten the delay.
-func cleanupPolicy() retry.Policy {
-	return retry.Policy{Attempts: cleanupRetryCount, Delay: cleanupRetryDelay, RetryIf: shouldRetryCleanupError}
+// cleanupPolicy retries a call of the services cleanup while another attempt could help. It waits
+// on clock, so a test can run the retries on a fake clock.
+func cleanupPolicy(clock retryClock) retry.Policy {
+	return retry.Policy{Attempts: cleanupRetryCount, Delay: cleanupRetryDelay, RetryIf: shouldRetryCleanupError, Wait: clock.wait}
 }

@@ -53,12 +53,41 @@ func forbidden() error {
 	return apierrors.NewForbidden(podsResource, "", errors.New("cannot deletecollection resource \"pods\""))
 }
 
-// shortenCleanupRetryDelay keeps the retry-exhaustion cases fast.
-func shortenCleanupRetryDelay(t *testing.T) {
-	t.Helper()
-	previous := cleanupRetryDelay
-	cleanupRetryDelay = time.Millisecond
-	t.Cleanup(func() { cleanupRetryDelay = previous })
+// fakeRetryClock is a retryClock whose time moves only when the command waits. The waits and the
+// health deadline then come in the same order on each run, also on a machine under load.
+type fakeRetryClock struct {
+	now   time.Duration
+	waits []time.Duration
+}
+
+// fakeDeadline is the deadline of a context from fakeRetryClock.withTimeout.
+type fakeDeadline struct {
+	at     time.Duration
+	cancel context.CancelCauseFunc
+}
+
+type fakeDeadlineKey struct{}
+
+func (c *fakeRetryClock) withTimeout(ctx context.Context, d time.Duration) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancelCause(ctx)
+	ctx = context.WithValue(ctx, fakeDeadlineKey{}, &fakeDeadline{at: c.now + d, cancel: cancel})
+	return ctx, func() { cancel(context.Canceled) }
+}
+
+// wait moves the time by d. A wait that gets to the deadline of ctx ends at the deadline, and the
+// deadline wins.
+func (c *fakeRetryClock) wait(ctx context.Context, d time.Duration) error {
+	if ctx.Err() != nil {
+		return context.Cause(ctx)
+	}
+	c.waits = append(c.waits, d)
+	if deadline, ok := ctx.Value(fakeDeadlineKey{}).(*fakeDeadline); ok && c.now+d >= deadline.at {
+		c.now = deadline.at
+		deadline.cancel(context.DeadlineExceeded)
+		return context.DeadlineExceeded
+	}
+	c.now += d
+	return nil
 }
 
 // captureStdout collects what the command prints, because the warnings are plain fmt.Printf.
@@ -215,7 +244,7 @@ func TestCleanupErrorAggregates(t *testing.T) {
 
 func TestRunKillTeardown(t *testing.T) {
 	t.Run("passes when teardown succeeds", func(t *testing.T) {
-		shortenCleanupRetryDelay(t)
+		clock := &fakeRetryClock{}
 		ctrl := gomock.NewController(t)
 		worker := executionworkertypes.NewMockWorker(ctrl)
 		worker.EXPECT().List(gomock.Any(), gomock.Any()).Return(oneService(), nil).Times(1)
@@ -223,7 +252,7 @@ func TestRunKillTeardown(t *testing.T) {
 
 		var err error
 		out := captureStdout(t, func() {
-			err = RunKill(context.Background(), worker, healthyClientSet(), "testkube", "ref", "svc-group", nil, nil)
+			err = runKill(context.Background(), clock, worker, healthyClientSet(), "testkube", "ref", "svc-group", nil, nil)
 		})
 
 		assert.NoError(t, err)
@@ -231,7 +260,7 @@ func TestRunKillTeardown(t *testing.T) {
 	})
 
 	t.Run("recovers when a transient error clears", func(t *testing.T) {
-		shortenCleanupRetryDelay(t)
+		clock := &fakeRetryClock{}
 		ctrl := gomock.NewController(t)
 		worker := executionworkertypes.NewMockWorker(ctrl)
 		worker.EXPECT().List(gomock.Any(), gomock.Any()).Return(oneService(), nil).Times(1)
@@ -248,7 +277,7 @@ func TestRunKillTeardown(t *testing.T) {
 
 		var err error
 		out := captureStdout(t, func() {
-			err = RunKill(context.Background(), worker, healthyClientSet(), "testkube", "ref", "svc-group", nil, nil)
+			err = runKill(context.Background(), clock, worker, healthyClientSet(), "testkube", "ref", "svc-group", nil, nil)
 		})
 
 		assert.NoError(t, err)
@@ -259,7 +288,7 @@ func TestRunKillTeardown(t *testing.T) {
 	// The reported regression: the steps passed, so an exhausted transient teardown must not
 	// take the run down with it.
 	t.Run("passes with a warning when a transient error exhausts the budget", func(t *testing.T) {
-		shortenCleanupRetryDelay(t)
+		clock := &fakeRetryClock{}
 		ctrl := gomock.NewController(t)
 		worker := executionworkertypes.NewMockWorker(ctrl)
 		worker.EXPECT().List(gomock.Any(), gomock.Any()).Return(oneService(), nil).Times(1)
@@ -273,7 +302,7 @@ func TestRunKillTeardown(t *testing.T) {
 
 		var err error
 		out := captureStdout(t, func() {
-			err = RunKill(context.Background(), worker, healthyClientSet(), "testkube", "ref", "svc-group", nil, nil)
+			err = runKill(context.Background(), clock, worker, healthyClientSet(), "testkube", "ref", "svc-group", nil, nil)
 		})
 
 		assert.NoError(t, err)
@@ -283,7 +312,7 @@ func TestRunKillTeardown(t *testing.T) {
 	})
 
 	t.Run("fails fast on a permanent teardown error", func(t *testing.T) {
-		shortenCleanupRetryDelay(t)
+		clock := &fakeRetryClock{}
 		ctrl := gomock.NewController(t)
 		worker := executionworkertypes.NewMockWorker(ctrl)
 		worker.EXPECT().List(gomock.Any(), gomock.Any()).Return(oneService(), nil).Times(1)
@@ -297,7 +326,7 @@ func TestRunKillTeardown(t *testing.T) {
 
 		var err error
 		_ = captureStdout(t, func() {
-			err = RunKill(context.Background(), worker, healthyClientSet(), "testkube", "ref", "svc-group", nil, nil)
+			err = runKill(context.Background(), clock, worker, healthyClientSet(), "testkube", "ref", "svc-group", nil, nil)
 		})
 
 		require.Error(t, err)
@@ -310,7 +339,7 @@ func TestRunKillTeardown(t *testing.T) {
 	// permanent branch still fails the step: otherwise a missing RBAC rule would be reported
 	// only on the runs where nothing else happened to go wrong.
 	t.Run("fails when an aggregate mixes a permanent error with a transient one", func(t *testing.T) {
-		shortenCleanupRetryDelay(t)
+		clock := &fakeRetryClock{}
 		ctrl := gomock.NewController(t)
 		worker := executionworkertypes.NewMockWorker(ctrl)
 		worker.EXPECT().List(gomock.Any(), gomock.Any()).Return(oneService(), nil).Times(1)
@@ -324,7 +353,7 @@ func TestRunKillTeardown(t *testing.T) {
 
 		var err error
 		out := captureStdout(t, func() {
-			err = RunKill(context.Background(), worker, healthyClientSet(), "testkube", "ref", "svc-group", nil, nil)
+			err = runKill(context.Background(), clock, worker, healthyClientSet(), "testkube", "ref", "svc-group", nil, nil)
 		})
 
 		require.Error(t, err)
@@ -334,7 +363,7 @@ func TestRunKillTeardown(t *testing.T) {
 	})
 
 	t.Run("recovers from a bad gateway", func(t *testing.T) {
-		shortenCleanupRetryDelay(t)
+		clock := &fakeRetryClock{}
 		ctrl := gomock.NewController(t)
 		worker := executionworkertypes.NewMockWorker(ctrl)
 		worker.EXPECT().List(gomock.Any(), gomock.Any()).Return(oneService(), nil).Times(1)
@@ -351,7 +380,7 @@ func TestRunKillTeardown(t *testing.T) {
 
 		var err error
 		_ = captureStdout(t, func() {
-			err = RunKill(context.Background(), worker, healthyClientSet(), "testkube", "ref", "svc-group", nil, nil)
+			err = runKill(context.Background(), clock, worker, healthyClientSet(), "testkube", "ref", "svc-group", nil, nil)
 		})
 
 		assert.NoError(t, err)
@@ -360,7 +389,7 @@ func TestRunKillTeardown(t *testing.T) {
 
 	// A cancelled teardown is not a passed teardown: the step keeps failing as it did before.
 	t.Run("fails when the context is cancelled mid-teardown", func(t *testing.T) {
-		shortenCleanupRetryDelay(t)
+		clock := &fakeRetryClock{}
 		ctrl := gomock.NewController(t)
 		worker := executionworkertypes.NewMockWorker(ctrl)
 		worker.EXPECT().List(gomock.Any(), gomock.Any()).Return(oneService(), nil).Times(1)
@@ -374,7 +403,7 @@ func TestRunKillTeardown(t *testing.T) {
 
 		var err error
 		_ = captureStdout(t, func() {
-			err = RunKill(ctx, worker, healthyClientSet(), "testkube", "ref", "svc-group", nil, nil)
+			err = runKill(ctx, clock, worker, healthyClientSet(), "testkube", "ref", "svc-group", nil, nil)
 		})
 
 		require.Error(t, err)
@@ -384,7 +413,7 @@ func TestRunKillTeardown(t *testing.T) {
 
 func TestRunKillHealth(t *testing.T) {
 	t.Run("fails when a service is unhealthy", func(t *testing.T) {
-		shortenCleanupRetryDelay(t)
+		clock := &fakeRetryClock{}
 		ctrl := gomock.NewController(t)
 		worker := executionworkertypes.NewMockWorker(ctrl)
 		worker.EXPECT().List(gomock.Any(), gomock.Any()).Return(oneService(), nil).Times(1)
@@ -392,7 +421,7 @@ func TestRunKillHealth(t *testing.T) {
 
 		var err error
 		_ = captureStdout(t, func() {
-			err = RunKill(context.Background(), worker, oomKilledClientSet(), "testkube", "ref", "svc-group", nil, nil)
+			err = runKill(context.Background(), clock, worker, oomKilledClientSet(), "testkube", "ref", "svc-group", nil, nil)
 		})
 
 		require.Error(t, err)
@@ -402,7 +431,7 @@ func TestRunKillHealth(t *testing.T) {
 
 	// The teardown downgrade must not swallow a health failure.
 	t.Run("reports the health failure even when teardown also exhausts", func(t *testing.T) {
-		shortenCleanupRetryDelay(t)
+		clock := &fakeRetryClock{}
 		ctrl := gomock.NewController(t)
 		worker := executionworkertypes.NewMockWorker(ctrl)
 		worker.EXPECT().List(gomock.Any(), gomock.Any()).Return(oneService(), nil).Times(1)
@@ -411,7 +440,7 @@ func TestRunKillHealth(t *testing.T) {
 
 		var err error
 		out := captureStdout(t, func() {
-			err = RunKill(context.Background(), worker, oomKilledClientSet(), "testkube", "ref", "svc-group", nil, nil)
+			err = runKill(context.Background(), clock, worker, oomKilledClientSet(), "testkube", "ref", "svc-group", nil, nil)
 		})
 
 		require.Error(t, err)
@@ -422,7 +451,7 @@ func TestRunKillHealth(t *testing.T) {
 
 func TestRunKillList(t *testing.T) {
 	t.Run("recovers when a transient list error clears", func(t *testing.T) {
-		shortenCleanupRetryDelay(t)
+		clock := &fakeRetryClock{}
 		ctrl := gomock.NewController(t)
 		worker := executionworkertypes.NewMockWorker(ctrl)
 
@@ -439,7 +468,7 @@ func TestRunKillList(t *testing.T) {
 
 		var err error
 		_ = captureStdout(t, func() {
-			err = RunKill(context.Background(), worker, healthyClientSet(), "testkube", "ref", "svc-group", nil, nil)
+			err = runKill(context.Background(), clock, worker, healthyClientSet(), "testkube", "ref", "svc-group", nil, nil)
 		})
 
 		assert.NoError(t, err)
@@ -449,7 +478,7 @@ func TestRunKillList(t *testing.T) {
 	// A failed list leaves the namespace set and the per-service instructions unknown, so the
 	// step cannot do its job at all and stays fatal.
 	t.Run("fails when the list never succeeds", func(t *testing.T) {
-		shortenCleanupRetryDelay(t)
+		clock := &fakeRetryClock{}
 		ctrl := gomock.NewController(t)
 		worker := executionworkertypes.NewMockWorker(ctrl)
 		worker.EXPECT().List(gomock.Any(), gomock.Any()).
@@ -457,7 +486,7 @@ func TestRunKillList(t *testing.T) {
 
 		var err error
 		_ = captureStdout(t, func() {
-			err = RunKill(context.Background(), worker, healthyClientSet(), "testkube", "ref", "svc-group", nil, nil)
+			err = runKill(context.Background(), clock, worker, healthyClientSet(), "testkube", "ref", "svc-group", nil, nil)
 		})
 
 		require.Error(t, err)
@@ -503,7 +532,7 @@ func TestRunKillHealthReadIsRetried(t *testing.T) {
 	// The regression this closes: a single blip reading the pod used to skip the check entirely,
 	// so an OOMKilled service was reported as healthy and the step passed.
 	t.Run("a blip does not hide an unhealthy service", func(t *testing.T) {
-		shortenCleanupRetryDelay(t)
+		clock := &fakeRetryClock{}
 		ctrl := gomock.NewController(t)
 		worker := executionworkertypes.NewMockWorker(ctrl)
 		worker.EXPECT().List(gomock.Any(), gomock.Any()).Return(oneService(), nil).Times(1)
@@ -513,19 +542,20 @@ func TestRunKillHealthReadIsRetried(t *testing.T) {
 
 		var err error
 		_ = captureStdout(t, func() {
-			err = RunKill(context.Background(), worker, cs, "testkube", "ref", "svc-group", nil, nil)
+			err = runKill(context.Background(), clock, worker, cs, "testkube", "ref", "svc-group", nil, nil)
 		})
 
 		require.Error(t, err, "the OOMKill must still fail the step")
 		assert.Contains(t, err.Error(), `The service "exec-db" ran out of memory.`)
 		assertOOMKilled(t, err)
 		assert.Equal(t, 3, *reads, "the read is retried until it succeeds")
+		assert.Equal(t, []time.Duration{cleanupRetryDelay, 2 * cleanupRetryDelay}, clock.waits)
 	})
 
 	// A sustained outage leaves health unverified. That stays non-fatal on purpose, because failing here
 	// would let an infrastructure problem overturn a passed test, but it must say so.
 	t.Run("a sustained outage leaves health unverified and says so", func(t *testing.T) {
-		shortenCleanupRetryDelay(t)
+		clock := &fakeRetryClock{}
 		ctrl := gomock.NewController(t)
 		worker := executionworkertypes.NewMockWorker(ctrl)
 		worker.EXPECT().List(gomock.Any(), gomock.Any()).Return(oneService(), nil).Times(1)
@@ -535,16 +565,18 @@ func TestRunKillHealthReadIsRetried(t *testing.T) {
 
 		var err error
 		out := captureStdout(t, func() {
-			err = RunKill(context.Background(), worker, cs, "testkube", "ref", "svc-group", nil, nil)
+			err = runKill(context.Background(), clock, worker, cs, "testkube", "ref", "svc-group", nil, nil)
 		})
 
 		assert.NoError(t, err)
 		assert.Equal(t, cleanupRetryCount, *reads)
+		assert.Equal(t, []time.Duration{cleanupRetryDelay, 2 * cleanupRetryDelay, 3 * cleanupRetryDelay, 4 * cleanupRetryDelay}, clock.waits)
 		assert.Contains(t, out, "service health not verified (transient)")
+		assert.NotContains(t, out, "service health not verified (deadline)", "the retries of one service stay inside the health deadline")
 	})
 
 	t.Run("a permanent read error is not retried", func(t *testing.T) {
-		shortenCleanupRetryDelay(t)
+		clock := &fakeRetryClock{}
 		ctrl := gomock.NewController(t)
 		worker := executionworkertypes.NewMockWorker(ctrl)
 		worker.EXPECT().List(gomock.Any(), gomock.Any()).Return(oneService(), nil).Times(1)
@@ -554,11 +586,12 @@ func TestRunKillHealthReadIsRetried(t *testing.T) {
 
 		var err error
 		out := captureStdout(t, func() {
-			err = RunKill(context.Background(), worker, cs, "testkube", "ref", "svc-group", nil, nil)
+			err = runKill(context.Background(), clock, worker, cs, "testkube", "ref", "svc-group", nil, nil)
 		})
 
 		assert.NoError(t, err)
 		assert.Equal(t, 1, *reads, "forbidden cannot clear, so it must not burn the budget")
+		assert.Empty(t, clock.waits)
 		assert.Contains(t, out, "service health not verified (permanent)",
 			"a denied read disables the check on every run, so it must not read like a blip")
 	})
@@ -599,7 +632,7 @@ func TestIsTransientCleanupErrorOnSeveredConnections(t *testing.T) {
 // The health read finding no pod is not a problem: the pod may legitimately already be gone by
 // the time the step runs, so it fails open without claiming the service was unhealthy.
 func TestRunKillHealthWithNoPod(t *testing.T) {
-	shortenCleanupRetryDelay(t)
+	clock := &fakeRetryClock{}
 	ctrl := gomock.NewController(t)
 	worker := executionworkertypes.NewMockWorker(ctrl)
 	worker.EXPECT().List(gomock.Any(), gomock.Any()).Return(oneService(), nil).Times(1)
@@ -607,7 +640,7 @@ func TestRunKillHealthWithNoPod(t *testing.T) {
 
 	var err error
 	out := captureStdout(t, func() {
-		err = RunKill(context.Background(), worker, k8sfake.NewSimpleClientset(), "testkube", "ref", "svc-group", nil, nil)
+		err = runKill(context.Background(), clock, worker, k8sfake.NewSimpleClientset(), "testkube", "ref", "svc-group", nil, nil)
 	})
 
 	assert.NoError(t, err)
@@ -618,7 +651,7 @@ func TestRunKillHealthWithNoPod(t *testing.T) {
 // The per-service reads share one deadline, so a many-service suite cannot multiply the retry
 // allowance by the service count and outlive the pod's grace period.
 func TestRunKillHealthSharesOneRetryBudget(t *testing.T) {
-	shortenCleanupRetryDelay(t)
+	clock := &fakeRetryClock{}
 	ctrl := gomock.NewController(t)
 	worker := executionworkertypes.NewMockWorker(ctrl)
 
@@ -634,13 +667,17 @@ func TestRunKillHealthSharesOneRetryBudget(t *testing.T) {
 	cs, reads := flakyHealthClientSet(99, serviceUnavailable(), oomKilledPod())
 
 	var err error
-	_ = captureStdout(t, func() {
-		err = RunKill(context.Background(), worker, cs, "testkube", "ref", "svc-group", nil, nil)
+	out := captureStdout(t, func() {
+		err = runKill(context.Background(), clock, worker, cs, "testkube", "ref", "svc-group", nil, nil)
 	})
 
+	// The first service uses all its reads and half of the deadline. The second service gets to
+	// the deadline in its last wait, so it reads 4 times. The other services read nothing.
 	assert.NoError(t, err)
-	assert.Less(t, *reads, cleanupRetryCount*len(items),
+	assert.Equal(t, cleanupRetryCount+cleanupRetryCount-1, *reads,
 		"the shared deadline must stop every service from re-arming the whole budget")
+	assert.Equal(t, 1, strings.Count(out, "service health not verified (transient)"))
+	assert.Equal(t, len(items)-1, strings.Count(out, "service health not verified (deadline)"))
 }
 
 // assertOOMKilled checks that the error of the step gives the code of a service killed for its memory.
@@ -710,7 +747,7 @@ func TestGetServiceHealth(t *testing.T) {
 				Status:     tt.status,
 			})
 
-			assert.Equal(t, tt.want, getServiceHealth(context.Background(), clientSet, "ref", "ns", "exec-ref-svc-0"))
+			assert.Equal(t, tt.want, getServiceHealth(context.Background(), &fakeRetryClock{}, clientSet, "ref", "ns", "exec-ref-svc-0"))
 		})
 	}
 }
