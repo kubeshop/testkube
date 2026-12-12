@@ -996,7 +996,7 @@ func TestPostgresRepositorySignature_Integration(t *testing.T) {
 	assert.Equal(t, signature, got.Signature)
 }
 
-func TestPostgresRepository_GetPrefersIDMatch_Integration(t *testing.T) {
+func TestPostgresRepository_PrefersIDMatch_Integration(t *testing.T) {
 	test.IntegrationTest(t)
 	testDB, cleanup := testpostgres.PreparePostgresTestDatabase(t, "repo_get_prefers_id")
 	t.Cleanup(cleanup)
@@ -1064,4 +1064,35 @@ func TestPostgresRepository_GetPrefersIDMatch_Integration(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, targetID, got.Id)
 	})
+
+	tagsOf := func(t *testing.T, id string) map[string]string {
+		t.Helper()
+		var tags map[string]string
+		require.NoError(t, testDB.Pool.QueryRow(ctx, `SELECT tags FROM test_workflow_executions WHERE id = $1`, id).Scan(&tags))
+		return tags
+	}
+	updates := []struct {
+		name      string
+		key       string
+		tags      map[string]string
+		wantOther map[string]string
+	}{
+		{
+			name: "UpdateTags by ID changes only the execution with the ID when a different execution has that ID as its name",
+			key:  targetID,
+			tags: map[string]string{"by": "id"},
+		},
+		{
+			name: "UpdateTags by name changes the execution with that name when no execution has that ID",
+			key:  "target-name",
+			tags: map[string]string{"by": "name"},
+		},
+	}
+	for _, tt := range updates {
+		t.Run(tt.name, func(t *testing.T) {
+			require.NoError(t, repo.UpdateTags(ctx, tt.key, tt.tags))
+			assert.Equal(t, tt.tags, tagsOf(t, targetID))
+			assert.Empty(t, tagsOf(t, otherID))
+		})
+	}
 }
