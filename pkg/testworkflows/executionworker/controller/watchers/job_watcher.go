@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/cloudflare/backoff"
 	"github.com/pkg/errors"
 	batchv1 "k8s.io/api/batch/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -288,7 +289,7 @@ func (e *jobWatcher) cycle() {
 	// resourceVersion the API server has aged out after a restart. Recovery re-enters through the
 	// list, so every attempt carries a fresh version, and the delay keeps a persistent failure from
 	// saturating the API server. A watch that delivered something resets the delay.
-	retry := backoff{base: jobRetryDelay, max: jobRetryMaxDelay}
+	retry := backoff.NewWithoutJitter(jobRetryMaxDelay, jobRetryDelay)
 	var err error
 	for e.ctx.Err() == nil {
 		var watched bool
@@ -297,7 +298,10 @@ func (e *jobWatcher) cycle() {
 			break
 		}
 
-		delay := retry.delay(watched)
+		if watched {
+			retry.Reset()
+		}
+		delay := retry.Duration()
 		log.DefaultLogger.Warnw("watching the job failed, listing it again",
 			"fieldSelector", e.currentOpts().FieldSelector, "retryIn", delay.String(), "error", err)
 		select {
