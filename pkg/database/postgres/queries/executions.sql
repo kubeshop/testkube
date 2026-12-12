@@ -960,7 +960,13 @@ DELETE FROM test_workflows WHERE execution_id = @execution_id AND workflow_type 
 -- name: UpdateTestWorkflowExecutionTags :execrows
 UPDATE test_workflow_executions
 SET tags = @tags
-WHERE (id = @execution_id OR name = @execution_id) AND (organization_id = @organization_id AND environment_id = @environment_id);
+-- A name can be equal to the ID of a different execution, so update only the row that the read by ID picks.
+WHERE id = (
+    SELECT e.id FROM test_workflow_executions e
+    WHERE (e.id = @execution_id OR e.name = @execution_id) AND (e.organization_id = @organization_id AND e.environment_id = @environment_id)
+    ORDER BY (e.id = @execution_id) DESC
+    LIMIT 1
+);
 
 -- name: DeleteTestWorkflowExecutionsByTestWorkflow :exec
 DELETE FROM test_workflow_executions
