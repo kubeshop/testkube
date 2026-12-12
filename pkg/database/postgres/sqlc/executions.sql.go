@@ -1856,6 +1856,8 @@ LEFT JOIN test_workflows w ON e.id = w.execution_id AND w.workflow_type = 'workf
 LEFT JOIN test_workflows rw ON e.id = rw.execution_id AND rw.workflow_type = 'resolved_workflow'
 LEFT JOIN test_workflow_resource_aggregations ra ON e.id = ra.execution_id
 WHERE (e.id = $1 OR e.name = $1) AND (e.organization_id = $2 AND e.environment_id = $3)
+ORDER BY (e.id = $1) DESC
+LIMIT 1
 `
 
 type GetTestWorkflowExecutionParams struct {
@@ -1929,6 +1931,7 @@ type GetTestWorkflowExecutionRow struct {
 	ResourceAggregationsStep    []byte             `db:"resource_aggregations_step" json:"resource_aggregations_step"`
 }
 
+// A name can be equal to the ID of a different execution, so the ID match comes first.
 func (q *Queries) GetTestWorkflowExecution(ctx context.Context, arg GetTestWorkflowExecutionParams) (GetTestWorkflowExecutionRow, error) {
 	row := q.db.QueryRow(ctx, getTestWorkflowExecution, arg.ID, arg.OrganizationID, arg.EnvironmentID)
 	var i GetTestWorkflowExecutionRow
@@ -2060,6 +2063,8 @@ LEFT JOIN test_workflows w ON e.id = w.execution_id AND w.workflow_type = 'workf
 LEFT JOIN test_workflows rw ON e.id = rw.execution_id AND rw.workflow_type = 'resolved_workflow'
 LEFT JOIN test_workflow_resource_aggregations ra ON e.id = ra.execution_id
 WHERE (e.id = $1 OR e.name = $1) AND e.workflow_name = $2::text AND (e.organization_id = $3 AND e.environment_id = $4)
+ORDER BY (e.id = $1) DESC
+LIMIT 1
 `
 
 type GetTestWorkflowExecutionByNameAndTestWorkflowParams struct {
@@ -2134,6 +2139,7 @@ type GetTestWorkflowExecutionByNameAndTestWorkflowRow struct {
 	ResourceAggregationsStep    []byte             `db:"resource_aggregations_step" json:"resource_aggregations_step"`
 }
 
+// A name can be equal to the ID of a different execution, so the ID match comes first.
 func (q *Queries) GetTestWorkflowExecutionByNameAndTestWorkflow(ctx context.Context, arg GetTestWorkflowExecutionByNameAndTestWorkflowParams) (GetTestWorkflowExecutionByNameAndTestWorkflowRow, error) {
 	row := q.db.QueryRow(ctx, getTestWorkflowExecutionByNameAndTestWorkflow,
 		arg.Name,
@@ -2323,6 +2329,8 @@ LEFT JOIN test_workflows w ON e.id = w.execution_id AND w.workflow_type = 'workf
 LEFT JOIN test_workflows rw ON e.id = rw.execution_id AND rw.workflow_type = 'resolved_workflow'
 LEFT JOIN test_workflow_resource_aggregations ra ON e.id = ra.execution_id
 WHERE (e.id = $1 OR e.name = $1) AND e.runner_id = $2 AND (e.organization_id = $3 AND e.environment_id = $4)
+ORDER BY (e.id = $1) DESC
+LIMIT 1
 `
 
 type GetTestWorkflowExecutionWithRunnerParams struct {
@@ -2397,6 +2405,7 @@ type GetTestWorkflowExecutionWithRunnerRow struct {
 	ResourceAggregationsStep    []byte             `db:"resource_aggregations_step" json:"resource_aggregations_step"`
 }
 
+// A name can be equal to the ID of a different execution, so the ID match comes first.
 func (q *Queries) GetTestWorkflowExecutionWithRunner(ctx context.Context, arg GetTestWorkflowExecutionWithRunnerParams) (GetTestWorkflowExecutionWithRunnerRow, error) {
 	row := q.db.QueryRow(ctx, getTestWorkflowExecutionWithRunner,
 		arg.ID,

@@ -995,3 +995,73 @@ func TestPostgresRepositorySignature_Integration(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, signature, got.Signature)
 }
+
+func TestPostgresRepository_GetPrefersIDMatch_Integration(t *testing.T) {
+	test.IntegrationTest(t)
+	testDB, cleanup := testpostgres.PreparePostgresTestDatabase(t, "repo_get_prefers_id")
+	t.Cleanup(cleanup)
+
+	ctx := context.Background()
+	orgID := "id-first-org"
+	envID := "id-first-env"
+	repo := NewPostgresRepository(testDB.Pool, WithOrganizationID(orgID), WithEnvironmentID(envID))
+
+	const (
+		workflow = "wf-id-first"
+		runner   = "runner-id-first"
+		targetID = "exec-target"
+		otherID  = "exec-other"
+	)
+	insertExec := func(t *testing.T, id, name string) {
+		t.Helper()
+		_, err := testDB.Pool.Exec(ctx, `
+			INSERT INTO test_workflow_executions
+			(id, organization_id, environment_id, name, namespace, number, runner_id, scheduled_at, created_at, updated_at)
+			VALUES ($1, $2, $3, $4, 'default', 1, $5, NOW(), NOW(), NOW())
+		`, id, orgID, envID, name, runner)
+		require.NoError(t, err)
+
+		_, err = testDB.Pool.Exec(ctx, `
+			INSERT INTO test_workflows (execution_id, workflow_type, name, namespace, created, updated)
+			VALUES ($1, 'workflow', $2, 'default', NOW(), NOW())
+		`, id, workflow)
+		require.NoError(t, err)
+	}
+
+	// The execution whose name is equal to the target ID goes in first, so a scan without an order returns it first.
+	insertExec(t, otherID, targetID)
+	insertExec(t, targetID, "target-name")
+
+	tests := []struct {
+		name string
+		get  func() (testkube.TestWorkflowExecution, error)
+	}{
+		{
+			name: "Get returns the execution with the ID when a different execution has that ID as its name",
+			get:  func() (testkube.TestWorkflowExecution, error) { return repo.Get(ctx, targetID) },
+		},
+		{
+			name: "GetByNameAndTestWorkflow returns the execution with the ID when a different execution has that ID as its name",
+			get: func() (testkube.TestWorkflowExecution, error) {
+				return repo.GetByNameAndTestWorkflow(ctx, targetID, workflow)
+			},
+		},
+		{
+			name: "GetWithRunner returns the execution with the ID when a different execution has that ID as its name",
+			get:  func() (testkube.TestWorkflowExecution, error) { return repo.GetWithRunner(ctx, targetID, runner) },
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := tt.get()
+			require.NoError(t, err)
+			assert.Equal(t, targetID, got.Id)
+		})
+	}
+
+	t.Run("Get returns the execution by name when no execution has that ID", func(t *testing.T) {
+		got, err := repo.Get(ctx, "target-name")
+		require.NoError(t, err)
+		assert.Equal(t, targetID, got.Id)
+	})
+}
