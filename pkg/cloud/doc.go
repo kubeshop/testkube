@@ -20,7 +20,7 @@
 // against its own schemas, because the control plane does not.
 //
 // A step that sets StartAgentTurnRequest.accepts_files writes the files of a completed turn to
-// its working directory, so the control plane may give the AI Agent a tool that writes files.
+// its results folder, so the control plane may give the AI Agent a tool that writes files.
 // AgentTurn.files holds them, each with a relative name that uses "/" and a text content.
 // pkg/tcl/testworkflowstcl/agentfiles holds the rules for the names and the limits. The control
 // plane applies them when the AI Agent writes a file, and the step applies them again. A

@@ -24,12 +24,8 @@
 // log, and writes the answer to a file. The log shows what the AI Agent returned, as it is: the
 // command adds one line for the start, one for each tool call and one for each file of the AI
 // Agent, and no line for the answer file or for the outputs. A later step reads those through
-// expressions. The command also writes the file agent.json in the results directory of the
-// step, with the session and the name of the AI Agent. The init process reads it for
-// step.<id>.agent.session and step.<id>.agent.name. The command writes it when the control plane
-// first gives the session ID, so a failed turn has it too. The session is not a step output: the
-// outputs of all steps make one set of names for the workflow, so the session of a second agent
-// step would replace the first.
+// expressions. The step keeps no other data of the turn: the start line of the log shows the
+// session of the AI Agent.
 //
 //   - The processor gives the spec as base64 JSON, so the command resolves the expressions of
 //     the name and the prompt. It resolves them one time: an expression in the value of a step
@@ -41,13 +37,20 @@
 //     cases the command writes the default outputs first, as for a turn that fails.
 //   - Text from the AI Agent and its tools loses each byte 0x01 before the command prints it or
 //     writes it. With that byte the text can start an instruction for the init process.
-//   - The answer is the file response.md in the results directory of the step, and it is not a
-//     step output. The init process skips an output file above data.MaxOutputSize, and an
-//     answer has no size limit. A later step reads the path of the file at
-//     step.<id>.agent.responseFile, so the author sets the id or the name of the step.
-//   - A retry of the step uses the same results directory, and the init process clears only the
-//     step outputs. So the command removes response.md and agent.json before it starts a turn,
-//     and a later step never reads the answer or the session of an earlier attempt.
+//   - The answer is the file response.md in the results folder of the step, next to the files
+//     of the AI Agent, and it is not a step output. The init process skips an output file above
+//     data.MaxOutputSize, and an answer has no size limit. A later step reads the path of the
+//     file at step.<id>.agent.responseFile. A file of the AI Agent with the name response.md, in
+//     any case, fails the step, because a turn with no answer text would otherwise give that
+//     file as the answer.
+//   - A retry of the step uses the same results folder, and the init process clears only the
+//     step outputs. So the command empties the results folder before it starts a turn, and a
+//     later step never reads the answer or the files of an earlier attempt.
+//   - An earlier step can write in the folder of all step results, so it can replace the results
+//     folder of this step with a symbolic link, for example to the repository. The command opens
+//     the results folder through a root at the folder of all results, and fails when the folder
+//     is a symbolic link or not a folder. It removes and writes each file through that root, and
+//     it creates each file with O_EXCL, so it follows no link at the name of a file.
 //   - agent_outputs.go gives the outputs that the step declares under `outputs`. Each one has
 //     the schema of a config parameter. The command adds a contract to the prompt: the answer
 //     ends with a fenced block with the language testkube-outputs that holds one JSON object.
@@ -82,20 +85,22 @@
 //     its published form, such as 7.0, and sensitive or format on an output, because neither has
 //     an effect on an output.
 //   - The command tells the control plane that it accepts files, and the control plane can then
-//     give the AI Agent a tool that writes files. The author asks for the files in the prompt,
-//     and keeps them with the artifacts of the step, as for any other step. The command writes
-//     the files of a completed turn to the working directory of the step, after it checks the
-//     outputs and before it writes them. So a turn with outputs that are not valid writes no
-//     file. The artifacts of the step read their paths from the same directory. A turn that does
-//     not complete writes no file.
+//     give the AI Agent a tool that writes files. The author asks for the files in the prompt.
+//     The command writes the files of a completed turn to the results folder of the step, after
+//     it checks the outputs and before it writes them. So a turn with outputs that are not valid
+//     writes no file, and a turn that does not complete writes no file. A later step reads the
+//     files at step.<id>.results, as it reads the files of any step. The AI Agent reads text
+//     that an attacker can control, so it writes only to this folder: it cannot change a file of
+//     the repository or of an earlier step, which a later step can run.
 //   - The command checks all files with pkg/tcl/testworkflowstcl/agentfiles before it writes
-//     one. A name that is not a relative path in the working directory, a path through a
-//     symbolic link, or a breach of a limit, fails the step, and the step then writes no file.
-//     When a write fails, the command removes the files that it wrote, so a failed step leaves
-//     no part of the files. A file replaces a file with the same name. The command prints the
-//     name and the size of each file, because the author matches the names in the artifact
-//     paths. With no workingDir the step runs in the default directory of the container image,
-//     which the step often cannot write, so the author sets workingDir, for example to /data.
+//     one. A name that is not a relative path in the folder, a name with a format character, a
+//     combining mark or a line separator, a name with a part that starts with "-", ends with a
+//     space or ".", or is ".git", a name in a folder with the name of the answer file, a path
+//     through a symbolic link, or a breach of a limit, fails the step, and the step then writes
+//     no file. The command
+//     creates each file and replaces none. When a write fails, the command removes the files
+//     that it wrote, so a failed step leaves no part of the files. The command prints the name
+//     and the size of each file.
 //   - The processor gives an ID to each step, so each agent step has a results directory. When
 //     the step has no results directory, the command fails before it starts a turn.
 //   - The ID goes to the first stage of a step only, and the init process collects the outputs

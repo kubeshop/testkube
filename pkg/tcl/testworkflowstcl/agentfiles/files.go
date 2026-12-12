@@ -33,11 +33,11 @@ const (
 	MaxNameBytes = 255
 )
 
-// CheckName returns an error for a name that the step cannot write as a file in its working
-// directory. A valid name is a relative path in its short form, with "/" between the folders.
+// CheckName returns an error for a name that the step cannot write as a file in its files
+// folder. A valid name is a relative path in its short form, with "/" between the folders.
 func CheckName(name string) error {
 	if name == "" {
-		return errors.New("the file name is empty: give a path relative to the working directory, such as reports/result.csv")
+		return errors.New("the file name is empty: give a relative path, such as reports/result.csv")
 	}
 	if len(name) > MaxNameBytes {
 		return fmt.Errorf("the file name has %d bytes, and the maximum is %d: use a shorter name", len(name), MaxNameBytes)
@@ -46,11 +46,17 @@ func CheckName(name string) error {
 	if strings.ContainsFunc(name, unicode.IsControl) {
 		return fmt.Errorf("the file name %q has a control character: use only printable characters", name)
 	}
+	// A format character, such as a bidirectional override or a zero width space, or a combining
+	// mark makes the name in the log look different from the file. A line or paragraph separator
+	// starts a new line in some viewers of the log.
+	if strings.ContainsFunc(name, isHiddenCharacter) {
+		return fmt.Errorf("the file name %q has a format character, a combining mark or a line separator: use only printable characters", name)
+	}
 	if strings.Contains(name, `\`) {
 		return fmt.Errorf(`the file name %q has a "\": use "/" between the folders`, name)
 	}
 	if !filepath.IsLocal(filepath.FromSlash(name)) {
-		return fmt.Errorf(`the file name %q is not in the working directory: give a relative path with no ".." that goes above it`, name)
+		return fmt.Errorf(`the file name %q goes above its folder: give a relative path with no ".." that goes above it`, name)
 	}
 	// The author matches the names in the artifact paths of the step, so a name must have one
 	// form only.
@@ -58,9 +64,33 @@ func CheckName(name string) error {
 		return fmt.Errorf("the file name %q is not in its short form: write it as %q", name, clean)
 	}
 	if name == "." {
-		return errors.New(`the file name "." is the working directory: give the name of a file in it`)
+		return errors.New(`the file name "." is the folder itself: give the name of a file in it`)
+	}
+	for _, element := range strings.Split(name, "/") {
+		// A later step can give the name to a command, which then reads an element that starts
+		// with "-" as an option.
+		if strings.HasPrefix(element, "-") {
+			return fmt.Errorf(`the file name %q has a part that starts with "-", which a command reads as an option: start the part with another character`, name)
+		}
+		// A space at the end does not show in the log or in the artifact list, so the name looks
+		// like another file. Windows removes a space or a dot at the end of a name, so the
+		// artifacts of the step can replace another file when a person downloads them there.
+		if strings.HasSuffix(element, " ") || strings.HasSuffix(element, ".") {
+			return fmt.Errorf(`the file name %q has a part that ends with a space or ".": end the part with another character`, name)
+		}
+		// Git reads its own data from .git. macOS and Windows file systems ignore the case of a
+		// name, so ".GIT" is the same folder there.
+		if strings.EqualFold(element, ".git") {
+			return fmt.Errorf(`the file name %q has the part %q, where git keeps its own data: write the file in another folder`, name, element)
+		}
 	}
 	return nil
+}
+
+// isHiddenCharacter reports whether r is a format character, a combining mark, a line separator
+// or a paragraph separator.
+func isHiddenCharacter(r rune) bool {
+	return unicode.In(r, unicode.Cf, unicode.Mn, unicode.Me, unicode.Zl, unicode.Zp)
 }
 
 // Check returns an error when the files of one turn break a rule: a name that CheckName
@@ -100,25 +130,9 @@ func Check(files []*cloud.AgentTurnFile) error {
 	return nil
 }
 
-// CheckReserved returns an error when a file, written in the absolute directory workDir, is in
-// one of the reserved folders or is one of them. The workflow processes keep their own data in
-// these folders, and a working directory such as "/" contains them.
-func CheckReserved(workDir string, files []*cloud.AgentTurnFile, reserved []string) error {
-	for _, file := range files {
-		target := filepath.Join(workDir, filepath.FromSlash(file.GetName()))
-		for _, dir := range reserved {
-			if rel, err := filepath.Rel(dir, target); err == nil && filepath.IsLocal(rel) {
-				return fmt.Errorf("the file %q is in %s, which the step keeps for its own data: write the file in another folder", file.GetName(), dir)
-			}
-		}
-	}
-	return nil
-}
-
 // CheckLinks returns an error when the path of a file, in the root, has a symbolic link in an
-// element that exists. CheckReserved compares the names as text, so a link repo/link that points
-// to ../.steps/gate takes a file that CheckReserved accepts to a reserved folder. An earlier step
-// or a repository can make a link, so the step writes no file through one.
+// element that exists. A link can take a file out of the folder of the step, so the step writes
+// no file through one.
 func CheckLinks(root *os.Root, files []*cloud.AgentTurnFile) error {
 	for _, file := range files {
 		name := file.GetName()
