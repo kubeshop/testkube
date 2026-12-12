@@ -509,17 +509,23 @@ func (s *agentStep) toolOutputs() bool {
 	return capabilities.Enabled(s.capabilities, capabilities.CapabilityAgentStepOutputs)
 }
 
-// printf prints a line of the step in a SYSTEM block. The arguments can hold text of the model,
+// printf prints one line of the step in a SYSTEM block. The arguments can hold text of the model,
 // such as the arguments of a tool call or the message of a failed turn, so the line goes through
-// logText too.
+// systemText.
 func (s *agentStep) printf(format string, args ...any) {
 	s.startLogBlock(agentLogSystem)
-	fmt.Fprint(s.out, logText(fmt.Sprintf(format, args...)))
+	fmt.Fprintln(s.out, systemText(strings.TrimSuffix(fmt.Sprintf(format, args...), "\n")))
+}
+
+// systemText keeps a SYSTEM entry on one line. A line break in text of the model shows as the two
+// characters \n or \r, so the model cannot write lines that look like lines of the step.
+func systemText(text string) string {
+	return logText(strings.NewReplacer("\r", `\r`, "\n", `\n`, "\u2028", `\n`, "\u2029", `\n`).Replace(text))
 }
 
 // finalError starts a SYSTEM block for the error that ends the step, because the error comes after
 // the last block and can follow text of the model. The text of the error can hold text of the
-// model, so it goes through logText. The error keeps its chain, so its stop reason stays.
+// model, so it goes through systemText. The error keeps its chain, so its stop reason stays.
 func (s *agentStep) finalError(err error) error {
 	s.startLogBlock(agentLogSystem)
 	return &logSafeError{err: err}
@@ -527,7 +533,7 @@ func (s *agentStep) finalError(err error) error {
 
 type logSafeError struct{ err error }
 
-func (e *logSafeError) Error() string { return logText(e.err.Error()) }
+func (e *logSafeError) Error() string { return systemText(e.err.Error()) }
 func (e *logSafeError) Unwrap() error { return e.err }
 
 // startLogBlock prints the separator of a block when the source changes.
@@ -545,8 +551,8 @@ func (s *agentStep) startLogBlock(source string) {
 // the cursor over a line, so logText removes them. Without the ESC byte, an escape sequence shows
 // as plain text. A carriage return and the Unicode line and paragraph separators become a line
 // break, so their lines get the check too. Then each line that starts like a separator, after any
-// space, gets a backslash. The text stays as the model wrote it in all other places, so a reader
-// can copy it from the log.
+// space or invisible character, gets a backslash. The text stays as the model wrote it in all
+// other places, so a reader can copy it from the log.
 func logText(text string) string {
 	text = strings.NewReplacer("\r\n", "\n", "\r", "\n", "\u2028", "\n", "\u2029", "\n").Replace(text)
 	text = strings.Map(func(r rune) rune {
@@ -557,12 +563,24 @@ func logText(text string) string {
 	}, text)
 	lines := strings.Split(text, "\n")
 	for i, line := range lines {
-		start := strings.ToUpper(strings.TrimLeftFunc(line, unicode.IsSpace))
+		start := strings.ToUpper(strings.TrimLeftFunc(strings.Map(dropInvisible, line), unicode.IsSpace))
 		if strings.HasPrefix(start, "["+agentLogSystem+"]") || strings.HasPrefix(start, "["+agentLogAgent+"]") {
 			lines[i] = "\\" + line
 		}
 	}
 	return strings.Join(lines, "\n")
+}
+
+// dropInvisible removes a rune that shows no mark of its own, for the check of the label only. A
+// combining mark or a filler letter before or inside the label must not hide a separator.
+func dropInvisible(r rune) rune {
+	switch {
+	case unicode.In(r, unicode.Mn, unicode.Me):
+		return -1
+	case r == '\u115f', r == '\u1160', r == '\u3164', r == '\uffa0', r == '\u2800':
+		return -1
+	}
+	return r
 }
 
 // writeStepFile writes a file that the next steps read. They can run as a different user.

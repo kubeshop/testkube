@@ -27,8 +27,10 @@
 // line starts a block when the source changes. The text of the AI Agent can come from an
 // attacker, so only the step can start a block. Each line of the log, the text of a tool call and
 // the error that ends the step included, loses its control characters, because they can move the
-// cursor over a line. A carriage return becomes a line break. Then a line that starts like a
-// separator gets a backslash. All other text stays as the model wrote it, so a reader can copy it.
+// cursor over a line. Each entry of a [SYSTEM] block stays on one line: a line break in text of the
+// model there shows as the two characters \n or \r. In an [AGENT] block, a carriage return becomes
+// a line break. Then a line that starts like a separator, after any space, combining mark or blank
+// filler letter, gets a backslash. All other text stays as the model wrote it, so a reader can copy it.
 // A look-alike letter can still draw a false separator; the chat of the step is the true record. The log has no line for the answer file or for the outputs. A later step reads
 // those through expressions. The command also writes the file agent.json in the results directory of the
 // step, with the session and the name of the AI Agent. The init process reads it for
