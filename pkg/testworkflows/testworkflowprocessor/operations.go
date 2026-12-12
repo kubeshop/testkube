@@ -310,6 +310,8 @@ func ProcessArtifacts(_ InternalProcessor, layer Intermediate, container stage.C
 	stage.SetRetryPolicy(step.Retry)
 	stage.SetCondition("always")
 	stage.SetCategory("Upload artifacts")
+	// The upload is a part of the step, so step.results in the artifacts means the step.
+	stage.SetHelper(true)
 
 	// Allow to combine it within other containers
 	stage.SetPure(true)

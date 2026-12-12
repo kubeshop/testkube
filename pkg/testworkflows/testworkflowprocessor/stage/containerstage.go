@@ -31,6 +31,7 @@ type containerStage struct {
 	stageLifecycle
 	container Container
 	pure      bool
+	helper    bool
 }
 
 type ContainerStage interface {
@@ -40,6 +41,12 @@ type ContainerStage interface {
 
 	SetPure(pure bool) ContainerStage
 	Pure() bool
+
+	// SetHelper marks a stage that runs a part of the step of its parent group, for example the
+	// upload of the artifacts. The stage gets its own id, but the step expressions in it mean the
+	// parent step.
+	SetHelper(helper bool) ContainerStage
+	Helper() bool
 }
 
 func NewContainerStage(ref string, container Container) ContainerStage {
@@ -112,5 +119,14 @@ func (s *containerStage) Pure() bool {
 
 func (s *containerStage) SetPure(pure bool) ContainerStage {
 	s.pure = pure
+	return s
+}
+
+func (s *containerStage) Helper() bool {
+	return s.helper
+}
+
+func (s *containerStage) SetHelper(helper bool) ContainerStage {
+	s.helper = helper
 	return s
 }
