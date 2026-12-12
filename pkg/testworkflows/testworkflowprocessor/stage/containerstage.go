@@ -32,6 +32,7 @@ type containerStage struct {
 	container Container
 	pure      bool
 	helper    bool
+	operation bool
 }
 
 type ContainerStage interface {
@@ -47,6 +48,11 @@ type ContainerStage interface {
 	// parent step.
 	SetHelper(helper bool) ContainerStage
 	Helper() bool
+
+	// SetOperation marks the stage that runs the operation of its step, such as shell, run or
+	// execute. A helper stage of the step reads the results directory of this stage.
+	SetOperation(operation bool) ContainerStage
+	Operation() bool
 }
 
 func NewContainerStage(ref string, container Container) ContainerStage {
@@ -128,5 +134,14 @@ func (s *containerStage) Helper() bool {
 
 func (s *containerStage) SetHelper(helper bool) ContainerStage {
 	s.helper = helper
+	return s
+}
+
+func (s *containerStage) Operation() bool {
+	return s.operation
+}
+
+func (s *containerStage) SetOperation(operation bool) ContainerStage {
+	s.operation = operation
 	return s
 }

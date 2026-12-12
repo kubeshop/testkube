@@ -57,6 +57,7 @@ func TestProcessArtifacts_StepResults(t *testing.T) {
 		step           testworkflowsv1.Step
 		wantArgs       []string
 		wantWorkingDir string
+		wantErr        string
 	}{
 		{
 			name: "a step with a name uploads from its own results directory",
@@ -111,10 +112,52 @@ func TestProcessArtifacts_StepResults(t *testing.T) {
 			},
 			wantArgs: []string{"{{step.results}}/*"},
 		},
+		{
+			name: "a step with content.git uploads from the results directory of its shell, not of the clone",
+			step: testworkflowsv1.Step{
+				StepMeta:       testworkflowsv1.StepMeta{Name: "Triage"},
+				StepSource:     testworkflowsv1.StepSource{Content: &testworkflowsv1.Content{Git: &testworkflowsv1.ContentGit{Uri: "https://example.com/repo.git"}}},
+				StepOperations: testworkflowsv1.StepOperations{Shell: "echo {{ step.results }}", Artifacts: artifacts("", "{{ step.results }}/*")},
+			},
+			wantArgs: []string{"{{step.triage_run_shell_command.results}}/*"},
+		},
+		{
+			name: "a step with setup uploads from the results directory of its shell, not of the setup step",
+			step: testworkflowsv1.Step{
+				StepMeta:       testworkflowsv1.StepMeta{Name: "Triage"},
+				Setup:          []testworkflowsv1.Step{{StepOperations: testworkflowsv1.StepOperations{Shell: "true"}}},
+				StepOperations: testworkflowsv1.StepOperations{Shell: "echo {{ step.results }}", Artifacts: artifacts("", "{{ step.results }}/*")},
+			},
+			wantArgs: []string{"{{step.triage_run_shell_command.results}}/*"},
+		},
+		{
+			name: "a step with delay uploads from the results directory of its shell, not of the delay",
+			step: testworkflowsv1.Step{
+				StepMeta:       testworkflowsv1.StepMeta{Name: "Triage"},
+				StepOperations: testworkflowsv1.StepOperations{Delay: "1s", Shell: "echo {{ step.results }}", Artifacts: artifacts("", "{{ step.results }}/*")},
+			},
+			wantArgs: []string{"{{step.triage_run_shell_command.results}}/*"},
+		},
+		{
+			name: "fails for step.results in the artifacts of a step with run and shell, because each has its own directory",
+			step: testworkflowsv1.Step{
+				StepMeta: testworkflowsv1.StepMeta{Name: "Triage"},
+				StepOperations: testworkflowsv1.StepOperations{
+					Run:       &testworkflowsv1.StepRun{ContainerConfig: testworkflowsv1.ContainerConfig{Image: "busybox"}},
+					Shell:     "echo {{ step.results }}",
+					Artifacts: artifacts("", "{{ step.results }}/*"),
+				},
+			},
+			wantErr: `step.results in the step "triage" is not clear, because the step runs more than one operation`,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			proc := New(&dummyInspector{}).
+				Register(ProcessDelay).
+				Register(ProcessContentGit).
+				Register(ProcessNestedSetupSteps).
+				Register(ProcessRunCommand).
 				Register(ProcessShellCommand).
 				Register(ProcessNestedSteps).
 				Register(ProcessArtifacts)
@@ -127,6 +170,10 @@ func TestProcessArtifacts_StepResults(t *testing.T) {
 					Resource: testworkflowconfig.ResourceConfig{Id: "resource-id", RootId: "resource-root-id"},
 				},
 			})
+			if tt.wantErr != "" {
+				require.ErrorContains(t, err, tt.wantErr)
+				return
+			}
 			require.NoError(t, err)
 
 			var upload, shell *testworkflowsv1.ContainerConfig

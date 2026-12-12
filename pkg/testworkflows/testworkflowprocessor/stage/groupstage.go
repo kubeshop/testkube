@@ -187,8 +187,9 @@ func (s *groupStage) Flatten() []Stage {
 			first.SetPaused(true)
 		}
 		// The merged stage is now the step itself, so the step expressions in it mean this step.
+		// For the parent step it is a nested step, not the operation of the parent.
 		if firstContainer, ok := first.(ContainerStage); ok {
-			firstContainer.SetHelper(false)
+			firstContainer.SetHelper(false).SetOperation(false)
 		}
 		if s.pure != nil {
 			if firstContainer, ok := first.(ContainerStage); ok && *s.pure {
