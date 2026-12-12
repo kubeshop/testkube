@@ -17,6 +17,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/crypto/x509roots/fallback/bundle"
 )
 
 func TestWorkerConnectionConfig_TLSConfig(t *testing.T) {
@@ -30,23 +31,32 @@ func TestWorkerConnectionConfig_TLSConfig(t *testing.T) {
 	trustedRoots := x509.NewCertPool()
 	trustedRoots.AddCert(server.Certificate())
 
+	// A step that sets SSL_CERT_FILE to a custom CA has system roots with only that CA.
+	stepRoots := x509.NewCertPool()
+	stepRoots.AppendCertsFromPEM([]byte(otherCAPEM))
+	publicRoot := fallbackRoot(t)
+
 	tests := []struct {
-		name             string
-		conn             WorkerConnectionConfig
-		systemRoots      *x509.CertPool
-		wantNoTLS        bool
-		wantConfigErr    string
-		wantUnknownCAErr bool
+		name              string
+		conn              WorkerConnectionConfig
+		systemRoots       *x509.CertPool
+		wantNoTLS         bool
+		wantConfigErr     string
+		wantUnknownCAErr  bool
+		wantFallbackRoots bool
 	}{
 		{name: "uses no TLS when the runner uses no TLS", conn: WorkerConnectionConfig{TlsInsecure: true, SkipVerify: true}, systemRoots: x509.NewCertPool(), wantNoTLS: true},
 		{name: "accepts an unknown certificate when the runner skips the verification", conn: WorkerConnectionConfig{SkipVerify: true}, systemRoots: x509.NewCertPool()},
-		{name: "rejects a certificate that no root trusts", conn: WorkerConnectionConfig{}, systemRoots: x509.NewCertPool(), wantUnknownCAErr: true},
-		{name: "accepts a certificate that the system roots trust", conn: WorkerConnectionConfig{}, systemRoots: trustedRoots},
-		{name: "accepts a certificate that a CA added by the runner trusts", conn: WorkerConnectionConfig{RootCAs: toPEM(server.Certificate())}, systemRoots: x509.NewCertPool()},
+		{name: "rejects a certificate that no root trusts", conn: WorkerConnectionConfig{}, systemRoots: x509.NewCertPool(), wantUnknownCAErr: true, wantFallbackRoots: true},
+		{name: "accepts a certificate that the system roots trust", conn: WorkerConnectionConfig{}, systemRoots: trustedRoots, wantFallbackRoots: true},
+		{name: "accepts a certificate that a CA added by the runner trusts", conn: WorkerConnectionConfig{RootCAs: toPEM(server.Certificate())}, systemRoots: x509.NewCertPool(), wantFallbackRoots: true},
+		{name: "trusts the public roots when the system roots of the step have only a custom CA", conn: WorkerConnectionConfig{}, systemRoots: stepRoots, wantUnknownCAErr: true, wantFallbackRoots: true},
+		{name: "trusts the public roots when the system roots are not available", conn: WorkerConnectionConfig{RootCAs: toPEM(server.Certificate())}, systemRoots: nil, wantFallbackRoots: true},
 		{name: "accepts a certificate that the pinned CA trusts", conn: WorkerConnectionConfig{PinnedCAs: toPEM(server.Certificate())}, systemRoots: x509.NewCertPool()},
 		{name: "rejects a certificate that only the system roots trust when the runner pins a CA", conn: WorkerConnectionConfig{PinnedCAs: otherCAPEM}, systemRoots: trustedRoots, wantUnknownCAErr: true},
 		{name: "fails when the CA certificates of the runner have no PEM certificate", conn: WorkerConnectionConfig{RootCAs: "not a certificate"}, systemRoots: x509.NewCertPool(), wantConfigErr: "the CA certificates of the runner contain no valid PEM certificate"},
 		{name: "fails when the pinned CA certificates of the runner have no PEM certificate", conn: WorkerConnectionConfig{PinnedCAs: "not a certificate"}, systemRoots: trustedRoots, wantConfigErr: "the pinned CA certificates of the runner contain no valid PEM certificate"},
+		{name: "fails when the runner cannot send its pinned CA certificates", conn: WorkerConnectionConfig{CAError: "too large"}, systemRoots: trustedRoots, wantConfigErr: "the runner cannot send its pinned CA certificates: too large"},
 	}
 
 	for _, tt := range tests {
@@ -62,6 +72,10 @@ func TestWorkerConnectionConfig_TLSConfig(t *testing.T) {
 				return
 			}
 			require.NotNil(t, tlsConfig)
+			if !tlsConfig.InsecureSkipVerify {
+				_, err := publicRoot.Verify(x509.VerifyOptions{Roots: tlsConfig.RootCAs})
+				assert.Equal(t, tt.wantFallbackRoots, err == nil, "the roots contain the public fallback roots")
+			}
 
 			dialer := &tls.Dialer{Config: tlsConfig}
 			conn, err := dialer.DialContext(context.Background(), "tcp", strings.TrimPrefix(server.URL, "https://"))
@@ -74,6 +88,19 @@ func TestWorkerConnectionConfig_TLSConfig(t *testing.T) {
 			_ = conn.Close()
 		})
 	}
+}
+
+func fallbackRoot(t *testing.T) *x509.Certificate {
+	t.Helper()
+	for root := range bundle.Roots() {
+		if root.Constraint == nil {
+			cert, err := x509.ParseCertificate(root.Certificate)
+			require.NoError(t, err)
+			return cert
+		}
+	}
+	t.Fatal("the fallback bundle has no root without a constraint")
+	return nil
 }
 
 func testCAPEM(t *testing.T) string {

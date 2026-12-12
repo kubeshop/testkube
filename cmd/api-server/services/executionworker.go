@@ -3,7 +3,6 @@ package services
 import (
 	"bufio"
 	"encoding/pem"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -41,7 +40,7 @@ func CreateExecutionWorker(
 		namespacesConfig[n] = kubernetesworker.NamespaceConfig{DefaultServiceAccountName: s}
 	}
 	insecureRegistries := commons.TrimAndFilterRegistries(cfg.InsecureRegistries)
-	pinnedCAs, rootCAs := executionCAs(cfg)
+	pinnedCAs, rootCAs, caError := executionCAs(cfg)
 	return executionworker.NewKubernetes(clientSet, processor, kubernetesworker.Config{
 		Cluster: kubernetesworker.ClusterConfig{
 			Id:                 clusterId,
@@ -63,6 +62,7 @@ func CreateExecutionWorker(
 			TlsInsecure: cfg.TestkubeProTLSInsecure,
 			PinnedCAs:   pinnedCAs,
 			RootCAs:     rootCAs,
+			CAError:     caError,
 
 			// TODO: Prepare ControlPlane interface for OSS, so we may unify the communication
 			LocalApiUrl: fmt.Sprintf("http://%s:%d", cfg.APIServerFullname, cfg.APIServerPort),
@@ -106,70 +106,98 @@ const maxRootCAsSize = 32 * 1024
 
 // executionCAs returns the custom CA certificates that the runner trusts for the control plane,
 // so that the execution pod can verify the same certificate.
-func executionCAs(cfg *config.Config) (pinned, roots string) {
+func executionCAs(cfg *config.Config) (pinned, roots, caError string) {
 	if cfg.TestkubeProTLSInsecure || cfg.TestkubeProSkipVerify {
-		return "", ""
+		return "", "", ""
 	}
-	pinned, roots, err := controlPlaneCAs(cfg.TestkubeProCAFile, os.Getenv("SSL_CERT_DIR")) //nolint:staticcheck // the runner still reads the deprecated CA file
-	if err != nil {
-		log.DefaultLogger.Warnw("execution pods do not get the custom CA certificates of the runner", "error", err)
-		return "", ""
-	}
-	return pinned, roots
+	return controlPlaneCAs(cfg.TestkubeProCAFile, os.Getenv("SSL_CERT_DIR")) //nolint:staticcheck // the runner still reads the deprecated CA file
 }
 
 // controlPlaneCAs reads the CA certificates that the runner uses for the control plane.
 // With a caFile, the runner trusts only that file, so its certificates are pinned and the
 // directories are not read. Otherwise the runner adds the files in certDirs to the system roots.
 // The certDirs list has the format of SSL_CERT_DIR.
-func controlPlaneCAs(caFile, certDirs string) (pinned, roots string, err error) {
+// A caError tells the execution pod to refuse the connection, because the runner cannot send its pin.
+func controlPlaneCAs(caFile, certDirs string) (pinned, roots, caError string) {
 	if caFile != "" {
-		pinned, err = readPEMCertificates([]string{caFile})
-		return pinned, "", err
-	}
-	var files []string
-	for _, dir := range filepath.SplitList(certDirs) {
-		entries, err := os.ReadDir(dir)
-		if errors.Is(err, os.ErrNotExist) {
-			continue
-		}
+		pin, err := pinnedCAs(caFile)
 		if err != nil {
-			return "", "", fmt.Errorf("read CA directory %s: %w", dir, err)
+			// Without the pin the pod trusts more CAs than the runner, so it must not connect.
+			log.DefaultLogger.Errorw("execution pods cannot connect to the control plane without the pinned CA certificates of the runner", "error", err)
+			return "", "", err.Error()
 		}
-		for _, entry := range entries {
-			files = append(files, filepath.Join(dir, entry.Name()))
-		}
+		return pin, "", ""
 	}
-	roots, err = readPEMCertificates(files)
-	return "", roots, err
+	dirRoots, err := directoryCAs(certDirs)
+	if err != nil {
+		// Without these CAs the pod trusts fewer CAs than the runner, so it can still connect safely.
+		log.DefaultLogger.Warnw("execution pods do not get the custom CA certificates of the runner", "error", err)
+		return "", "", ""
+	}
+	return "", dirRoots, ""
 }
 
-// readPEMCertificates returns the PEM certificates of the files and ignores other PEM blocks.
-func readPEMCertificates(files []string) (string, error) {
-	var out []byte
-	for _, file := range files {
-		info, err := os.Stat(file)
+// pinnedCAs returns the certificates of the CA file.
+func pinnedCAs(caFile string) (string, error) {
+	data, err := os.ReadFile(caFile)
+	if err != nil {
+		return "", fmt.Errorf("read the CA file %s: %w", caFile, err)
+	}
+	certs := pemCertificates{}
+	certs.add(data)
+	if len(certs.out) == 0 {
+		return "", fmt.Errorf("the CA file %s has no PEM certificate", caFile)
+	}
+	if len(certs.out) > maxRootCAsSize {
+		return "", fmt.Errorf("the certificates of the CA file %s are larger than %d bytes", caFile, maxRootCAsSize)
+	}
+	return string(certs.out), nil
+}
+
+// directoryCAs returns the certificates of the files in certDirs.
+// It skips a directory or a file that it cannot read, as Go does when it loads SSL_CERT_DIR.
+func directoryCAs(certDirs string) (string, error) {
+	certs := pemCertificates{}
+	for _, dir := range filepath.SplitList(certDirs) {
+		entries, err := os.ReadDir(dir)
 		if err != nil {
-			return "", fmt.Errorf("read CA file %s: %w", file, err)
-		}
-		// A Secret volume has a directory of the data next to the files.
-		if info.IsDir() {
 			continue
 		}
-		data, err := os.ReadFile(file)
-		if err != nil {
-			return "", fmt.Errorf("read CA file %s: %w", file, err)
-		}
-		for block, rest := pem.Decode(data); block != nil; block, rest = pem.Decode(rest) {
-			if block.Type == "CERTIFICATE" {
-				out = append(out, pem.EncodeToMemory(block)...)
+		for _, entry := range entries {
+			// A Secret volume has directories next to the files, and ReadFile fails for them.
+			data, err := os.ReadFile(filepath.Join(dir, entry.Name()))
+			if err != nil {
+				continue
 			}
-		}
-		if len(out) > maxRootCAsSize {
-			return "", fmt.Errorf("the CA certificates are larger than %d bytes", maxRootCAsSize)
+			certs.add(data)
 		}
 	}
-	return string(out), nil
+	if len(certs.out) > maxRootCAsSize {
+		return "", fmt.Errorf("the CA certificates are larger than %d bytes", maxRootCAsSize)
+	}
+	return string(certs.out), nil
+}
+
+// pemCertificates collects the PEM certificates of files once each and ignores other PEM blocks.
+type pemCertificates struct {
+	seen map[string]struct{}
+	out  []byte
+}
+
+func (c *pemCertificates) add(data []byte) {
+	for block, rest := pem.Decode(data); block != nil; block, rest = pem.Decode(rest) {
+		if block.Type != "CERTIFICATE" {
+			continue
+		}
+		if _, ok := c.seen[string(block.Bytes)]; ok {
+			continue
+		}
+		if c.seen == nil {
+			c.seen = map[string]struct{}{}
+		}
+		c.seen[string(block.Bytes)] = struct{}{}
+		c.out = append(c.out, pem.EncodeToMemory(block)...)
+	}
 }
 
 const (
