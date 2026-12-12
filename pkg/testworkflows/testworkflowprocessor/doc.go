@@ -19,4 +19,12 @@
 // independent of the resources of each container and of the default runner resources, which keep
 // applying to the containers. The cluster needs the `PodLevelResources` feature gate. An API
 // server without the gate drops the field silently, and the pod runs without pod-level resources.
+//
+// # Helper stages
+//
+// Some parts of a step run as their own stage with their own id, for example the upload of the
+// `artifacts`. At runtime, `step.results` is the results directory of the stage that runs. So the
+// processor marks such a stage as a helper and resolves `step.results` in it to
+// `step.<id>.results` of the step that declares it. A step that has only `artifacts` is the stage
+// that uploads, so it is not a helper and `step.results` keeps its meaning.
 package testworkflowprocessor
