@@ -2,6 +2,7 @@ package env
 
 import (
 	"context"
+	"crypto/x509"
 	"fmt"
 	"math"
 	"net"
@@ -11,6 +12,9 @@ import (
 	"sync"
 	"time"
 
+	// The toolkit also runs in the image of a step, and that image can have no CA
+	// certificates. The fallback roots let the toolkit verify a public certificate there.
+	_ "golang.org/x/crypto/x509roots/fallback"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/protobuf/types/known/emptypb"
@@ -194,7 +198,6 @@ func CloudInternal() (cloud.TestKubeCloudAPIClient, error) {
 	cloudMu.Lock()
 	defer cloudMu.Unlock()
 
-	var err error
 	if cloudClient == nil {
 		cfg := config2.Config().Worker.Connection
 		if cfg.Url == "" {
@@ -203,10 +206,15 @@ func CloudInternal() (cloud.TestKubeCloudAPIClient, error) {
 			return nil, fmt.Errorf("failed to connect with Cloud: control plane URL is not configured")
 		}
 		logger := log.NewSilent()
-		// TODO(dejan): now metrics are scrapped on each workflow execution and we get an error when connecting to Control Plane even with publicly trusted certificates.
-		// Until a better solution is implemented, TLS verification will be skipped.
-		cfg.SkipVerify = true
-		cloudConn, err = agentclient.NewVeryInsecureGRPCClientDoNotUseThisClientUnlessYouAreReallySureYouKnowWhatYouAreDoing(context.Background(), cfg.TlsInsecure, cfg.Url, logger)
+		systemRoots, err := x509.SystemCertPool()
+		if err != nil {
+			return nil, fmt.Errorf("failed to load the system CA certificates: %w", err)
+		}
+		tlsConfig, err := cfg.TLSConfig(systemRoots)
+		if err != nil {
+			return nil, fmt.Errorf("failed to connect with Cloud: %w", err)
+		}
+		cloudConn, err = agentclient.NewGRPCConnectionWithTLSConfig(context.Background(), tlsConfig, cfg.Url, logger)
 		if err != nil {
 			return nil, fmt.Errorf("failed to connect with Cloud: %w", err)
 		}

@@ -1,7 +1,13 @@
 package testworkflowconfig
 
 import (
+	"crypto/tls"
+	"crypto/x509"
+	"errors"
+	"fmt"
 	"time"
+
+	"golang.org/x/crypto/x509roots/fallback/bundle"
 
 	corev1 "k8s.io/api/core/v1"
 
@@ -130,6 +136,63 @@ type WorkerConnectionConfig struct {
 	AgentID     string `json:"I,omitempty"`
 	SkipVerify  bool   `json:"v,omitempty"`
 	TlsInsecure bool   `json:"i,omitempty"`
+	// The execution pod does not mount the CA files of the runner, so the runner sends their PEM content.
+	// PinnedCAs are the only CAs that the runner trusts for the control plane.
+	// RootCAs are CAs that the runner trusts in addition to the system roots.
+	PinnedCAs string `json:"cp,omitempty"`
+	RootCAs   string `json:"ca,omitempty"`
+	// CAError is set when the runner pins a CA file that it cannot send. The pod then refuses to connect,
+	// because without the pin it trusts more CAs than the runner.
+	CAError string `json:"ce,omitempty"`
 
 	LocalApiUrl string `json:"A,omitempty"` // TODO: Avoid using internal API with Control Plane
+}
+
+// TLSConfig returns the TLS settings for the connection from an execution pod to the control plane.
+// They are the same settings that the runner uses, so the pod verifies the certificate
+// unless the runner skips the verification. A nil result means a connection without TLS.
+func (c WorkerConnectionConfig) TLSConfig(systemRoots *x509.CertPool) (*tls.Config, error) {
+	if c.CAError != "" {
+		return nil, fmt.Errorf("the runner cannot send its pinned CA certificates: %s", c.CAError)
+	}
+	if c.TlsInsecure {
+		return nil, nil
+	}
+	if c.SkipVerify {
+		return &tls.Config{MinVersion: tls.VersionTLS12, InsecureSkipVerify: true}, nil //nolint:gosec // only when the runner skips the verification
+	}
+	if c.PinnedCAs != "" {
+		// The runner trusts only its CA file, so the system roots must not widen that trust.
+		roots := x509.NewCertPool()
+		if !roots.AppendCertsFromPEM([]byte(c.PinnedCAs)) {
+			return nil, errors.New("the pinned CA certificates of the runner contain no valid PEM certificate")
+		}
+		return &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: roots}, nil
+	}
+	roots := x509.NewCertPool()
+	if systemRoots != nil {
+		roots = systemRoots.Clone()
+	}
+	// The pod runs in the image of a step, so its system roots can be a different set from the roots of
+	// the runner, for example when the step sets SSL_CERT_FILE. The fallback roots are the public roots
+	// that the runner image has, so a public certificate verifies in every step image.
+	addFallbackRoots(roots)
+	if c.RootCAs != "" && !roots.AppendCertsFromPEM([]byte(c.RootCAs)) {
+		return nil, errors.New("the CA certificates of the runner contain no valid PEM certificate")
+	}
+	return &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: roots}, nil
+}
+
+func addFallbackRoots(pool *x509.CertPool) {
+	for root := range bundle.Roots() {
+		cert, err := x509.ParseCertificate(root.Certificate)
+		if err != nil {
+			continue
+		}
+		if root.Constraint == nil {
+			pool.AddCert(cert)
+		} else {
+			pool.AddCertWithConstraint(cert, root.Constraint)
+		}
+	}
 }
