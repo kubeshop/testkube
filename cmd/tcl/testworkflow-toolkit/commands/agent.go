@@ -434,12 +434,15 @@ func (s *agentStep) writeFiles(root *os.Root, files []*cloud.AgentTurnFile) erro
 }
 
 // checkReservedNames returns an error for a file of the AI Agent with the name of the answer
-// file. Without it, a turn with no answer text gives a file of the AI Agent as the answer to
-// step.<id>.agent.responseFile. The comparison ignores case, because on a file system that
-// ignores case, such as the default one of macOS, a name in other case is the same file.
+// file, or in a folder with that name. Without it, a turn with no answer text gives a file of the
+// AI Agent as the answer to step.<id>.agent.responseFile, and a later step that reads the answer
+// file directly gets a folder of the AI Agent. The comparison ignores case, because on a file
+// system that ignores case, such as the default one of macOS, a name in other case is the same
+// file.
 func checkReservedNames(files []*cloud.AgentTurnFile) error {
 	for _, file := range files {
-		if strings.EqualFold(file.GetName(), agentResponseFile) {
+		first, _, _ := strings.Cut(file.GetName(), "/")
+		if strings.EqualFold(first, agentResponseFile) {
 			return fmt.Errorf("the file name %q is kept for the answer of the AI Agent, which the step writes to %s: give the file a different name", file.GetName(), agentResponseFile)
 		}
 	}
