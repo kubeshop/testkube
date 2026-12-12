@@ -8,7 +8,8 @@
 // A workflow reads the state of an earlier step through the step machine. The machine resolves these names:
 //
 //   - step.results, the results directory of the current step; in the artifacts of a step, the
-//     processor changes it to step.<id>.results of that step, because the upload is its own stage
+//     processor changes it to step.<id>.results of the stage that runs the operation of that
+//     step, because the upload is its own stage
 //   - step.<id>.results, the results directory of an earlier step
 //   - step.<id>.outputs.<key>, a value that an earlier step published
 //   - step.<id>.status, the status of an earlier step
