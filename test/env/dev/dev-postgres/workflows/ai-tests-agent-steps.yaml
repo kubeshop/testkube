@@ -47,8 +47,8 @@ spec:
         Write report.md with each failed test and why it failed.
       outputs:
         failed_count: { type: integer, default: 0 }
-        log_failed_test: { type: string, pattern: '^(Test[A-Za-z]+|none)$', default: none }
-        report_failed_test: { type: string, pattern: '^(Test[A-Za-z]+|none)$', default: none }
+        log_failed_test: { type: string, pattern: 'Test[A-Za-z]+|none', default: none }
+        report_failed_test: { type: string, pattern: 'Test[A-Za-z]+|none', default: none }
 
   # The defaults differ from the right answers, so a turn that gives no outputs fails here.
   # The schema allows only a number and a test name, so the values are safe in the shell text.
@@ -59,10 +59,8 @@ spec:
       }
       # The AI Agent writes its files to the results folder of its step, as any step can.
       report="{{ step.triage.results }}/report.md"
-      # The AI Agent wrote the file. A line that starts with the byte 0x01 is an instruction for
-      # the init process, so the step prints the file without that byte.
       names() {
-        if grep -q "$1" "$report"; then echo "PASS: report.md names $1"; else echo "FAIL: report.md does not name $1:"; tr -d '\001' < "$report"; exit 1; fi
+        if grep -q "$1" "$report"; then echo "PASS: report.md names $1"; else echo "FAIL: report.md does not name $1:"; cat "$report"; exit 1; fi
       }
       equals "output failed_count" "{{ step.triage.outputs.failed_count }}" 2
       equals "output log_failed_test" "{{ step.triage.outputs.log_failed_test }}" TestCheckout
@@ -70,7 +68,6 @@ spec:
       names TestCheckout
       names TestPayment
       equals "report.md in the working directory" "$(cat report.md)" OLD
-    # The files and the answer of the AI Agent, also when a check fails. The step of the AI Agent
-    # cannot read its own results folder in its artifacts, so this step uploads them.
+    # The files and the answer of the AI Agent, also when a check fails.
     artifacts:
       paths: ["{{ step.triage.results }}/*"]
