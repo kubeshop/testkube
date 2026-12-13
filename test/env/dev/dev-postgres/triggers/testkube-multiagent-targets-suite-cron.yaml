@@ -9,7 +9,7 @@ metadata:
   annotations:
     testkube.io/description: "Starts the runner targeting suite every 4 hours, to check runner targeting on .dev."
     testkube.io/cost: light
-    testkube.io/sandbox: ok
+    testkube.io/sandbox: needs-cluster
 spec:
   container:
     resources:

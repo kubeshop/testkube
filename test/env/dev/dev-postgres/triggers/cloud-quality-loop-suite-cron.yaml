@@ -9,7 +9,7 @@ metadata:
   annotations:
     testkube.io/description: "Starts cloud-quality-loop-suite at 06:58 and 18:58, to run the cloud API quality-loop checks twice a day."
     testkube.io/cost: heavy
-    testkube.io/sandbox: ok
+    testkube.io/sandbox: needs-secrets
 spec:
   container:
     resources:

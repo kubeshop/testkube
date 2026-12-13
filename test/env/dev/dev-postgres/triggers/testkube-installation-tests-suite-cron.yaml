@@ -9,7 +9,7 @@ metadata:
   annotations:
     testkube.io/description: "Starts the installation tests suite every 4 hours, to check that Testkube still installs."
     testkube.io/cost: heavy
-    testkube.io/sandbox: ok
+    testkube.io/sandbox: needs-cluster
 spec:
   container:
     resources:

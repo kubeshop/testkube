@@ -10,7 +10,7 @@ metadata:
   annotations:
     testkube.io/description: "Starts the production health checks suite every 15 minutes, to detect a production outage fast."
     testkube.io/cost: light
-    testkube.io/sandbox: ok
+    testkube.io/sandbox: needs-secrets
 spec:
   container:
     resources:

@@ -9,7 +9,7 @@ metadata:
   annotations:
     testkube.io/description: "Starts cloud-api-perf-smoke at 01:45 each day, to catch performance regressions of the .dev cloud API, including Insights and boards."
     testkube.io/cost: heavy
-    testkube.io/sandbox: ok
+    testkube.io/sandbox: needs-secrets
 spec:
   container:
     resources:

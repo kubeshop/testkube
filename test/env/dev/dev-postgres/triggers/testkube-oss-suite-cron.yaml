@@ -10,7 +10,7 @@ metadata:
   annotations:
     testkube.io/description: "Starts the Testkube OSS suite every 4 hours, to check the OSS installations."
     testkube.io/cost: heavy
-    testkube.io/sandbox: ok
+    testkube.io/sandbox: needs-cluster
 spec:
   container:
     resources:
