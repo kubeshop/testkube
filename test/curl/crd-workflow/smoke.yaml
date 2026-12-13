@@ -31,8 +31,11 @@ metadata:
     core-tests: workflows
     tool: curl
     category: api-testing
+    area: engine
   annotations:
     testkube.io/description: "curl smoke test using a private registry image"
+    testkube.io/cost: light
+    testkube.io/sandbox: needs-secrets
 spec:
   pod:
     imagePullSecrets:

@@ -10,6 +10,7 @@ metadata:
     category: unit-component-testing
   annotations:
     testkube.io/description: "xUnit smoke test. Generates a JUnit XML report artifact."
+    testkube.io/areas: reports,artifacts
 spec:
   content:
     git:

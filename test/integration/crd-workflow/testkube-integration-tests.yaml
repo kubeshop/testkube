@@ -4,6 +4,7 @@ metadata:
   name: testkube-integration
   labels:
     core-tests: workflows
+    area: engine
   annotations:
     testkube.io/description: "Testkube integration tests"
 spec:
