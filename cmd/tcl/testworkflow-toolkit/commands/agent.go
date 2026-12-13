@@ -332,7 +332,7 @@ func (s *agentStep) writeAnswer(results *os.Root, turn *cloud.AgentTurn, outputs
 	// A turn can end on the outputs tool with no text. It then has no answer file, so
 	// step.<id>.agent.responseFile has no value, and a later step does not read an empty file.
 	if trimmed != "" {
-		if _, err := createFile(results, agentResponseFile, answer); err != nil {
+		if err := results.WriteFile(agentResponseFile, []byte(answer), 0o666); err != nil {
 			return fmt.Errorf("cannot write the answer of the AI Agent: %w", err)
 		}
 	}
@@ -357,53 +357,22 @@ func (s *agentStep) writeAnswer(results *os.Root, turn *cloud.AgentTurn, outputs
 	return s.writeOutputs(values)
 }
 
-// openResults opens the results folder of the step as a root. An earlier step can write in the
-// data folder and in the folder of all results, so it can replace either folder with a symbolic
-// link. The step then refuses the folder, because through the link it would empty and write a
-// folder that a later step runs, such as the repository. The data folder is a volume of the pod,
-// so the step trusts it.
+// openResults opens the results folder of the step as a root. The step empties this folder, and
+// an earlier step can replace the folder of all results or the results folder with a symbolic
+// link, for example to the repository. So the step refuses a link at both levels.
 func (s *agentStep) openResults() (*os.Root, error) {
-	baseDir := filepath.Dir(s.resultsDir)
-	data, err := os.OpenRoot(filepath.Dir(baseDir))
+	for _, dir := range []string{filepath.Dir(s.resultsDir), s.resultsDir} {
+		info, err := os.Lstat(dir)
+		if err != nil {
+			return nil, fmt.Errorf("cannot read the results folder %q: %w", dir, err)
+		}
+		if !info.IsDir() {
+			return nil, fmt.Errorf("the results folder %q is not a folder, or it is a symbolic link: the step writes no file through it", dir)
+		}
+	}
+	root, err := os.OpenRoot(s.resultsDir)
 	if err != nil {
-		return nil, fmt.Errorf("cannot open the folder of the step results: %w", err)
-	}
-	defer data.Close()
-	base, err := openFolder(data, filepath.Base(baseDir))
-	if err != nil {
-		return nil, err
-	}
-	defer base.Close()
-	return openFolder(base, filepath.Base(s.resultsDir))
-}
-
-// openFolder opens the folder name in parent as a root, and refuses a symbolic link. The init
-// process makes the folders before the step starts. The step makes a folder when it does not
-// exist, so it does not depend on that order.
-func openFolder(parent *os.Root, name string) (*os.Root, error) {
-	if err := parent.Mkdir(name, 0o777); err != nil && !errors.Is(err, fs.ErrExist) {
-		return nil, fmt.Errorf("cannot make the results folder %q: %w", name, err)
-	}
-	info, err := parent.Lstat(name)
-	if err != nil {
-		return nil, fmt.Errorf("cannot read the results folder %q: %w", name, err)
-	}
-	if !info.IsDir() {
-		return nil, fmt.Errorf("the results folder %q is not a folder, or it is a symbolic link: the step writes no file through it", name)
-	}
-	root, err := parent.OpenRoot(name)
-	if err != nil {
-		return nil, fmt.Errorf("cannot open the results folder %q: %w", name, err)
-	}
-	// A link can replace the folder after the check, so the step compares the folder that it
-	// opened with the folder that it checked.
-	opened, err := root.Stat(".")
-	if err == nil && !os.SameFile(info, opened) {
-		err = errors.New("the folder changed while the step opened it")
-	}
-	if err != nil {
-		root.Close()
-		return nil, fmt.Errorf("cannot open the results folder %q: %w", name, err)
+		return nil, fmt.Errorf("cannot open the results folder %q: %w", s.resultsDir, err)
 	}
 	return root, nil
 }
@@ -424,16 +393,14 @@ func (s *agentStep) writeFiles(root *os.Root, files []*cloud.AgentTurnFile) erro
 	if err := checkReservedNames(files); err != nil {
 		return fmt.Errorf("the AI Agent wrote files that the step cannot write: %w", err)
 	}
-	// The root keeps each write in the folder, also when a symbolic link changes after CheckLinks.
-	if err := agentfiles.CheckLinks(root, files); err != nil {
-		return fmt.Errorf("the AI Agent wrote files that the step cannot write: %w", err)
-	}
-	written, err := writeAgentFiles(root, files)
-	if err != nil {
-		// A part of the files can make a later step act on a set that the AI Agent did not give.
-		for _, name := range written {
-			if removeErr := root.Remove(name); removeErr != nil {
-				s.printf("warn: cannot remove the file %q of the AI Agent: %s\n", filepath.ToSlash(name), removeErr.Error())
+	if err := writeAgentFiles(root, files); err != nil {
+		// The step emptied the folder before the turn, and no file of the AI Agent has the name of
+		// the answer, so each name of the turn is a file of this write. A part of the files can
+		// make a later step act on a set that the AI Agent did not give.
+		for _, file := range files {
+			name := filepath.FromSlash(file.GetName())
+			if removeErr := root.Remove(name); removeErr != nil && !errors.Is(removeErr, fs.ErrNotExist) {
+				s.printf("warn: cannot remove the file %q of the AI Agent: %s\n", file.GetName(), removeErr.Error())
 			}
 		}
 		return err
@@ -460,46 +427,21 @@ func checkReservedNames(files []*cloud.AgentTurnFile) error {
 	return nil
 }
 
-// writeAgentFiles writes the files in the root. It creates each file and replaces none. It
-// returns the names of the files that it wrote, also when a write fails.
-func writeAgentFiles(root *os.Root, files []*cloud.AgentTurnFile) ([]string, error) {
-	written := make([]string, 0, len(files))
+// writeAgentFiles writes the files in the root. The root keeps each write in the results folder,
+// also through a symbolic link.
+func writeAgentFiles(root *os.Root, files []*cloud.AgentTurnFile) error {
 	for _, file := range files {
 		name := filepath.FromSlash(file.GetName())
 		// A later step can run as another user, so the modes are the same as in writeStepFile.
 		err := root.MkdirAll(filepath.Dir(name), 0o777)
-		created := false
 		if err == nil {
-			created, err = createFile(root, name, file.GetContent())
-		}
-		if created {
-			// The cleanup also removes a file whose write fails half-way.
-			written = append(written, name)
-		}
-		if errors.Is(err, fs.ErrExist) {
-			return written, fmt.Errorf("cannot write the file %q of the AI Agent: a file with this name exists, and the step replaces no file", file.GetName())
+			err = root.WriteFile(name, []byte(file.GetContent()), 0o666)
 		}
 		if err != nil {
-			return written, fmt.Errorf("cannot write the file %q of the AI Agent: %w", file.GetName(), err)
+			return fmt.Errorf("cannot write the file %q of the AI Agent: %w", file.GetName(), err)
 		}
 	}
-	return written, nil
-}
-
-// createFile creates the file in the root and writes the content. It replaces no file and does
-// not follow a symbolic link with the name, because O_EXCL fails for each entry that exists. It
-// reports whether it created the file, so the caller can remove a file whose write failed.
-func createFile(root *os.Root, name, content string) (bool, error) {
-	// A later step can run as another user, so the modes are the same as in writeStepFile.
-	f, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o666)
-	if err != nil {
-		return false, err
-	}
-	_, err = f.WriteString(content)
-	if closeErr := f.Close(); err == nil {
-		err = closeErr
-	}
-	return true, err
+	return nil
 }
 
 func byteCount(n int) string {
@@ -515,17 +457,12 @@ func byteCount(n int) string {
 // writes in its results folder, so the step empties it. RemoveAll in the root removes a
 // symbolic link and not its target.
 func (s *agentStep) removeTurnFiles(results *os.Root) error {
-	dir, err := results.Open(".")
+	entries, err := fs.ReadDir(results.FS(), ".")
 	if err != nil {
 		return fmt.Errorf("cannot read the files of an earlier attempt: %w", err)
 	}
-	names, err := dir.Readdirnames(-1)
-	dir.Close()
-	if err != nil {
-		return fmt.Errorf("cannot read the files of an earlier attempt: %w", err)
-	}
-	for _, name := range names {
-		if err := results.RemoveAll(name); err != nil {
+	for _, entry := range entries {
+		if err := results.RemoveAll(entry.Name()); err != nil {
 			return fmt.Errorf("cannot remove the files of an earlier attempt: %w", err)
 		}
 	}

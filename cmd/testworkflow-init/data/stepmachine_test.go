@@ -151,19 +151,9 @@ func TestStepMachine_Agent(t *testing.T) {
 			expr:   "step.gate.agent.responseFile",
 			wantOk: false,
 		},
-		"returns nothing for the session, which the step does not keep": {
+		"returns nothing for another agent key, such as the session that the step does not keep": {
 			answer: true,
 			expr:   "step.gate.agent.session",
-			wantOk: false,
-		},
-		"returns nothing for the name, which the step does not keep": {
-			answer: true,
-			expr:   "step.gate.agent.name",
-			wantOk: false,
-		},
-		"returns nothing for a key that the turn does not have": {
-			answer: true,
-			expr:   "step.gate.agent.usage",
 			wantOk: false,
 		},
 		"returns nothing for a step that does not exist": {

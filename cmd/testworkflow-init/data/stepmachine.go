@@ -15,7 +15,10 @@ const (
 	stepStatusKey     = "status"
 	stepExitCodeKey   = "exitCode"
 	stepOutputsPrefix = "outputs."
-	stepAgentPrefix   = "agent."
+	// stepAgentResponseFileKey reads the path of the file with the answer of an agent step. It is
+	// a path and not the text: the answer has no size limit, and its text can come from a tool, so
+	// a workflow must not put it in a shell line.
+	stepAgentResponseFileKey = "agent.responseFile"
 )
 
 var (
@@ -87,15 +90,17 @@ var StepMachine = expressions.NewMachine().
 			}
 			return int64(step.ExitCode), true, nil
 
-		case strings.HasPrefix(rest, stepAgentPrefix):
+		case rest == stepAgentResponseFileKey:
+			// A step that is not an agent step, or whose turn gave no answer, has no file, so the
+			// expression stays unresolved.
 			if state.GetStepByID(stepId) == nil {
 				return nil, false, nil
 			}
-			value, ok := stepAgentValue(stepId, rest[len(stepAgentPrefix):])
-			if !ok {
+			path := filepath.Join(StepResultsDir(stepId), StepAgentResponseName)
+			if info, err := os.Stat(path); err != nil || info.IsDir() {
 				return nil, false, nil
 			}
-			return value, true, nil
+			return path, true, nil
 
 		case strings.HasPrefix(rest, stepOutputsPrefix):
 			key := rest[len(stepOutputsPrefix):]
@@ -108,25 +113,6 @@ var StepMachine = expressions.NewMachine().
 		return nil, false, nil
 	})
 
-const (
-	// StepAgentResponseFile is the key of the path of the file with the answer of the AI Agent.
-	// It is a path and not the text: the answer has no size limit, and its text can come from a
-	// tool, so a workflow must not put it in a shell line.
-	StepAgentResponseFile = "responseFile"
-	// StepAgentResponseName is the name of that file in the results folder of the step. The
-	// toolkit keeps this name for the answer, so a file of the AI Agent cannot have it.
-	StepAgentResponseName = "response.md"
-)
-
-// stepAgentValue reads one value of the turn of an agent step. A step that is not an agent step,
-// or whose turn gave no answer, has no file, so the expression stays unresolved.
-func stepAgentValue(stepId, key string) (string, bool) {
-	if key != StepAgentResponseFile {
-		return "", false
-	}
-	path := filepath.Join(StepResultsDir(stepId), StepAgentResponseName)
-	if info, err := os.Stat(path); err != nil || info.IsDir() {
-		return "", false
-	}
-	return path, true
-}
+// StepAgentResponseName is the name of the file with the answer of an agent step in its results
+// folder. The toolkit keeps this name for the answer, so a file of the AI Agent cannot have it.
+const StepAgentResponseName = "response.md"
