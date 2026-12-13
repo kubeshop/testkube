@@ -361,7 +361,7 @@ spec:
       [ "$fail" = 0 ] || tail -n 100 /data/artifacts/aiservice.log
 
       # The agent step cases compare exact outputs and files, so a second AI service runs on the stub model.
-      # Skip them for a revision of testkube-cloud-api that does not have the stub model yet.
+      # Skip them for a revision of testkube-cloud-api with no stub model.
       if [ -f dist/scripts/stub-model/index.js ]; then
         STUB_MODEL_PORT=8091 node dist/scripts/stub-model/index.js > /data/artifacts/stubmodel.log 2>&1 &
         wait_for http://localhost:8091/
