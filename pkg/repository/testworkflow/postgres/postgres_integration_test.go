@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -1032,67 +1033,55 @@ func TestPostgresRepository_PrefersIDMatch_Integration(t *testing.T) {
 	insertExec(t, otherID, targetID)
 	insertExec(t, targetID, "target-name")
 
-	tests := []struct {
-		name string
-		get  func() (testkube.TestWorkflowExecution, error)
+	read := func(get func() (testkube.TestWorkflowExecution, error)) func() ([]string, error) {
+		return func() ([]string, error) {
+			got, err := get()
+			return []string{got.Id}, err
+		}
+	}
+	// update sets tags that only this case uses and returns the IDs of the executions that got them.
+	update := func(key, value string) func() ([]string, error) {
+		return func() ([]string, error) {
+			tags := map[string]string{"by": value}
+			if err := repo.UpdateTags(ctx, key, tags); err != nil {
+				return nil, err
+			}
+			rows, err := testDB.Pool.Query(ctx, `SELECT id FROM test_workflow_executions WHERE tags = $1`, tags)
+			if err != nil {
+				return nil, err
+			}
+			return pgx.CollectRows(rows, pgx.RowTo[string])
+		}
+	}
+	tests := map[string]struct {
+		call func() ([]string, error)
 	}{
-		{
-			name: "Get returns the execution with the ID when a different execution has that ID as its name",
-			get:  func() (testkube.TestWorkflowExecution, error) { return repo.Get(ctx, targetID) },
+		"Get returns the execution with the ID when a different execution has that ID as its name": {
+			call: read(func() (testkube.TestWorkflowExecution, error) { return repo.Get(ctx, targetID) }),
 		},
-		{
-			name: "GetByNameAndTestWorkflow returns the execution with the ID when a different execution has that ID as its name",
-			get: func() (testkube.TestWorkflowExecution, error) {
+		"GetByNameAndTestWorkflow returns the execution with the ID when a different execution has that ID as its name": {
+			call: read(func() (testkube.TestWorkflowExecution, error) {
 				return repo.GetByNameAndTestWorkflow(ctx, targetID, workflow)
-			},
+			}),
 		},
-		{
-			name: "GetWithRunner returns the execution with the ID when a different execution has that ID as its name",
-			get:  func() (testkube.TestWorkflowExecution, error) { return repo.GetWithRunner(ctx, targetID, runner) },
+		"GetWithRunner returns the execution with the ID when a different execution has that ID as its name": {
+			call: read(func() (testkube.TestWorkflowExecution, error) { return repo.GetWithRunner(ctx, targetID, runner) }),
+		},
+		"Get returns the execution by name when no execution has that ID": {
+			call: read(func() (testkube.TestWorkflowExecution, error) { return repo.Get(ctx, "target-name") }),
+		},
+		"UpdateTags by ID changes only the execution with the ID when a different execution has that ID as its name": {
+			call: update(targetID, "id"),
+		},
+		"UpdateTags by name changes the execution with that name when no execution has that ID": {
+			call: update("target-name", "name"),
 		},
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got, err := tt.get()
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			got, err := tt.call()
 			require.NoError(t, err)
-			assert.Equal(t, targetID, got.Id)
-		})
-	}
-
-	t.Run("Get returns the execution by name when no execution has that ID", func(t *testing.T) {
-		got, err := repo.Get(ctx, "target-name")
-		require.NoError(t, err)
-		assert.Equal(t, targetID, got.Id)
-	})
-
-	tagsOf := func(t *testing.T, id string) map[string]string {
-		t.Helper()
-		var tags map[string]string
-		require.NoError(t, testDB.Pool.QueryRow(ctx, `SELECT tags FROM test_workflow_executions WHERE id = $1`, id).Scan(&tags))
-		return tags
-	}
-	updates := []struct {
-		name      string
-		key       string
-		tags      map[string]string
-		wantOther map[string]string
-	}{
-		{
-			name: "UpdateTags by ID changes only the execution with the ID when a different execution has that ID as its name",
-			key:  targetID,
-			tags: map[string]string{"by": "id"},
-		},
-		{
-			name: "UpdateTags by name changes the execution with that name when no execution has that ID",
-			key:  "target-name",
-			tags: map[string]string{"by": "name"},
-		},
-	}
-	for _, tt := range updates {
-		t.Run(tt.name, func(t *testing.T) {
-			require.NoError(t, repo.UpdateTags(ctx, tt.key, tt.tags))
-			assert.Equal(t, tt.tags, tagsOf(t, targetID))
-			assert.Empty(t, tagsOf(t, otherID))
+			assert.Equal(t, []string{targetID}, got)
 		})
 	}
 }
