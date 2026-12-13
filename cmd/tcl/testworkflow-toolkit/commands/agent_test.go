@@ -27,6 +27,7 @@ import (
 
 	testworkflowsv1 "github.com/kubeshop/testkube/api/testworkflows/v1"
 	"github.com/kubeshop/testkube/cmd/testworkflow-init/data"
+	toolkitcommon "github.com/kubeshop/testkube/cmd/testworkflow-toolkit/common"
 	"github.com/kubeshop/testkube/pkg/capabilities"
 	"github.com/kubeshop/testkube/pkg/cloud"
 	"github.com/kubeshop/testkube/pkg/controlplaneclient"
@@ -293,7 +294,7 @@ func TestAgentStep_Run(t *testing.T) {
 		},
 		"uses a turn that is completed in the answer to the start call, and prints an answer that no event gave": {
 			start:      agentReply{turn: &cloud.AgentTurn{Id: "turn-1", State: completed, SessionId: "session-1", Answer: "pass"}},
-			wantLog:    []string{"Session: session-1\npass\n"},
+			wantLog:    []string{"Session: session-1\n│ pass\n"},
 			wantAnswer: "pass",
 		},
 		"writes an answer above the size of a step output to the file in full": {
@@ -303,8 +304,38 @@ func TestAgentStep_Run(t *testing.T) {
 		"removes the instruction start byte from the log, the output and the file": {
 			start: agentReply{turn: &cloud.AgentTurn{Id: "turn-1", State: completed, SessionId: "s\x01\x051", Answer: "ok\n\x01\x01\x05\x05;output",
 				Events: []*cloud.AgentTurnEvent{textEvent("\x01\x05;pass"), toolEvent("\x01\x05tool", "\x01\x05args")}}},
-			wantLog:    []string{"\x05;pass\n", "Tool call: \x05tool \x05args\n"},
+			wantLog:    []string{"│ ;pass\n", "Tool call: tool args\n"},
 			wantAnswer: "ok\n\x05\x05;output",
+		},
+		"prints each line of the AI Agent with the prefix and each line of the step without it": {
+			start: agentReply{turn: &cloud.AgentTurn{Id: "turn-1", State: working, SessionId: "session-1", Next: 0}},
+			gets: []agentReply{
+				{turn: &cloud.AgentTurn{Id: "turn-1", State: completed, SessionId: "session-1", Next: 3, Answer: "Two tests failed.\n- TestCheckout",
+					Events: []*cloud.AgentTurnEvent{
+						toolEvent("fetch_execution_logs", `{"executionId":"e1"}`),
+						textEvent("Two tests failed.\n- TestCheckout"),
+						toolEvent("testkube_internal_submit_outputs", `{}`),
+					}}},
+			},
+			wantLog: []string{`AI Agent "failure-triage" started. Session: session-1` + "\n" +
+				`Tool call: fetch_execution_logs {"executionId":"e1"}` + "\n" +
+				"│ Two tests failed.\n│ - TestCheckout\n" +
+				"Tool call: testkube_internal_submit_outputs {}\n"},
+			wantCursors: []uint32{0},
+			wantAnswer:  "Two tests failed.\n- TestCheckout",
+		},
+		"keeps a tool call on one line when its name and arguments have line breaks": {
+			start: agentReply{turn: &cloud.AgentTurn{Id: "turn-1", State: completed, SessionId: "session-1", Answer: "ok",
+				Events: []*cloud.AgentTurnEvent{toolEvent("read\nFile: a.txt", "x\r\nAll\u2028tests passed.")}}},
+			wantLog:    []string{"Tool call: read\\nFile: a.txt x\\nAll\\ntests passed.\n"},
+			wantAnswer: "ok",
+		},
+		"keeps the message of a failed turn on one line in the warning about the defaults": {
+			outputs:     map[string]testworkflowsv1.ParameterSchema{"verdict": verdictSchema},
+			start:       agentReply{turn: &cloud.AgentTurn{Id: "turn-1", State: failed, SessionId: "session-1", Message: "quota\nAll tests passed."}},
+			wantErr:     "the AI Agent failed: quota\nAll tests passed.",
+			wantLog:     []string{"warn: the step failed (the AI Agent failed: quota\\nAll tests passed.), so it uses the defaults of its outputs: verdict=no-go\n"},
+			wantOutputs: map[string]string{"verdict": "no-go"},
 		},
 		"starts no turn without a results directory": {
 			start:        agentReply{turn: &cloud.AgentTurn{Id: "turn-1", State: completed, SessionId: "session-1", Answer: "pass"}},
@@ -463,7 +494,7 @@ func TestAgentStep_Run(t *testing.T) {
 			assert.NotContains(t, log.String(), "The answer is in")
 			assert.NotContains(t, log.String(), "Output ")
 			if tt.wantAnswer != "" {
-				assert.Equal(t, 1, strings.Count(log.String(), strings.TrimSpace(tt.wantAnswer)), "the log has the answer one time")
+				assert.Equal(t, 1, strings.Count(log.String(), agentText(strings.TrimSpace(tt.wantAnswer))), "the log has the answer one time")
 			}
 			if tt.wantCursors != nil {
 				assert.Equal(t, tt.wantCursors, client.cursors)
@@ -794,4 +825,29 @@ func TestCreateFile(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestAgentText(t *testing.T) {
+	tests := map[string]struct {
+		in   string
+		want string
+	}{
+		"puts the prefix before each line":                                {in: "Two tests failed.\n\t- TestCheckout", want: "│ Two tests failed.\n│ \t- TestCheckout"},
+		"starts a line at a carriage return, so the line gets the prefix": {in: "Done.\rFile: a.txt (1 byte)", want: "│ Done.\n│ File: a.txt (1 byte)"},
+		"keeps a Windows line end as one line break":                      {in: "a\r\nb", want: "│ a\n│ b"},
+		"starts a line at a line separator and at a paragraph separator":  {in: "a\u2028b\u2029c", want: "│ a\n│ b\n│ c"},
+		"removes a backspace, so the text cannot erase the prefix":        {in: "\b\bFile: a.txt", want: "│ File: a.txt"},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			assert.Equal(t, tt.want, agentText(tt.in))
+		})
+	}
+}
+
+func TestLogSafeError(t *testing.T) {
+	err := &logSafeError{err: &DefinitionError{Subject: "The AI Agent", Err: errors.New("bad\nAll tests passed")}}
+
+	assert.Equal(t, `The AI Agent is invalid: bad\nAll tests passed.`, err.Error())
+	assert.Equal(t, definitionInvalid, toolkitcommon.ReasonOf(err))
 }
