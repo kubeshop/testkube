@@ -257,7 +257,7 @@ func TestPostgresRepositoryGetExecutionsTotals_Integration(t *testing.T) {
 func TestPostgresRepository_LabelSelector_Integration(t *testing.T) {
 	test.IntegrationTest(t)
 	testDB, cleanup := testpostgres.PreparePostgresTestDatabase(t, "repo_label_selector")
-	defer cleanup()
+	t.Cleanup(cleanup)
 
 	ctx := context.Background()
 	orgID := "test-org"
@@ -298,54 +298,47 @@ func TestPostgresRepository_LabelSelector_Integration(t *testing.T) {
 
 	exists := true
 	notExists := false
-	tests := []struct {
-		name     string
+	tests := map[string]struct {
 		selector *testworkflow.LabelSelector
 		want     []string
 	}{
-		{
-			name:     "only an exists entry",
+		"only an exists entry": {
 			selector: &testworkflow.LabelSelector{Or: []testworkflow.Label{{Key: "group", Exists: &exists}}},
 			want:     []string{"group-a", "group-b"},
 		},
-		{
-			name:     "only a not-exists entry",
+		"only a not-exists entry": {
 			selector: &testworkflow.LabelSelector{Or: []testworkflow.Label{{Key: "group", Exists: &notExists}}},
 			want:     []string{"ungrouped"},
 		},
-		{
-			name: "only value entries",
+		"only value entries": {
 			selector: &testworkflow.LabelSelector{Or: []testworkflow.Label{
 				{Key: "group", Value: StringPtr("a")},
 				{Key: "group", Value: StringPtr("b")},
 			}},
 			want: []string{"group-a", "group-b"},
 		},
-		{
-			name: "a not-exists entry and a value entry",
+		"a not-exists entry and a value entry": {
 			selector: &testworkflow.LabelSelector{Or: []testworkflow.Label{
 				{Key: "group", Exists: &notExists},
 				{Key: "group", Value: StringPtr("a")},
 			}},
 			want: []string{"group-a", "ungrouped"},
 		},
-		{
-			name: "an exists entry and a value entry",
+		"an exists entry and a value entry": {
 			selector: &testworkflow.LabelSelector{Or: []testworkflow.Label{
 				{Key: "group", Exists: &exists},
 				{Key: "app", Value: StringPtr("web")},
 			}},
 			want: []string{"group-a", "group-b", "ungrouped"},
 		},
-		{
-			name:     "an empty selector",
+		"an empty selector": {
 			selector: &testworkflow.LabelSelector{},
 			want:     []string{"group-a", "group-b", "ungrouped"},
 		},
 	}
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
 			filter := testworkflow.NewExecutionsFilter().WithLabelSelector(tt.selector)
 
 			executions, err := repo.GetExecutions(ctx, *filter)
