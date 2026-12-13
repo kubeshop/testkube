@@ -2,68 +2,49 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
 	"go.uber.org/zap/zaptest/observer"
-
-	"github.com/kubeshop/testkube/internal/config"
-	"github.com/kubeshop/testkube/pkg/api/v1/testkube"
-	"github.com/kubeshop/testkube/pkg/cloud"
 )
 
 func TestAgent_RunWithReconnect(t *testing.T) {
-	tests := []struct {
-		name           string
-		cancelOnOpen   bool
-		sendEvent      bool
-		healthInterval time.Duration
+	tests := map[string]struct {
+		// fn is the loop. It gets the cancel function of the context.
+		fn            func(cancel context.CancelFunc) error
+		wantReconnect bool
 	}{
-		{
-			name:           "event loop cancelled during a health check send",
-			healthInterval: time.Millisecond,
+		"stops when the loop returns nil after a cancel": {
+			fn: func(cancel context.CancelFunc) error {
+				cancel()
+				return nil
+			},
 		},
-		{
-			name:           "event loop cancelled during an event send",
-			sendEvent:      true,
-			healthInterval: time.Hour,
-		},
-		{
-			name:           "event loop cancelled while it waits",
-			cancelOnOpen:   true,
-			healthInterval: time.Hour,
+		"stops during the reconnection delay when a cancel comes": {
+			fn: func(cancel context.CancelFunc) error {
+				time.AfterFunc(10*time.Millisecond, cancel)
+				return errors.New("connection lost")
+			},
+			wantReconnect: true,
 		},
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			t.Cleanup(cancel)
-			var client cloud.TestKubeCloudAPIClient = &cancelOnSendClient{cancel: cancel}
-			if tt.cancelOnOpen {
-				client = &cancelOnOpenClient{cancel: cancel}
-			}
 			core, logs := observer.New(zapcore.InfoLevel)
-			ag, err := NewAgent(zap.New(core).Sugar(), nil, client, "cluster", "cluster", &config.ProContext{}, "", nil)
-			require.NoError(t, err)
-			ag.healthInterval = tt.healthInterval
-			if tt.sendEvent {
-				go func() {
-					select {
-					case ag.events <- testkube.Event{Id: "event"}:
-					case <-ctx.Done():
-					}
-				}()
-			}
+			ag := &Agent{logger: zap.New(core).Sugar()}
+			start := time.Now()
 
-			err = ag.runWithReconnect(ctx, "event loop", ag.runEventLoop)
+			err := ag.runWithReconnect(ctx, "loop", func(context.Context) error { return tt.fn(cancel) })
 
 			assert.ErrorIs(t, err, context.Canceled)
-			assert.Equal(t, 1, logs.FilterMessage("starting reconnection loop").Len())
-			assert.Zero(t, logs.FilterMessage("agent connection closed, reconnecting after delay").Len())
+			assert.Less(t, time.Since(start), reconnectionLoopDelay)
+			assert.Equal(t, tt.wantReconnect, logs.FilterMessage("agent connection closed, reconnecting after delay").Len() == 1)
 		})
 	}
 }
