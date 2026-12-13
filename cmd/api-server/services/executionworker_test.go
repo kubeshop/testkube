@@ -64,34 +64,29 @@ func TestControlPlaneCAs(t *testing.T) {
 		}
 	}
 
-	tests := []struct {
-		name        string
+	tests := map[string]struct {
 		setup       func(t *testing.T, dir string) (caFile, certDirs string)
 		wantPinned  string
 		wantRoots   string
 		wantCAError string
 	}{
-		{
-			name:  "returns nothing without a CA file or a CA directory",
+		"returns nothing without a CA file or a CA directory": {
 			setup: func(t *testing.T, dir string) (string, string) { return "", "" },
 		},
-		{
-			name: "pins the certificates of the CA file",
+		"pins the certificates of the CA file": {
 			setup: func(t *testing.T, dir string) (string, string) {
 				return writeFile(t, filepath.Join(dir, "ca.crt"), certA), ""
 			},
 			wantPinned: certA,
 		},
-		{
-			name: "ignores the CA directories when a CA file is set",
+		"ignores the CA directories when a CA file is set": {
 			setup: func(t *testing.T, dir string) (string, string) {
 				writeFile(t, filepath.Join(dir, "certs", "b.pem"), certB)
 				return writeFile(t, filepath.Join(dir, "ca.crt"), certA), filepath.Join(dir, "certs")
 			},
 			wantPinned: certA,
 		},
-		{
-			name: "adds the certificates of each file in each CA directory to the roots",
+		"adds the certificates of each file in each CA directory to the roots": {
 			setup: func(t *testing.T, dir string) (string, string) {
 				writeFile(t, filepath.Join(dir, "one", "a.pem"), certA)
 				writeFile(t, filepath.Join(dir, "two", "b.pem"), certB)
@@ -99,15 +94,13 @@ func TestControlPlaneCAs(t *testing.T) {
 			},
 			wantRoots: certA + certB,
 		},
-		{
-			name: "keeps only the certificates of a file",
+		"keeps only the certificates of a file": {
 			setup: func(t *testing.T, dir string) (string, string) {
 				return writeFile(t, filepath.Join(dir, "ca.crt"), "text\n"+keyPEM+certA), ""
 			},
 			wantPinned: certA,
 		},
-		{
-			name: "adds a certificate that is in two files only once",
+		"adds a certificate that is in two files only once": {
 			setup: func(t *testing.T, dir string) (string, string) {
 				writeFile(t, filepath.Join(dir, "certs", "a.pem"), certA)
 				writeFile(t, filepath.Join(dir, "certs", "copy.pem"), certA)
@@ -115,24 +108,21 @@ func TestControlPlaneCAs(t *testing.T) {
 			},
 			wantRoots: certA,
 		},
-		{
-			name: "skips a CA directory that does not exist",
+		"skips a CA directory that does not exist": {
 			setup: func(t *testing.T, dir string) (string, string) {
 				writeFile(t, filepath.Join(dir, "certs", "a.pem"), certA)
 				return "", join(filepath.Join(dir, "missing"), filepath.Join(dir, "certs"))
 			},
 			wantRoots: certA,
 		},
-		{
-			name: "skips a CA directory entry that is a file and keeps the other directories",
+		"skips a CA directory entry that is a file and keeps the other directories": {
 			setup: func(t *testing.T, dir string) (string, string) {
 				writeFile(t, filepath.Join(dir, "certs", "a.pem"), certA)
 				return "", join(writeFile(t, filepath.Join(dir, "ca.crt"), certB), filepath.Join(dir, "certs"))
 			},
 			wantRoots: certA,
 		},
-		{
-			name: "skips a CA directory that cannot be read and keeps the other directories",
+		"skips a CA directory that cannot be read and keeps the other directories": {
 			setup: func(t *testing.T, dir string) (string, string) {
 				locked := filepath.Join(dir, "locked")
 				writeFile(t, filepath.Join(locked, "b.pem"), certB)
@@ -142,8 +132,7 @@ func TestControlPlaneCAs(t *testing.T) {
 			},
 			wantRoots: certA,
 		},
-		{
-			name: "skips a file in a CA directory that cannot be read",
+		"skips a file in a CA directory that cannot be read": {
 			setup: func(t *testing.T, dir string) (string, string) {
 				writeFile(t, filepath.Join(dir, "certs", "a.pem"), certA)
 				lock(t, writeFile(t, filepath.Join(dir, "certs", "b.pem"), certB))
@@ -152,29 +141,25 @@ func TestControlPlaneCAs(t *testing.T) {
 			},
 			wantRoots: certA,
 		},
-		{
-			name: "sends no roots when the certificates of the CA directories are larger than the limit",
+		"sends no roots when the certificates of the CA directories are larger than the limit": {
 			setup: func(t *testing.T, dir string) (string, string) {
 				writeFile(t, filepath.Join(dir, "certs", "bundle.pem"), largeBundle.String())
 				return "", filepath.Join(dir, "certs")
 			},
 		},
-		{
-			name: "refuses the connection when the CA file does not exist",
+		"refuses the connection when the CA file does not exist": {
 			setup: func(t *testing.T, dir string) (string, string) {
 				return filepath.Join(dir, "missing.crt"), ""
 			},
 			wantCAError: "read the CA file",
 		},
-		{
-			name: "refuses the connection when the CA file has no certificate",
+		"refuses the connection when the CA file has no certificate": {
 			setup: func(t *testing.T, dir string) (string, string) {
 				return writeFile(t, filepath.Join(dir, "ca.crt"), keyPEM), ""
 			},
 			wantCAError: "has no PEM certificate",
 		},
-		{
-			name: "refuses the connection when the certificates of the CA file are larger than the limit",
+		"refuses the connection when the certificates of the CA file are larger than the limit": {
 			setup: func(t *testing.T, dir string) (string, string) {
 				return writeFile(t, filepath.Join(dir, "ca.crt"), largeBundle.String()), ""
 			},
@@ -182,8 +167,8 @@ func TestControlPlaneCAs(t *testing.T) {
 		},
 	}
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
 			caFile, certDirs := tt.setup(t, t.TempDir())
 			pinned, roots, caError := controlPlaneCAs(caFile, certDirs)
 			assert.Equal(t, tt.wantPinned, pinned)

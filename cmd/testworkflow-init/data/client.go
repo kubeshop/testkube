@@ -6,10 +6,6 @@ import (
 	"strings"
 	"sync"
 
-	// The init process runs in the image of a step, and that image can have no CA
-	// certificates. The fallback roots let it verify a public certificate there.
-	_ "golang.org/x/crypto/x509roots/fallback"
-
 	"github.com/kubeshop/testkube/cmd/testworkflow-init/constants"
 	"github.com/kubeshop/testkube/cmd/testworkflow-init/output"
 	"github.com/kubeshop/testkube/internal/config"

@@ -12,9 +12,6 @@ import (
 	"sync"
 	"time"
 
-	// The toolkit also runs in the image of a step, and that image can have no CA
-	// certificates. The fallback roots let the toolkit verify a public certificate there.
-	_ "golang.org/x/crypto/x509roots/fallback"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/protobuf/types/known/emptypb"

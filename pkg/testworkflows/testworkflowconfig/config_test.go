@@ -36,8 +36,7 @@ func TestWorkerConnectionConfig_TLSConfig(t *testing.T) {
 	stepRoots.AppendCertsFromPEM([]byte(otherCAPEM))
 	publicRoot := fallbackRoot(t)
 
-	tests := []struct {
-		name              string
+	tests := map[string]struct {
 		conn              WorkerConnectionConfig
 		systemRoots       *x509.CertPool
 		wantNoTLS         bool
@@ -45,22 +44,22 @@ func TestWorkerConnectionConfig_TLSConfig(t *testing.T) {
 		wantUnknownCAErr  bool
 		wantFallbackRoots bool
 	}{
-		{name: "uses no TLS when the runner uses no TLS", conn: WorkerConnectionConfig{TlsInsecure: true, SkipVerify: true}, systemRoots: x509.NewCertPool(), wantNoTLS: true},
-		{name: "accepts an unknown certificate when the runner skips the verification", conn: WorkerConnectionConfig{SkipVerify: true}, systemRoots: x509.NewCertPool()},
-		{name: "rejects a certificate that no root trusts", conn: WorkerConnectionConfig{}, systemRoots: x509.NewCertPool(), wantUnknownCAErr: true, wantFallbackRoots: true},
-		{name: "accepts a certificate that the system roots trust", conn: WorkerConnectionConfig{}, systemRoots: trustedRoots, wantFallbackRoots: true},
-		{name: "accepts a certificate that a CA added by the runner trusts", conn: WorkerConnectionConfig{RootCAs: toPEM(server.Certificate())}, systemRoots: x509.NewCertPool(), wantFallbackRoots: true},
-		{name: "trusts the public roots when the system roots of the step have only a custom CA", conn: WorkerConnectionConfig{}, systemRoots: stepRoots, wantUnknownCAErr: true, wantFallbackRoots: true},
-		{name: "trusts the public roots when the system roots are not available", conn: WorkerConnectionConfig{RootCAs: toPEM(server.Certificate())}, systemRoots: nil, wantFallbackRoots: true},
-		{name: "accepts a certificate that the pinned CA trusts", conn: WorkerConnectionConfig{PinnedCAs: toPEM(server.Certificate())}, systemRoots: x509.NewCertPool()},
-		{name: "rejects a certificate that only the system roots trust when the runner pins a CA", conn: WorkerConnectionConfig{PinnedCAs: otherCAPEM}, systemRoots: trustedRoots, wantUnknownCAErr: true},
-		{name: "fails when the CA certificates of the runner have no PEM certificate", conn: WorkerConnectionConfig{RootCAs: "not a certificate"}, systemRoots: x509.NewCertPool(), wantConfigErr: "the CA certificates of the runner contain no valid PEM certificate"},
-		{name: "fails when the pinned CA certificates of the runner have no PEM certificate", conn: WorkerConnectionConfig{PinnedCAs: "not a certificate"}, systemRoots: trustedRoots, wantConfigErr: "the pinned CA certificates of the runner contain no valid PEM certificate"},
-		{name: "fails when the runner cannot send its pinned CA certificates", conn: WorkerConnectionConfig{CAError: "too large"}, systemRoots: trustedRoots, wantConfigErr: "the runner cannot send its pinned CA certificates: too large"},
+		"uses no TLS when the runner uses no TLS":                                          {conn: WorkerConnectionConfig{TlsInsecure: true, SkipVerify: true}, systemRoots: x509.NewCertPool(), wantNoTLS: true},
+		"accepts an unknown certificate when the runner skips the verification":            {conn: WorkerConnectionConfig{SkipVerify: true}, systemRoots: x509.NewCertPool()},
+		"rejects a certificate that no root trusts":                                        {conn: WorkerConnectionConfig{}, systemRoots: x509.NewCertPool(), wantUnknownCAErr: true, wantFallbackRoots: true},
+		"accepts a certificate that the system roots trust":                                {conn: WorkerConnectionConfig{}, systemRoots: trustedRoots, wantFallbackRoots: true},
+		"accepts a certificate that a CA added by the runner trusts":                       {conn: WorkerConnectionConfig{RootCAs: toPEM(server.Certificate())}, systemRoots: x509.NewCertPool(), wantFallbackRoots: true},
+		"trusts the public roots when the system roots of the step have only a custom CA":  {conn: WorkerConnectionConfig{}, systemRoots: stepRoots, wantUnknownCAErr: true, wantFallbackRoots: true},
+		"trusts the public roots when the system roots are not available":                  {conn: WorkerConnectionConfig{RootCAs: toPEM(server.Certificate())}, systemRoots: nil, wantFallbackRoots: true},
+		"accepts a certificate that the pinned CA trusts":                                  {conn: WorkerConnectionConfig{PinnedCAs: toPEM(server.Certificate())}, systemRoots: x509.NewCertPool()},
+		"rejects a certificate that only the system roots trust when the runner pins a CA": {conn: WorkerConnectionConfig{PinnedCAs: otherCAPEM}, systemRoots: trustedRoots, wantUnknownCAErr: true},
+		"fails when the CA certificates of the runner have no PEM certificate":             {conn: WorkerConnectionConfig{RootCAs: "not a certificate"}, systemRoots: x509.NewCertPool(), wantConfigErr: "the CA certificates of the runner contain no valid PEM certificate"},
+		"fails when the pinned CA certificates of the runner have no PEM certificate":      {conn: WorkerConnectionConfig{PinnedCAs: "not a certificate"}, systemRoots: trustedRoots, wantConfigErr: "the pinned CA certificates of the runner contain no valid PEM certificate"},
+		"fails when the runner cannot send its pinned CA certificates":                     {conn: WorkerConnectionConfig{CAError: "too large"}, systemRoots: trustedRoots, wantConfigErr: "the runner cannot send its pinned CA certificates: too large"},
 	}
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
 			tlsConfig, err := tt.conn.TLSConfig(tt.systemRoots)
 			if tt.wantConfigErr != "" {
 				require.EqualError(t, err, tt.wantConfigErr)
