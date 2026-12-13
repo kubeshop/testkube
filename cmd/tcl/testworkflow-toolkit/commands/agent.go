@@ -42,6 +42,11 @@ import (
 // agentSubject names the agent step in an error of its definition.
 const agentSubject = "The agent step"
 
+// agentTextPrefix starts each log line with text of the AI Agent. A line of the step has no prefix,
+// so a reader sees which lines the AI Agent wrote, and the AI Agent cannot write a line that looks
+// like a line of the step.
+const agentTextPrefix = "│ "
+
 const (
 	agentPollInterval = 2 * time.Second
 	// agentCallTimeout limits one call, so a connection that hangs counts as a failed call.
@@ -149,7 +154,7 @@ func (s *agentStep) run(ctx context.Context, spec testworkflowsv1.StepAgent) err
 func (s *agentStep) failWithDefaults(schemas map[string]testworkflowsv1.ParameterSchema, err error) error {
 	defaults := agentOutputDefaults(schemas)
 	if writeErr := s.writeOutputs(defaults); writeErr != nil {
-		s.printf("warn: cannot write the default outputs: %s\n", writeErr.Error())
+		s.printf("warn: cannot write the default outputs: %s", writeErr.Error())
 	} else if len(defaults) > 0 {
 		// A default here is not a value from the AI Agent, and a later step acts on it. The
 		// log says so, because the value looks the same as a real one in an expression.
@@ -159,7 +164,7 @@ func (s *agentStep) failWithDefaults(schemas map[string]testworkflowsv1.Paramete
 				names = append(names, name+"="+value)
 			}
 		}
-		s.printf("warn: the step failed (%s), so it uses the defaults of its outputs: %s\n", err.Error(), strings.Join(names, ", "))
+		s.printf("warn: the step failed (%s), so it uses the defaults of its outputs: %s", err.Error(), strings.Join(names, ", "))
 	}
 	return err
 }
@@ -226,7 +231,7 @@ func (s *agentStep) runTurn(ctx context.Context, spec testworkflowsv1.StepAgent)
 		return fmt.Errorf("cannot start the AI Agent %q: %w", spec.Name, err)
 	}
 	turnID := turn.GetId()
-	s.printf("AI Agent %q started. Session: %s\n", spec.Name, plainText(turn.GetSessionId()))
+	s.printf("AI Agent %q started. Session: %s", spec.Name, turn.GetSessionId())
 
 	for {
 		s.printEvents(turn.GetEvents())
@@ -299,31 +304,31 @@ func (s *agentStep) cancel(turnID string) {
 	ctx, cancel := context.WithTimeout(context.Background(), agentCancelTimeout)
 	defer cancel()
 	if _, err := s.client.CancelAgentTurn(ctx, turnID); err != nil {
-		s.printf("warn: cannot cancel the turn of the AI Agent: %s\n", err.Error())
+		s.printf("warn: cannot cancel the turn of the AI Agent: %s", err.Error())
 	}
 }
 
 func (s *agentStep) printEvents(events []*cloud.AgentTurnEvent) {
 	for _, event := range events {
-		text := plainText(event.GetText())
+		text := event.GetText()
 		switch event.GetKind() {
 		case cloud.AgentTurnEventKind_AGENT_TURN_EVENT_KIND_TOOL_CALL:
-			line := "Tool call: " + plainText(event.GetTool())
+			line := "Tool call: " + event.GetTool()
 			if text != "" {
 				line += " " + text
 			}
-			s.printf("%s\n", line)
+			s.printf("%s", line)
 		default:
 			s.printText(text)
 		}
 	}
 }
 
-// printText prints a text of the AI Agent and keeps it, so the step does not print the answer
-// a second time.
+// printText prints a text of the AI Agent with agentTextPrefix on each line, and keeps it, so the
+// step does not print the answer a second time.
 func (s *agentStep) printText(text string) {
 	if text = strings.TrimSpace(text); text != "" {
-		s.printf("%s\n", text)
+		fmt.Fprintln(s.out, agentText(text))
 		s.lastText = text
 	}
 }
@@ -401,13 +406,13 @@ func (s *agentStep) writeFiles(root *os.Root, files []*cloud.AgentTurnFile) erro
 		for _, file := range files {
 			name := filepath.FromSlash(file.GetName())
 			if removeErr := root.Remove(name); removeErr != nil && !errors.Is(removeErr, fs.ErrNotExist) {
-				s.printf("warn: cannot remove the file %q of the AI Agent: %s\n", file.GetName(), removeErr.Error())
+				s.printf("warn: cannot remove the file %q of the AI Agent: %s", file.GetName(), removeErr.Error())
 			}
 		}
 		return err
 	}
 	for _, file := range files {
-		s.printf("File: %s (%s)\n", file.GetName(), byteCount(len(file.GetContent())))
+		s.printf("File: %s (%s)", file.GetName(), byteCount(len(file.GetContent())))
 	}
 	return nil
 }
@@ -467,9 +472,52 @@ func (s *agentStep) toolOutputs() bool {
 	return capabilities.Enabled(s.capabilities, capabilities.CapabilityAgentStepOutputs)
 }
 
+// printf prints one line of the step through stepText, because the arguments can hold text of
+// the AI Agent, such as the arguments of a tool call.
 func (s *agentStep) printf(format string, args ...any) {
-	fmt.Fprintf(s.out, format, args...)
+	fmt.Fprintln(s.out, stepText(fmt.Sprintf(format, args...)))
 }
+
+// agentText puts agentTextPrefix before each line of text of the AI Agent.
+func agentText(text string) string {
+	return agentTextPrefix + removeHidden(agentLineBreaks.Replace(text))
+}
+
+// stepText keeps a line of the step on one line. A line break in text of the AI Agent shows as the
+// two characters \n, so the AI Agent cannot add a line without the prefix.
+func stepText(text string) string {
+	return removeHidden(stepLineBreaks.Replace(text))
+}
+
+var (
+	agentLineBreaks = lineBreakReplacer("\n" + agentTextPrefix)
+	stepLineBreaks  = lineBreakReplacer(`\n`)
+)
+
+// lineBreakReplacer replaces each line break with newline. A carriage return and the Unicode line
+// and paragraph separators also start a line in a log viewer, so they count as a line break.
+func lineBreakReplacer(newline string) *strings.Replacer {
+	return strings.NewReplacer("\r\n", newline, "\r", newline, "\n", newline, "\u2028", newline, "\u2029", newline)
+}
+
+// removeHidden removes each character that agentfiles.IsHidden reports, other than a line break
+// and a tab. Such a character can move the cursor or the text direction, and so hide the prefix
+// of a line. It also removes 0x01, which starts an instruction for the init process.
+func removeHidden(text string) string {
+	return strings.Map(func(r rune) rune {
+		if r != '\n' && r != '\t' && agentfiles.IsHidden(r) {
+			return -1
+		}
+		return r
+	}, text)
+}
+
+// logSafeError keeps the error that ends the step on one line of the log, because the error can
+// hold text of the AI Agent. It keeps the chain of the error, so its stop reason stays.
+type logSafeError struct{ err error }
+
+func (e *logSafeError) Error() string { return stepText(e.err.Error()) }
+func (e *logSafeError) Unwrap() error { return e.err }
 
 // writeStepFile writes a file that the next steps read.
 func writeStepFile(path, content string) error {
@@ -526,7 +574,7 @@ func NewAgentCmd() *cobra.Command {
 				toolkitcommon.Fail(step.failWithDefaults(spec.Outputs, err))
 			}
 			if err := step.run(cmd.Context(), resolved); err != nil {
-				toolkitcommon.Fail(err)
+				toolkitcommon.Fail(&logSafeError{err: err})
 			}
 		},
 	}
