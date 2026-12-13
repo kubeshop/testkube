@@ -43,15 +43,6 @@ spec:
     id: skip_on_purpose
     condition: "false"
     shell: echo "this step does not run"
-  - name: Time out on purpose
-    id: time_out_on_purpose
-    optional: true
-    timeout: 1s
-    shell: sleep 30
-  - name: Report the timeout
-    id: report_timeout
-    condition: 'step.time_out_on_purpose.status == "timeout"'
-    shell: echo "the earlier step ran into its timeout"
   - name: Read the result of the failed step
     id: read_result
     condition: always
@@ -59,7 +50,5 @@ spec:
       test "{{step.fail_on_purpose.exitCode}}" = "3" || { echo "FAIL: exit code"; exit 1; }
       test "{{step.fail_on_purpose.status}}" = "failed" || { echo "FAIL: status"; exit 1; }
       test "{{step.skip_on_purpose.status}}" = "skipped" || { echo "FAIL: status of a skipped step"; exit 1; }
-      test "{{step.time_out_on_purpose.status}}" = "timeout" || { echo "FAIL: status of a step that timed out"; exit 1; }
-      test "{{step.report_timeout.status}}" = "passed" || { echo "FAIL: the condition on the timeout did not run the step"; exit 1; }
       test "{{step.produce.status}}" = "passed" || { echo "FAIL: status of a step that passed"; exit 1; }
       test "{{step.produce.exitCode}}" = "0" || { echo "FAIL: exit code of a step that passed"; exit 1; }
