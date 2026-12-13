@@ -357,44 +357,55 @@ func (s *agentStep) writeAnswer(results *os.Root, turn *cloud.AgentTurn, outputs
 	return s.writeOutputs(values)
 }
 
-// openResults opens the results folder of the step as a root, through a root at the folder of
-// all results. An earlier step can write in that folder, so it can replace the results folder of
-// this step with a symbolic link. The step then refuses the folder, because through the link it
-// would empty and write a folder that a later step runs, such as the repository.
+// openResults opens the results folder of the step as a root. An earlier step can write in the
+// data folder and in the folder of all results, so it can replace either folder with a symbolic
+// link. The step then refuses the folder, because through the link it would empty and write a
+// folder that a later step runs, such as the repository. The data folder is a volume of the pod,
+// so the step trusts it.
 func (s *agentStep) openResults() (*os.Root, error) {
-	base, err := os.OpenRoot(filepath.Dir(s.resultsDir))
+	baseDir := filepath.Dir(s.resultsDir)
+	data, err := os.OpenRoot(filepath.Dir(baseDir))
 	if err != nil {
 		return nil, fmt.Errorf("cannot open the folder of the step results: %w", err)
 	}
-	defer base.Close()
-	id := filepath.Base(s.resultsDir)
-	// The init process makes the folder before the step starts. The step makes it when it does
-	// not exist, so it does not depend on that order.
-	if err := base.Mkdir(id, 0o777); err != nil && !errors.Is(err, fs.ErrExist) {
-		return nil, fmt.Errorf("cannot make the results folder of the step: %w", err)
-	}
-	info, err := base.Lstat(id)
+	defer data.Close()
+	base, err := openFolder(data, filepath.Base(baseDir))
 	if err != nil {
-		return nil, fmt.Errorf("cannot read the results folder of the step: %w", err)
+		return nil, err
+	}
+	defer base.Close()
+	return openFolder(base, filepath.Base(s.resultsDir))
+}
+
+// openFolder opens the folder name in parent as a root, and refuses a symbolic link. The init
+// process makes the folders before the step starts. The step makes a folder when it does not
+// exist, so it does not depend on that order.
+func openFolder(parent *os.Root, name string) (*os.Root, error) {
+	if err := parent.Mkdir(name, 0o777); err != nil && !errors.Is(err, fs.ErrExist) {
+		return nil, fmt.Errorf("cannot make the results folder %q: %w", name, err)
+	}
+	info, err := parent.Lstat(name)
+	if err != nil {
+		return nil, fmt.Errorf("cannot read the results folder %q: %w", name, err)
 	}
 	if !info.IsDir() {
-		return nil, fmt.Errorf("the results folder of the step %q is not a folder, or it is a symbolic link: the step writes no file through it", s.resultsDir)
+		return nil, fmt.Errorf("the results folder %q is not a folder, or it is a symbolic link: the step writes no file through it", name)
 	}
-	results, err := base.OpenRoot(id)
+	root, err := parent.OpenRoot(name)
 	if err != nil {
-		return nil, fmt.Errorf("cannot open the results folder of the step: %w", err)
+		return nil, fmt.Errorf("cannot open the results folder %q: %w", name, err)
 	}
 	// A link can replace the folder after the check, so the step compares the folder that it
 	// opened with the folder that it checked.
-	opened, err := results.Stat(".")
+	opened, err := root.Stat(".")
 	if err == nil && !os.SameFile(info, opened) {
 		err = errors.New("the folder changed while the step opened it")
 	}
 	if err != nil {
-		results.Close()
-		return nil, fmt.Errorf("cannot open the results folder of the step: %w", err)
+		root.Close()
+		return nil, fmt.Errorf("cannot open the results folder %q: %w", name, err)
 	}
-	return results, nil
+	return root, nil
 }
 
 // writeFiles writes the files of the AI Agent to the results folder of the step, where a later

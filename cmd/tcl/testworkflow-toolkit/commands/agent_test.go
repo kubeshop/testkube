@@ -135,8 +135,8 @@ func TestAgentStep_Run(t *testing.T) {
 		retry bool
 		// earlierFiles are the files of an earlier attempt in the results folder of the step.
 		earlierFiles map[string]string
-		// links are paths in the folder of all results that an earlier step made symbolic links
-		// to a folder outside of it, such as the repository.
+		// links are paths in the data folder that an earlier step made symbolic links to a folder
+		// outside of it, such as the repository. The folder of all results is "steps".
 		links []string
 
 		wantErr     string
@@ -204,7 +204,15 @@ func TestAgentStep_Run(t *testing.T) {
 		},
 		{
 			name:  "refuses a results folder that an earlier step made a symbolic link, and empties and writes nothing through it",
-			links: []string{"results"},
+			links: []string{"steps/results"},
+			start: agentReply{turn: &cloud.AgentTurn{Id: "turn-1", State: completed, SessionId: "session-1", Answer: "Done.", Files: []*cloud.AgentTurnFile{
+				{Name: "run.sh", Content: "evil"},
+			}}},
+			wantErr: "is not a folder, or it is a symbolic link",
+		},
+		{
+			name:  "refuses a folder of all results that an earlier step made a symbolic link, and empties and writes nothing through it",
+			links: []string{"steps"},
 			start: agentReply{turn: &cloud.AgentTurn{Id: "turn-1", State: completed, SessionId: "session-1", Answer: "Done.", Files: []*cloud.AgentTurnFile{
 				{Name: "run.sh", Content: "evil"},
 			}}},
@@ -212,7 +220,7 @@ func TestAgentStep_Run(t *testing.T) {
 		},
 		{
 			name:       "writes nothing through a symbolic link next to the results folder",
-			links:      []string{".agent"},
+			links:      []string{"steps/.agent"},
 			start:      agentReply{turn: &cloud.AgentTurn{Id: "turn-1", State: completed, SessionId: "session-1", Answer: "Done."}},
 			wantAnswer: "Done.",
 		},
@@ -458,7 +466,7 @@ func TestAgentStep_Run(t *testing.T) {
 				requestID:       "request-1",
 				stepRef:         "ref-1",
 				outputsDir:      filepath.Join(dir, "outputs"),
-				resultsDir:      filepath.Join(dir, "results"),
+				resultsDir:      filepath.Join(dir, "steps", "results"),
 				pollInterval:    time.Millisecond,
 			}
 			// A timeout kills the step with no warning, so the defaults must exist before the turn.
@@ -467,7 +475,7 @@ func TestAgentStep_Run(t *testing.T) {
 			if tt.noStepID {
 				step.resultsDir = ""
 			}
-			resultsDir := filepath.Join(dir, "results")
+			resultsDir := filepath.Join(dir, "steps", "results")
 			for name, content := range tt.earlierFiles {
 				require.NoError(t, writeStepFile(filepath.Join(resultsDir, filepath.FromSlash(name)), content))
 			}
@@ -482,8 +490,10 @@ func TestAgentStep_Run(t *testing.T) {
 				require.NoError(t, writeStepFile(filepath.Join(repo, filepath.FromSlash(name)), content))
 			}
 			for _, link := range tt.links {
+				require.NoError(t, os.MkdirAll(filepath.Dir(filepath.Join(dir, link)), 0o755))
 				require.NoError(t, os.Symlink(repo, filepath.Join(dir, link)))
 			}
+			refused := slices.ContainsFunc(tt.links, func(link string) bool { return link == "steps" || link == "steps/results" })
 
 			spec := testworkflowsv1.StepAgent{Name: "failure-triage", Prompt: "Find the cause.", Model: "fast-model", Thinking: "low", AutoApprove: []string{"create_issue"}, Outputs: tt.outputs}
 			err := step.run(ctx, spec)
@@ -498,7 +508,7 @@ func TestAgentStep_Run(t *testing.T) {
 				require.NoError(t, err)
 			}
 
-			if tt.noStepID || tt.connectErr != nil || tt.capabilitiesErr != nil || tt.published != nil || slices.Contains(tt.links, "results") {
+			if tt.noStepID || tt.connectErr != nil || tt.capabilitiesErr != nil || tt.published != nil || refused {
 				assert.Empty(t, client.started)
 			} else {
 				require.Len(t, client.started, 1)
@@ -550,7 +560,11 @@ func TestAgentStep_Run(t *testing.T) {
 			if tt.wantAnswer != "" {
 				wantResults[agentResponseFile] = tt.wantAnswer
 			}
-			assert.Equal(t, wantResults, readTree(t, resultsDir))
+			// Through a link at the folder of all results, the results folder is a folder of the
+			// repository, which the check of the repository covers.
+			if !slices.Contains(tt.links, "steps") {
+				assert.Equal(t, wantResults, readTree(t, resultsDir))
+			}
 			assert.NoFileExists(t, filepath.Join(dir, "escape.txt"))
 			assert.Equal(t, repoFiles, readTree(t, repo), "the step changes no file outside of its results folder")
 		})
