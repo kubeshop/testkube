@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	corev1 "k8s.io/api/core/v1"
 
 	testworkflowsv1 "github.com/kubeshop/testkube/api/testworkflows/v1"
 	"github.com/kubeshop/testkube/internal/common"
@@ -149,6 +150,31 @@ func TestProcessArtifacts_StepResults(t *testing.T) {
 				},
 			},
 			wantErr: `step.results in the step "triage" is not clear, because the step runs more than one operation`,
+		},
+		{
+			name: "fails for step.results in the artifacts working directory of a step with run and shell",
+			step: testworkflowsv1.Step{
+				StepMeta: testworkflowsv1.StepMeta{Name: "Triage"},
+				StepOperations: testworkflowsv1.StepOperations{
+					Run:       &testworkflowsv1.StepRun{ContainerConfig: testworkflowsv1.ContainerConfig{Image: "busybox"}},
+					Shell:     "echo {{ step.results }}",
+					Artifacts: artifacts("{{ step.results }}", "*"),
+				},
+			},
+			wantErr: `step.results in the step "triage" is not clear, because the step runs more than one operation`,
+		},
+		{
+			name: "starts a step with run and shell that reads step.results only in the environment that the artifacts inherit",
+			step: testworkflowsv1.Step{
+				StepMeta:     testworkflowsv1.StepMeta{Name: "Triage"},
+				StepDefaults: testworkflowsv1.StepDefaults{Container: &testworkflowsv1.ContainerConfig{Env: []testworkflowsv1.EnvVar{{EnvVar: corev1.EnvVar{Name: "RESULTS", Value: "{{ step.results }}"}}}}},
+				StepOperations: testworkflowsv1.StepOperations{
+					Run:       &testworkflowsv1.StepRun{ContainerConfig: testworkflowsv1.ContainerConfig{Image: "busybox"}},
+					Shell:     "echo {{ step.results }}",
+					Artifacts: artifacts("", "/data/report.xml"),
+				},
+			},
+			wantArgs: []string{"/data/report.xml"},
 		},
 	}
 	for _, tt := range tests {

@@ -20,9 +20,19 @@ import (
 // of the step instead. A stage before the operation, such as delay, content.git or setup, can
 // own the id of the step, so the id of the group is correct only for a step with no operation.
 func childMachines(group stage2.GroupStage, child stage2.Stage, machines []expressions.Machine) []expressions.Machine {
-	helper, ok := child.(stage2.ContainerStage)
-	if !ok || !helper.Helper() || group.Id() == "" {
+	id, ok := helperResultsId(group, child)
+	if !ok {
 		return machines
+	}
+	results := expressions.MustCompile(fmt.Sprintf("step.%s.results", id))
+	return append([]expressions.Machine{expressions.NewMachine().Register("step.results", results)}, machines...)
+}
+
+// helperResultsId returns the id of the stage that runs the operation of the group, when child is
+// a helper stage and the group runs at most one operation.
+func helperResultsId(group stage2.GroupStage, child stage2.Stage) (string, bool) {
+	if !isHelper(group, child) {
+		return "", false
 	}
 	id := group.Id()
 	operations := 0
@@ -32,19 +42,46 @@ func childMachines(group stage2.GroupStage, child stage2.Stage, machines []expre
 			operations++
 		}
 	}
-	if operations > 1 {
-		// Each operation has its own results directory, so step.results has no single value. The
-		// error comes only when an expression of the helper stage reads step.results.
-		err := fmt.Errorf("step.results in the step %q is not clear, because the step runs more than one operation. Use step.<id>.results", group.Id())
-		return append([]expressions.Machine{expressions.NewMachine().RegisterAccessorExt(func(name string) (interface{}, bool, error) {
-			if name == "step.results" {
-				return nil, true, err
-			}
-			return nil, false, nil
-		})}, machines...)
+	return id, operations <= 1
+}
+
+func isHelper(group stage2.GroupStage, child stage2.Stage) bool {
+	helper, ok := child.(stage2.ContainerStage)
+	return ok && helper.Helper() && group.Id() != ""
+}
+
+// checkHelperResults fails when the paths or the working directory of a helper stage read
+// step.results, and the step runs more than one operation. Each operation has its own results
+// directory, so step.results has no single value there. The helper stage also inherits settings
+// of the step, such as its environment, which the operations use. Those keep step.results as it
+// is, so they do not stop the workflow.
+func checkHelperResults(group stage2.GroupStage, child stage2.Stage, actions actiontypes.ActionList) error {
+	if _, ok := helperResultsId(group, child); ok || !isHelper(group, child) {
+		return nil
 	}
-	results := expressions.MustCompile(fmt.Sprintf("step.%s.results", id))
-	return append([]expressions.Machine{expressions.NewMachine().Register("step.results", results)}, machines...)
+	for _, action := range actions {
+		if action.Container == nil || action.Container.Ref != child.Ref() {
+			continue
+		}
+		config := action.Container.Config
+		var values []string
+		if config.Args != nil {
+			values = append(values, *config.Args...)
+		}
+		if config.WorkingDir != nil {
+			values = append(values, *config.WorkingDir)
+		}
+		for _, value := range values {
+			expr, err := expressions.CompileTemplate(value)
+			if err != nil {
+				return err
+			}
+			if _, ok := expr.Accessors()["step.results"]; ok {
+				return fmt.Errorf("step.results in the step %q is not clear, because the step runs more than one operation. Use step.<id>.results", group.Id())
+			}
+		}
+	}
+	return nil
 }
 
 func process(currentStatus string, parents []string, stage stage2.Stage, parentCondition string, inheritedPure *bool, machines ...expressions.Machine) (actions actiontypes.ActionList, err error) {
@@ -147,6 +184,9 @@ func process(currentStatus string, parents []string, stage stage2.Stage, parentC
 		refs := make([]string, 0)
 		for _, ch := range group.Children() {
 			sub, err := process(currentStatus, parents, ch, group.Condition(), inheritedPure, childMachines(group, ch, machines)...)
+			if err == nil {
+				err = checkHelperResults(group, ch, sub)
+			}
 			if err != nil {
 				return nil, errors.Wrap(err, "processing group children")
 			}

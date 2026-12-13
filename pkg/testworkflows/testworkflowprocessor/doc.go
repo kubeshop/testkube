@@ -29,7 +29,8 @@
 // `execute`, `agent` or `parallel`). A stage before the operation, from `delay`, `content` or
 // `setup`, can own the id of the step, so the id of the step is not always the directory that the
 // operation writes. A step with no operation uses its own id. A step with more than one operation
-// has no single directory, so `step.results` in its helper stage fails the processing. A step that
+// has no single directory, so `step.results` in the paths or the working directory of its helper
+// stage fails the processing. A step that
 // has only `artifacts` is the stage that uploads, so it is not a helper and `step.results` keeps
 // its meaning.
 package testworkflowprocessor
