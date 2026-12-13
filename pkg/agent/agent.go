@@ -145,11 +145,11 @@ func (ag *Agent) runWithReconnect(ctx context.Context, name string, fn func(cont
 			"name", name)
 
 		err := fn(ctx)
-		switch {
-		case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
-			// After context cancellation exit the loop.
-			return err
-		case err != nil:
+		// A loop can end with nil or with a gRPC status after a cancel, so the context decides.
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err != nil {
 			ag.logger.Errorw("error running agent connection",
 				"name", name,
 				"error", err)
@@ -159,7 +159,11 @@ func (ag *Agent) runWithReconnect(ctx context.Context, name string, fn func(cont
 			"name", name,
 			"delay", reconnectionLoopDelay)
 
-		time.Sleep(reconnectionLoopDelay)
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(reconnectionLoopDelay):
+		}
 	}
 }
 

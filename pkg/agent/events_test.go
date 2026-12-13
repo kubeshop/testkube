@@ -40,6 +40,8 @@ func (s *recordingSendStream) CloseAndRecv() (*emptypb.Empty, error) {
 	return &emptypb.Empty{}, nil
 }
 
+// The loop is exercised directly: RunHealthcheck only adds runWithReconnect, whose reconnection
+// delay would hold the test for seconds after cancellation.
 func TestEventLoop_SendsHealthChecksWithoutEvents(t *testing.T) {
 	client := &sendOnlyClient{sent: make(chan *cloud.WebsocketData, 10)}
 	ag, err := NewAgent(zap.NewNop().Sugar(), nil, client, "cluster", "cluster", &config.ProContext{}, "", nil)
@@ -63,14 +65,14 @@ func TestEventLoop_SendsHealthChecksWithoutEvents(t *testing.T) {
 	cancel()
 	select {
 	case err := <-done:
-		assert.ErrorIs(t, err, context.Canceled)
+		assert.NoError(t, err)
 	case <-time.After(5 * time.Second):
 		t.Fatal("health check loop did not stop on cancellation")
 	}
 }
 
 // cancelOnSendClient cancels the context of the loop inside Send, so the cancel always comes while
-// a send is in flight, the case that the timing of a busy machine only hits sometimes.
+// a health check is in flight, the case that the timing of a busy machine only hits sometimes.
 type cancelOnSendClient struct {
 	cloud.TestKubeCloudAPIClient
 	cancel context.CancelFunc
@@ -90,24 +92,12 @@ func (s *cancelOnSendStream) Send(_ *cloud.WebsocketData) error {
 	return context.Canceled
 }
 
-func TestEventLoop_ReturnsCancelErrorWhenCancelledDuringSend(t *testing.T) {
+func TestEventLoop_StopsWithoutErrorWhenCancelledDuringSend(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	ag, err := NewAgent(zap.NewNop().Sugar(), nil, &cancelOnSendClient{cancel: cancel}, "cluster", "cluster", &config.ProContext{}, "", nil)
 	require.NoError(t, err)
 	ag.healthInterval = time.Millisecond
 
-	assert.ErrorIs(t, ag.runEventLoop(ctx), context.Canceled)
-}
-
-// cancelOnOpenClient cancels the context of the loop when the loop opens the stream, so the loop
-// sees the cancel in its select and not in a send.
-type cancelOnOpenClient struct {
-	cloud.TestKubeCloudAPIClient
-	cancel context.CancelFunc
-}
-
-func (c *cancelOnOpenClient) Send(_ context.Context, _ ...grpc.CallOption) (cloud.TestKubeCloudAPI_SendClient, error) {
-	c.cancel()
-	return &recordingSendStream{sent: make(chan *cloud.WebsocketData, 1)}, nil
+	assert.NoError(t, ag.runEventLoop(ctx))
 }

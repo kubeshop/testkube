@@ -91,16 +91,14 @@ func (ag *Agent) runEventLoop(ctx context.Context) error {
 	for {
 		select {
 		case <-ctx.Done():
-			// Return the cancel error, not nil: runWithReconnect stops only on a cancel error.
-			// On nil it logs a reconnect and waits before it sees the cancel.
-			return ctx.Err()
+			return nil
 		case <-ticker.C:
 			msg := &cloud.WebsocketData{Opcode: cloud.Opcode_HEALTH_CHECK, Body: nil}
 
 			err = ag.sendEvent(ctx, stream, msg)
 			if ctx.Err() != nil {
-				// A cancel while a send runs is a normal stop, as ctx.Done is, so it ends with the same error.
-				return ctx.Err()
+				// A cancel while a send runs is a normal stop, as ctx.Done is.
+				return nil
 			}
 			if err != nil {
 				ag.logger.Errorf("websocket stream send healthcheck: %w", err)
@@ -117,7 +115,7 @@ func (ag *Agent) runEventLoop(ctx context.Context) error {
 			msg := &cloud.WebsocketData{Opcode: cloud.Opcode_TEXT_FRAME, Body: b}
 			err = ag.sendEvent(ctx, stream, msg)
 			if ctx.Err() != nil {
-				return ctx.Err()
+				return nil
 			}
 			if err != nil {
 				ag.logger.Errorf("websocket stream send: %w", err)
