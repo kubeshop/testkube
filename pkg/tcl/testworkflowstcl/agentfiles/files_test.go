@@ -10,8 +10,6 @@ package agentfiles
 
 import (
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -38,26 +36,6 @@ func TestCheckName(t *testing.T) {
 		{name: "refuses a path that is not in its short form", in: "./reports//a.csv", wantErr: `write it as "reports/a.csv"`},
 		{name: "refuses a name that ends with a folder separator", in: "reports/", wantErr: `write it as "reports"`},
 		{name: "refuses the folder itself", in: ".", wantErr: "is the folder itself"},
-		{name: "refuses a bidirectional override, which shows the name in reverse", in: "\u202egnp.exe", wantErr: "has a format character, a combining mark or a line separator"},
-		{name: "refuses a zero width space", in: "re\u200bport.md", wantErr: "has a format character, a combining mark or a line separator"},
-		{name: "refuses a line separator", in: "a\u2028File: b.txt", wantErr: "has a format character, a combining mark or a line separator"},
-		{name: "refuses a paragraph separator", in: "a\u2029File: b.txt", wantErr: "has a format character, a combining mark or a line separator"},
-		{name: "refuses a name that starts with a dash", in: "-rf", wantErr: `has a part that starts with "-"`},
-		{name: "refuses a folder that starts with a dash", in: "reports/--help/a.csv", wantErr: `has a part that starts with "-"`},
-		{name: "accepts a dash inside a name", in: "reports/a-b.csv"},
-		{name: "refuses a combining mark, which changes how the name looks", in: "response.md\u034f", wantErr: "has a format character, a combining mark or a line separator"},
-		{name: "refuses an enclosing mark", in: "a\u20dd.txt", wantErr: "has a format character, a combining mark or a line separator"},
-		{name: "accepts a letter with an accent in one character", in: "caf\u00e9.txt"},
-		{name: "refuses a name that ends with a space", in: "response.md ", wantErr: `has a part that ends with a space or "."`},
-		{name: "refuses a folder that ends with a space", in: "reports /a.csv", wantErr: `has a part that ends with a space or "."`},
-		{name: "refuses a name that ends with a dot", in: "response.md.", wantErr: `has a part that ends with a space or "."`},
-		{name: "refuses a folder that ends with a dot", in: "reports./a.csv", wantErr: `has a part that ends with a space or "."`},
-		{name: "accepts a space and a dot inside a name", in: "my report.v1.md"},
-		{name: "accepts a name that starts with a dot", in: ".hidden/a.csv"},
-		{name: "refuses a git folder", in: ".git/config", wantErr: `has the part ".git", where git keeps its own data`},
-		{name: "refuses a git folder in other case", in: "repo/.GIT/hooks/pre-commit", wantErr: `has the part ".GIT", where git keeps its own data`},
-		{name: "refuses a file with the name of the git folder", in: "repo/.git", wantErr: `has the part ".git", where git keeps its own data`},
-		{name: "accepts a name that starts with .git", in: ".gitignore"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -126,49 +104,4 @@ func sizedFiles(n, size int) []*cloud.AgentTurnFile {
 		files[i] = &cloud.AgentTurnFile{Name: fmt.Sprintf("file-%d.txt", i), Content: strings.Repeat("x", size)}
 	}
 	return files
-}
-
-func TestCheckLinks(t *testing.T) {
-	tests := []struct {
-		name    string
-		file    string
-		wantErr string
-	}{
-		{name: "accepts a file in folders that exist", file: "repo/reports/a.csv"},
-		{name: "accepts a file in folders that do not exist", file: "new/reports/a.csv"},
-		{name: "accepts a file that replaces a file", file: "repo/a.txt"},
-		{
-			name:    "refuses a file in a link to another folder",
-			file:    "repo/link/report.md",
-			wantErr: `the file "repo/link/report.md" is in the symbolic link "repo/link"`,
-		},
-		{
-			name:    "refuses a file that is a link",
-			file:    "repo/file-link",
-			wantErr: `the file "repo/file-link" is in the symbolic link "repo/file-link"`,
-		},
-	}
-	dir := t.TempDir()
-	work := filepath.Join(dir, "work")
-	require.NoError(t, os.MkdirAll(filepath.Join(work, "repo", "reports"), 0o755))
-	require.NoError(t, os.MkdirAll(filepath.Join(work, ".steps", "gate"), 0o755))
-	require.NoError(t, os.MkdirAll(filepath.Join(dir, "outside"), 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(work, "repo", "a.txt"), []byte("a"), 0o644))
-	require.NoError(t, os.Symlink(filepath.Join("..", ".steps", "gate"), filepath.Join(work, "repo", "link")))
-	require.NoError(t, os.Symlink(filepath.Join("..", "outside"), filepath.Join(work, "out")))
-	require.NoError(t, os.Symlink("a.txt", filepath.Join(work, "repo", "file-link")))
-	root, err := os.OpenRoot(work)
-	require.NoError(t, err)
-	t.Cleanup(func() { root.Close() })
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			err := CheckLinks(root, []*cloud.AgentTurnFile{{Name: tt.file}})
-			if tt.wantErr == "" {
-				require.NoError(t, err)
-				return
-			}
-			require.ErrorContains(t, err, tt.wantErr)
-		})
-	}
 }

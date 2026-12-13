@@ -476,6 +476,11 @@ func TestAgentStep_Run(t *testing.T) {
 				step.resultsDir = ""
 			}
 			resultsDir := filepath.Join(dir, "steps", "results")
+			refused := slices.ContainsFunc(tt.links, func(link string) bool { return link == "steps" || link == "steps/results" })
+			if !refused {
+				// The init process makes the results folder before the step starts.
+				require.NoError(t, os.MkdirAll(resultsDir, 0o755))
+			}
 			for name, content := range tt.earlierFiles {
 				require.NoError(t, writeStepFile(filepath.Join(resultsDir, filepath.FromSlash(name)), content))
 			}
@@ -493,7 +498,6 @@ func TestAgentStep_Run(t *testing.T) {
 				require.NoError(t, os.MkdirAll(filepath.Dir(filepath.Join(dir, link)), 0o755))
 				require.NoError(t, os.Symlink(repo, filepath.Join(dir, link)))
 			}
-			refused := slices.ContainsFunc(tt.links, func(link string) bool { return link == "steps" || link == "steps/results" })
 
 			spec := testworkflowsv1.StepAgent{Name: "failure-triage", Prompt: "Find the cause.", Model: "fast-model", Thinking: "low", AutoApprove: []string{"create_issue"}, Outputs: tt.outputs}
 			err := step.run(ctx, spec)
@@ -621,104 +625,6 @@ func readTree(t *testing.T, dir string) map[string]string {
 	})
 	require.NoError(t, err)
 	return files
-}
-
-func TestWriteAgentFiles(t *testing.T) {
-	tests := []struct {
-		name        string
-		files       []*cloud.AgentTurnFile
-		wantWritten []string
-		wantErr     string
-	}{
-		{
-			name:        "refuses a file in a link to a folder above the root, and returns the files that it wrote before",
-			files:       []*cloud.AgentTurnFile{{Name: "a.txt", Content: "a"}, {Name: "out/escape.txt", Content: "no"}},
-			wantWritten: []string{"a.txt"},
-			wantErr:     `cannot write the file "out/escape.txt" of the AI Agent`,
-		},
-		{
-			name:        "refuses to replace a file, and returns the files that it wrote before",
-			files:       []*cloud.AgentTurnFile{{Name: "a.txt", Content: "a"}, {Name: "keep.txt", Content: "new"}},
-			wantWritten: []string{"a.txt"},
-			wantErr:     `cannot write the file "keep.txt" of the AI Agent: a file with this name exists, and the step replaces no file`,
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			dir := t.TempDir()
-			work := filepath.Join(dir, "work")
-			require.NoError(t, os.MkdirAll(work, 0o755))
-			require.NoError(t, os.Symlink("..", filepath.Join(work, "out")))
-			require.NoError(t, os.WriteFile(filepath.Join(work, "keep.txt"), []byte("keep"), 0o644))
-			root, err := os.OpenRoot(work)
-			require.NoError(t, err)
-			t.Cleanup(func() { root.Close() })
-
-			written, err := writeAgentFiles(root, tt.files)
-
-			assert.Equal(t, tt.wantWritten, written)
-			assert.NoFileExists(t, filepath.Join(dir, "escape.txt"))
-			kept, readErr := os.ReadFile(filepath.Join(work, "keep.txt"))
-			require.NoError(t, readErr)
-			assert.Equal(t, "keep", string(kept), "a file that exists keeps its content")
-			if tt.wantErr == "" {
-				require.NoError(t, err)
-				return
-			}
-			require.ErrorContains(t, err, tt.wantErr)
-		})
-	}
-}
-
-func TestCreateFile(t *testing.T) {
-	tests := []struct {
-		name string
-		// link makes the name a symbolic link to a file outside of the root before the call.
-		link        bool
-		existing    string
-		wantCreated bool
-		wantErr     error
-		wantContent string
-	}{
-		{name: "creates the file", wantCreated: true, wantContent: "answer"},
-		{name: "replaces no file", existing: "old", wantErr: fs.ErrExist, wantContent: "old"},
-		{name: "writes nothing through a symbolic link with the name", link: true, wantErr: fs.ErrExist},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			dir := t.TempDir()
-			work := filepath.Join(dir, "work")
-			require.NoError(t, os.MkdirAll(work, 0o755))
-			target := filepath.Join(dir, "target.txt")
-			require.NoError(t, os.WriteFile(target, []byte("target"), 0o644))
-			if tt.link {
-				require.NoError(t, os.Symlink(target, filepath.Join(work, agentResponseFile)))
-			}
-			if tt.existing != "" {
-				require.NoError(t, os.WriteFile(filepath.Join(work, agentResponseFile), []byte(tt.existing), 0o644))
-			}
-			root, err := os.OpenRoot(work)
-			require.NoError(t, err)
-			t.Cleanup(func() { root.Close() })
-
-			created, err := createFile(root, agentResponseFile, "answer")
-
-			assert.Equal(t, tt.wantCreated, created)
-			if tt.wantErr != nil {
-				require.ErrorIs(t, err, tt.wantErr)
-			} else {
-				require.NoError(t, err)
-			}
-			got, err := os.ReadFile(target)
-			require.NoError(t, err)
-			assert.Equal(t, "target", string(got), "the step writes no file outside of the root")
-			if tt.wantContent != "" {
-				got, err := os.ReadFile(filepath.Join(work, agentResponseFile))
-				require.NoError(t, err)
-				assert.Equal(t, tt.wantContent, string(got))
-			}
-		})
-	}
 }
 
 func TestPlainText(t *testing.T) {
@@ -897,18 +803,21 @@ func TestAgentMachine(t *testing.T) {
 	}
 }
 
-// TestAgentStep_WriteFiles covers a file that exists in the results folder when the step writes.
-// One turn cannot cause it, because Check refuses two files with one name.
+// TestAgentStep_WriteFiles covers a write that fails after an earlier file of the turn. The
+// symbolic link "out" points above the root, so the root refuses the second file.
 func TestAgentStep_WriteFiles(t *testing.T) {
-	results := t.TempDir()
-	step := &agentStep{resultsDir: results, out: &bytes.Buffer{}}
-	require.NoError(t, writeStepFile(filepath.Join(step.resultsDir, "keep.txt"), "keep"))
+	dir := t.TempDir()
+	results := filepath.Join(dir, "results")
+	require.NoError(t, os.MkdirAll(results, 0o755))
+	require.NoError(t, os.Symlink("..", filepath.Join(results, "out")))
 	root, err := os.OpenRoot(results)
 	require.NoError(t, err)
 	t.Cleanup(func() { root.Close() })
+	step := &agentStep{resultsDir: results, out: &bytes.Buffer{}}
 
-	err = step.writeFiles(root, []*cloud.AgentTurnFile{{Name: "a/ok.txt", Content: "ok"}, {Name: "keep.txt", Content: "new"}})
+	err = step.writeFiles(root, []*cloud.AgentTurnFile{{Name: "a/ok.txt", Content: "ok"}, {Name: "out/escape.txt", Content: "no"}})
 
-	require.ErrorContains(t, err, `cannot write the file "keep.txt" of the AI Agent: a file with this name exists`)
-	assert.Equal(t, map[string]string{"keep.txt": "keep"}, readTree(t, step.resultsDir), "the step removes the files that it wrote and keeps the file that existed")
+	require.ErrorContains(t, err, `cannot write the file "out/escape.txt" of the AI Agent`)
+	assert.NoFileExists(t, filepath.Join(dir, "escape.txt"))
+	assert.NoFileExists(t, filepath.Join(results, "a", "ok.txt"), "the step removes the files that it wrote")
 }

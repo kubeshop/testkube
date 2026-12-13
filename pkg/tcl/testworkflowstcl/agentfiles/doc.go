@@ -11,7 +11,5 @@
 //
 // The control plane applies them when the AI Agent writes a file, so the AI Agent gets the error
 // and can correct the file in the same turn. The toolkit applies them again before it writes the
-// files to the results folder of the step, because it trusts no other check. The toolkit also
-// refuses a file whose path goes through a symbolic link (CheckLinks), because a link can take
-// the file out of that folder.
+// files to the results folder of the step, because it trusts no other check.
 package agentfiles

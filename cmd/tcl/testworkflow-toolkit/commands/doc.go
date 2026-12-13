@@ -46,11 +46,10 @@
 //   - A retry of the step uses the same results folder, and the init process clears only the
 //     step outputs. So the command empties the results folder before it starts a turn, and a
 //     later step never reads the answer or the files of an earlier attempt.
-//   - An earlier step can write in the folder of all step results, so it can replace the results
-//     folder of this step with a symbolic link, for example to the repository. The command opens
-//     the results folder through a root at the folder of all results, and fails when the folder
-//     is a symbolic link or not a folder. It removes and writes each file through that root, and
-//     it creates each file with O_EXCL, so it follows no link at the name of a file.
+//   - An earlier step can write in the folder of all step results, so it can replace that folder
+//     or the results folder of this step with a symbolic link, for example to the repository.
+//     The command fails when either one is a symbolic link or not a folder. It removes and writes
+//     each file through a root at the results folder, so no write leaves that folder.
 //   - agent_outputs.go gives the outputs that the step declares under `outputs`. Each one has
 //     the schema of a config parameter. The command adds a contract to the prompt: the answer
 //     ends with a fenced block with the language testkube-outputs that holds one JSON object.
@@ -93,14 +92,10 @@
 //     that an attacker can control, so it writes only to this folder: it cannot change a file of
 //     the repository or of an earlier step, which a later step can run.
 //   - The command checks all files with pkg/tcl/testworkflowstcl/agentfiles before it writes
-//     one. A name that is not a relative path in the folder, a name with a format character, a
-//     combining mark or a line separator, a name with a part that starts with "-", ends with a
-//     space or ".", or is ".git", a name in a folder with the name of the answer file, a path
-//     through a symbolic link, or a breach of a limit, fails the step, and the step then writes
-//     no file. The command
-//     creates each file and replaces none. When a write fails, the command removes the files
-//     that it wrote, so a failed step leaves no part of the files. The command prints the name
-//     and the size of each file.
+//     one. A name that is not a relative path in the folder, a name in a folder with the name of
+//     the answer file, or a breach of a limit, fails the step, and the step then writes no file.
+//     When a write fails, the command removes the files of the turn, so a failed step leaves no
+//     part of the files. The command prints the name and the size of each file.
 //   - The processor gives an ID to each step, so each agent step has a results directory. When
 //     the step has no results directory, the command fails before it starts a turn.
 //   - The ID goes to the first stage of a step only, and the init process collects the outputs
