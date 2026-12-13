@@ -42,9 +42,10 @@ func CheckName(name string) error {
 	if len(name) > MaxNameBytes {
 		return fmt.Errorf("the file name has %d bytes, and the maximum is %d: use a shorter name", len(name), MaxNameBytes)
 	}
-	// A control character can start a new line in the step log, where the step prints the name.
-	if strings.ContainsFunc(name, unicode.IsControl) {
-		return fmt.Errorf("the file name %q has a control character: use only printable characters", name)
+	// The step prints the name in its log. A combining mark also makes the name in the log look
+	// different from the file.
+	if strings.ContainsFunc(name, func(r rune) bool { return IsHidden(r) || unicode.In(r, unicode.Mn, unicode.Me) }) {
+		return fmt.Errorf("the file name %q has a control or format character, a combining mark or a line separator: use only printable characters", name)
 	}
 	if strings.Contains(name, `\`) {
 		return fmt.Errorf(`the file name %q has a "\": use "/" between the folders`, name)
@@ -65,6 +66,24 @@ func CheckName(name string) error {
 	// name in other case as the same file.
 	if first, _, _ := strings.Cut(name, "/"); strings.EqualFold(first, constants.StepAgentResponseName) {
 		return fmt.Errorf("the file name %q is kept for the answer of the AI Agent, which the step writes to %s: give the file a different name", name, constants.StepAgentResponseName)
+	}
+	for element := range strings.SplitSeq(name, "/") {
+		// A later step can give the name to a command, which reads a part that starts with "-" as
+		// an option.
+		if strings.HasPrefix(element, "-") {
+			return fmt.Errorf(`the file name %q has a part that starts with "-", which a command reads as an option: start the part with another character`, name)
+		}
+		// A space at the end does not show in the log or in the artifact list, so the name looks
+		// like another file. Windows removes a space or a dot at the end of a name, so the
+		// artifacts of the step can replace another file when a person downloads them there.
+		if strings.HasSuffix(element, " ") || strings.HasSuffix(element, ".") {
+			return fmt.Errorf(`the file name %q has a part that ends with a space or ".": end the part with another character`, name)
+		}
+		// Git reads its own data from .git. macOS and Windows file systems ignore the case of a
+		// name, so ".GIT" is the same folder there.
+		if strings.EqualFold(element, ".git") {
+			return fmt.Errorf(`the file name %q has the part %q, where git keeps its own data: write the file in another folder`, name, element)
+		}
 	}
 	return nil
 }

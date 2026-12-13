@@ -100,8 +100,11 @@
 //     that an attacker can control, so it writes only to this folder: it cannot change a file of
 //     the repository or of an earlier step, which a later step can run.
 //   - The command checks all files with pkg/tcl/testworkflowstcl/agentfiles before it writes
-//     one. A name that is not a relative path in the folder, a name whose first part is the name
-//     of the answer file, or a breach of a limit, fails the step, and the step then writes no file.
+//     one. A name fails the step when it is not a relative path in the folder, or when it has a
+//     control or format character, a combining mark or a line separator. A name also fails when
+//     a part starts with "-", ends with a space or ".", or is ".git", or when its first part is
+//     the name of the answer file. A breach of a limit also fails the step. The step then writes
+//     no file.
 //     When a write fails, the command removes the files of the turn, so a failed step leaves no
 //     part of the files. The command prints the name and the size of each file.
 //   - The processor gives an ID to each step, so each agent step has a results directory. When
