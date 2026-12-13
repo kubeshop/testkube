@@ -4,8 +4,10 @@ metadata:
   name: write-read-100mb
   labels:
     core-tests: write-read
+    area: engine
   annotations:
     testkube.io/description: "100 MB file write/read test"
+    testkube.io/cost: light
 description: "Write 100 MB, read (redirected to /dev/null)"
 spec:
   container:
