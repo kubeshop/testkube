@@ -26,8 +26,6 @@
 package executiondata
 
 import (
-	"sort"
-
 	"github.com/kubeshop/testkube/pkg/api/v1/testkube"
 )
 
@@ -181,63 +179,57 @@ func FromExecution(execution *testkube.TestWorkflowExecution) Execution {
 	if execution.Result != nil && execution.Result.Status != nil {
 		result.Status = string(*execution.Result.Status)
 	}
-	result.ErrorMessage, result.StepErrors = ErrorsOf(execution)
-	result.StepAttempts = AttemptsOf(execution)
-	result.ErrorReason, result.StepReasons = ReasonsOf(execution)
-	result.SetStatusDetails(execution)
+	result.SetFailureDetails(execution)
 	return result
 }
 
-// SetStatusDetails copies the codes of the status details of the execution into the record. Every
-// caller that builds a record from a finished execution needs it, because a workflow reads the codes
-// of a child through the record and not through the stored execution.
+// SetFailureDetails copies the error messages, the reason codes, the step attempts, and the codes of
+// the status details of the execution into the record. Every caller that builds a record from a
+// finished execution needs it, because a workflow reads these values of a child through the record and
+// not through the stored execution.
 //
-// The message and the user of the object stay out of the record. A workflow asserts the codes, and
-// the words are already available through ErrorMessage and StepErrors.
-func (e *Execution) SetStatusDetails(execution *testkube.TestWorkflowExecution) {
-	if execution == nil || execution.Result == nil || execution.Result.StatusDetails == nil {
+// The step maps use the key that stepKeys gives each step. The message and the user of the status
+// details stay out of the record. A workflow asserts the codes, and the words are already available
+// through ErrorMessage and StepErrors.
+func (e *Execution) SetFailureDetails(execution *testkube.TestWorkflowExecution) {
+	e.ErrorMessage, e.ErrorReason = "", ""
+	e.StepErrors, e.StepReasons, e.StepAttempts = nil, nil, nil
+	if execution == nil || execution.Result == nil {
 		return
 	}
-	e.StatusType = execution.Result.StatusDetails.Type_
-	e.StatusReason = execution.Result.StatusDetails.Reason
-	if step := execution.Result.StatusDetails.Step; step != "" {
-		e.StatusStep = stepKey(execution, step)
+	if init := execution.Result.Initialization; init != nil {
+		e.ErrorMessage, e.ErrorReason = init.ErrorMessage, init.ErrorReason
+	}
+	keys := stepKeys(execution)
+	e.StepErrors = byStepKey(execution, keys, func(step testkube.TestWorkflowStepResult) string { return step.ErrorMessage })
+	e.StepReasons = byStepKey(execution, keys, func(step testkube.TestWorkflowStepResult) string { return step.ErrorReason })
+	e.StepAttempts = byStepKey(execution, keys, func(step testkube.TestWorkflowStepResult) int64 { return int64(step.Attempts) })
+
+	details := execution.Result.StatusDetails
+	if details == nil {
+		return
+	}
+	e.StatusType = details.Type_
+	e.StatusReason = details.Reason
+	if details.Step != "" {
+		e.StatusStep = details.Step
+		for _, step := range keys {
+			if step.ref == details.Step {
+				e.StatusStep = step.key
+				break
+			}
+		}
 	}
 }
 
-// ErrorsOf collects the message of the initialization step and the messages of the
-// steps, so a workflow can assert why another execution failed.
-func ErrorsOf(execution *testkube.TestWorkflowExecution) (string, map[string]string) {
-	return stepStrings(execution, func(step testkube.TestWorkflowStepResult) string { return step.ErrorMessage })
-}
-
-// ReasonsOf collects the reason code of the initialization step and the reason codes of the
-// steps, so a workflow can assert the cause of a failure without the words of a message.
-func ReasonsOf(execution *testkube.TestWorkflowExecution) (string, map[string]string) {
-	return stepStrings(execution, func(step testkube.TestWorkflowStepResult) string { return step.ErrorReason })
-}
-
-// stepStrings returns the field of the initialization step and the same field of the steps, keyed as
-// byStepKey keys them. It returns a nil map when no step holds a value.
-func stepStrings(execution *testkube.TestWorkflowExecution, field func(step testkube.TestWorkflowStepResult) string) (string, map[string]string) {
-	if execution == nil || execution.Result == nil {
-		return "", nil
-	}
-	initialization := ""
-	if execution.Result.Initialization != nil {
-		initialization = field(*execution.Result.Initialization)
-	}
-	return initialization, byStepKey(execution, field)
-}
-
-// byStepKey returns the field of every step that holds a value, keyed by the key that stepKeys gives
-// the step, and nil when no step holds one. A group and the stage that runs its operation share a key.
-// The stage comes after the group in the order of stepKeys, so the value of the stage wins. This is the
-// order that the classifier uses to find the cause step.
-func byStepKey[T comparable](execution *testkube.TestWorkflowExecution, field func(step testkube.TestWorkflowStepResult) T) map[string]T {
+// byStepKey returns the field of every step that holds a value, keyed by the key of the step, and nil
+// when no step holds one. A group and the stage that runs its operation share a key. The stage comes
+// after the group in the order of keys, so the value of the stage wins. This is the order that the
+// classifier uses to find the cause step.
+func byStepKey[T comparable](execution *testkube.TestWorkflowExecution, keys []keyedStep, field func(step testkube.TestWorkflowStepResult) T) map[string]T {
 	var zero T
 	var values map[string]T
-	for _, step := range stepKeys(execution) {
+	for _, step := range keys {
 		value := field(execution.Result.Steps[step.ref])
 		if value == zero {
 			continue
@@ -257,68 +249,33 @@ type keyedStep struct {
 }
 
 // stepKeys returns the key of each step: first the steps of the signature in their order, then the
-// other steps of the result in the order of their refs. A fixed order makes the record the same for
-// each read. The key is the id of the step, because the ref is random and the id comes from the
-// workflow. A step without an id keeps its ref.
+// other steps of the result. The key is the id of the step, because the ref is random and the id comes
+// from the workflow. A step without an id keeps its ref.
 //
 // The processor gives the id of a step to the stage that runs its operation, so that stage shares the
-// key of its group. A stage that repeats any other id keeps its ref, so its value does not replace the
-// value of an unrelated step.
+// key of its group.
 func stepKeys(execution *testkube.TestWorkflowExecution) []keyedStep {
 	var steps []keyedStep
 	inSignature := make(map[string]bool)
-	used := make(map[string]bool)
-	var walk func(sig testkube.TestWorkflowSignature, groupKey string)
-	walk = func(sig testkube.TestWorkflowSignature, groupKey string) {
-		key := sig.Ref
-		if sig.Id != "" && (sig.Id == groupKey || !used[sig.Id]) {
-			key = sig.Id
-			used[key] = true
-		}
-		steps = append(steps, keyedStep{ref: sig.Ref, key: key})
-		inSignature[sig.Ref] = true
-		childGroupKey := ""
-		if key == sig.Id {
-			childGroupKey = key
-		}
-		for _, child := range sig.Children {
-			walk(child, childGroupKey)
+	var walk func(sigs []testkube.TestWorkflowSignature)
+	walk = func(sigs []testkube.TestWorkflowSignature) {
+		for _, sig := range sigs {
+			key := sig.Ref
+			if sig.Id != "" {
+				key = sig.Id
+			}
+			steps = append(steps, keyedStep{ref: sig.Ref, key: key})
+			inSignature[sig.Ref] = true
+			walk(sig.Children)
 		}
 	}
-	for _, sig := range execution.Signature {
-		walk(sig, "")
-	}
-	var others []string
+	walk(execution.Signature)
 	for ref := range execution.Result.Steps {
 		if !inSignature[ref] {
-			others = append(others, ref)
+			steps = append(steps, keyedStep{ref: ref, key: ref})
 		}
-	}
-	sort.Strings(others)
-	for _, ref := range others {
-		steps = append(steps, keyedStep{ref: ref, key: ref})
 	}
 	return steps
-}
-
-// stepKey returns the key of the step ref, and the ref when the result does not hold the step.
-func stepKey(execution *testkube.TestWorkflowExecution, ref string) string {
-	for _, step := range stepKeys(execution) {
-		if step.ref == ref {
-			return step.key
-		}
-	}
-	return ref
-}
-
-// AttemptsOf collects the number of attempts of each step, so a workflow can assert
-// how many times another execution ran a step. It skips the steps without a number,
-// because the init process sent no execution result for them.
-func AttemptsOf(execution *testkube.TestWorkflowExecution) map[string]int64 {
-	if execution == nil || execution.Result == nil {
-		return nil
-	}
-	return byStepKey(execution, func(step testkube.TestWorkflowStepResult) int64 { return int64(step.Attempts) })
 }
 
 // OutputsOf collects the values an execution published through its steps.
