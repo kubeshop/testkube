@@ -233,3 +233,35 @@ spec:
       - name: special-cases-30s
       - name: special-cases-30s
       - name: special-cases-30s
+---
+apiVersion: testworkflows.testkube.io/v1
+kind: TestWorkflow
+metadata:
+  name: special-cases-execution-retry-recovers
+  labels:
+    core-tests: special-cases
+  annotations:
+    testkube.io/description: "Execution retry: the first attempt fails, the second passes without spending the remaining retry"
+spec:
+  execution:
+    retry:
+      count: 2
+      "on": [oom, timeout]
+  container:
+    image: python:3.14.3-slim-trixie
+    resources:
+      requests:
+        cpu: 32m
+        memory: 32Mi
+      limits:
+        memory: 50Mi
+  steps:
+  - name: Fail only the original execution
+    condition: 'execution.lineage.attempt == 1'
+    shell: |
+      exec python3 -c "bytearray(10**9); raise SystemExit('expected OOM kill')"
+  - name: Verify the retry recovered
+    shell: |
+      [ '{{ execution.lineage.attempt }}' = '2' ] || { echo "expected recovery on attempt 2"; exit 1; }
+      [ '{{ execution.lineage.baseId }}' = '{{ execution.lineage.rootId }}' ] || { echo "the retry must descend from the original execution"; exit 1; }
+      [ '{{ execution("rerun").statusReason }}' = 'oom-killed' ] || { echo "the original must have failed for the retryable cause"; exit 1; }
