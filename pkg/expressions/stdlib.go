@@ -626,7 +626,7 @@ var stdFunctions = map[string]StdFunction{
 					break
 				}
 				if err, ok := v.(error); ok {
-					return nil, errors.Wrap(err, `"jq" error: executing: %v`)
+					return nil, errors.Wrapf(err, `"jq" error: executing: %s`, queryStr)
 				}
 				result = append(result, v)
 			}
