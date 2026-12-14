@@ -133,6 +133,34 @@ func TestResolveAndValidateStepIds(t *testing.T) {
 		assert.Equal(t, "build_1", spec.Steps[1].Id)
 	})
 
+	t.Run("explicit id after a step whose name derives the same id", func(t *testing.T) {
+		spec := &testworkflowsv1.TestWorkflowSpec{
+			Steps: []testworkflowsv1.Step{
+				{StepMeta: testworkflowsv1.StepMeta{Name: "Build"}},
+				{StepMeta: testworkflowsv1.StepMeta{Id: "build", Name: "Compile"}},
+			},
+		}
+		assert.NoError(t, ResolveAndValidateStepIds(spec))
+		assert.Equal(t, "build_1", spec.Steps[0].Id)
+		assert.Equal(t, "build", spec.Steps[1].Id)
+	})
+
+	t.Run("explicit id in a later nested step is reserved before deriving", func(t *testing.T) {
+		spec := &testworkflowsv1.TestWorkflowSpec{
+			Setup: []testworkflowsv1.Step{
+				{StepMeta: testworkflowsv1.StepMeta{Name: "Init"}},
+			},
+			Steps: []testworkflowsv1.Step{
+				{Steps: []testworkflowsv1.Step{
+					{StepMeta: testworkflowsv1.StepMeta{Id: "init"}},
+				}},
+			},
+		}
+		assert.NoError(t, ResolveAndValidateStepIds(spec))
+		assert.Equal(t, "init_1", spec.Setup[0].Id)
+		assert.Equal(t, "init", spec.Steps[0].Steps[0].Id)
+	})
+
 	t.Run("no ids or names is valid", func(t *testing.T) {
 		spec := &testworkflowsv1.TestWorkflowSpec{
 			Steps: []testworkflowsv1.Step{
