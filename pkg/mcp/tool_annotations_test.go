@@ -47,6 +47,7 @@ var expectedToolHints = map[string][4]bool{
 	"wait_for_executions":                  readHints,
 	"list_artifacts":                       readHints,
 	"read_artifact":                        readHints,
+	"get_artifact_url":                     readHints,
 	"list_insight_series":                  readHints,
 	"list_insight_metric_keys":             readHints,
 	"get_insight_metric_series":            readHints,
