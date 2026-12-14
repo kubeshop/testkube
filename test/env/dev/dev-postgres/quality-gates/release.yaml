@@ -1,0 +1,25 @@
+apiVersion: qualitygates.testkube.io/v1alpha1
+kind: QualityGate
+metadata:
+  name: release
+spec:
+  description: Validates release test results
+  subject:
+  - releaseEnv
+  checks:
+  - name: cloud-ui-e2e
+    required: true
+    workflowRef:
+      name: release-cloud-ui-e2e
+  - name: tw-suite-full-smoke
+    required: true
+    workflowRef:
+      name: release-tw-suite-full-smoke
+  - name: edge-cases-special-cases-suite
+    required: true
+    workflowRef:
+      name: release-edge-cases-special-cases-suite
+  - name: edge-cases-expected-failure-suite
+    required: true
+    workflowRef:
+      name: release-edge-cases-expected-failure-suite
