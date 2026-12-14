@@ -98,7 +98,7 @@ func toInt(s interface{}) (int64, error) {
 		return int64(v), nil
 	}
 	if v, ok := s.(float64); ok {
-		return int64(v), nil
+		return floatToInt(v)
 	}
 	if isNone(s) {
 		return 0, nil
@@ -112,7 +112,21 @@ func toInt(s interface{}) (int64, error) {
 	}
 	// Convert
 	v, err := toFloat(s)
-	return int64(v), err
+	if err != nil {
+		return 0, err
+	}
+	return floatToInt(v)
+}
+
+// floatToInt truncates f to an int64. Go leaves the conversion of NaN, infinity or a
+// number outside the int64 range undefined (on amd64 it gives -9223372036854775808),
+// so those are reported as an error instead.
+func floatToInt(f float64) (int64, error) {
+	// -2^63 is exact in a float64, 2^63 is the first value above math.MaxInt64.
+	if math2.IsNaN(f) || f < -(1<<63) || f >= 1<<63 {
+		return 0, fmt.Errorf("error while converting value to integer: %s does not fit in an integer", formatFloat(f, 64))
+	}
+	return int64(f), nil
 }
 
 func toBool(s interface{}) (bool, error) {

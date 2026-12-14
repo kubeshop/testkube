@@ -415,7 +415,11 @@ var stdFunctions = map[string]StdFunction{
 			if err != nil {
 				return nil, fmt.Errorf(`"floor" function expects a number, %s provided: %v`, value[0], err)
 			}
-			return NewValue(int64(math2.Floor(f))), nil
+			i, err := floatToInt(math2.Floor(f))
+			if err != nil {
+				return nil, fmt.Errorf(`"floor" function: %v`, err)
+			}
+			return NewValue(i), nil
 		}),
 	},
 	"ceil": {
@@ -431,7 +435,11 @@ var stdFunctions = map[string]StdFunction{
 			if err != nil {
 				return nil, fmt.Errorf(`"ceil" function expects a number, %s provided: %v`, value[0], err)
 			}
-			return NewValue(int64(math2.Ceil(f))), nil
+			i, err := floatToInt(math2.Ceil(f))
+			if err != nil {
+				return nil, fmt.Errorf(`"ceil" function: %v`, err)
+			}
+			return NewValue(i), nil
 		}),
 	},
 	"round": {
@@ -447,7 +455,11 @@ var stdFunctions = map[string]StdFunction{
 			if err != nil {
 				return nil, fmt.Errorf(`"round" function expects a number, %s provided: %v`, value[0], err)
 			}
-			return NewValue(int64(math2.Round(f))), nil
+			i, err := floatToInt(math2.Round(f))
+			if err != nil {
+				return nil, fmt.Errorf(`"round" function: %v`, err)
+			}
+			return NewValue(i), nil
 		}),
 	},
 	"chunk": {
