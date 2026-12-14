@@ -31,6 +31,5 @@ spec:
       workflows:
       - name: prod-healthcheck
       - name: prod-eu-healthcheck
-      - name: public-demo-healthcheck
       - name: paris-healthcheck
       - name: license-healthcheck
