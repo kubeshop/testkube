@@ -31,6 +31,7 @@ spec:
       - name: special-cases-conditional-step-skipped
       - name: special-cases-conditional-step-passed
       - name: special-cases-conditional-step-failed-but-optional
+      - name: special-cases-logical-operator-precedence
       - name: special-cases-step-retry
       - name: special-cases-negative-step
       - name: special-cases-custom-shared-volume-steps
