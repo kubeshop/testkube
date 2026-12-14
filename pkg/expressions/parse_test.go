@@ -506,6 +506,14 @@ a:
 	assert.Equal(t, `1`, MustCompile(`round(1.4)`).String())
 	// Integers come back as they are instead of rounding through a float.
 	assert.Equal(t, `9007199254740993`, MustCompile(`floor(int("9007199254740993"))`).String())
+	// Integer literals above 2^53 keep every digit, smaller ones and decimals are float64 as before.
+	assert.Equal(t, `9007199254740993`, MustCompile(`9007199254740993`).String())
+	assert.Equal(t, `9007199254740993`, MustCompile(`int(9007199254740993)`).String())
+	assert.Equal(t, `"x1700000000123456789"`, MustCompile(`"x" + 1700000000123456789`).String())
+	assert.Equal(t, `false`, MustCompile(`1700000000123456789 == 1700000000123456788`).String())
+	assert.Equal(t, `"[9007199254740993,1.5,2]"`, MustCompile(`tojson([9007199254740993, 1.5, 2])`).String())
+	assert.Equal(t, `"{\"a\":-9007199254740993}"`, MustCompile(`tojson({"a": -9007199254740993})`).String())
+	assert.Equal(t, []interface{}{9007199254740992.0, 1.5, 2.0}, must(MustCompile(`[9007199254740992, 1.5, 2]`).Static().SliceValue()))
 	assert.Equal(t, `9007199254740993`, MustCompile(`ceil(int("9007199254740993"))`).String())
 	assert.Equal(t, `-1700000000123456789`, MustCompile(`round(int("-1700000000123456789"))`).String())
 	assert.Equal(t, `[[1,2],[3,4],[5]]`, MustCompile(`chunk([1,2,3,4,5], 2)`).String())
