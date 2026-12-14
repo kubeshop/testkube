@@ -1,5 +1,15 @@
 // Package tools holds the MCP tool definitions and the client interfaces they call.
 //
+// # Artifact tools
+//
+// read_artifact returns text only. Both clients read the first 512 bytes of a download with
+// ReadArtifactContent, and a binary artifact stops it there with a *BinaryArtifactError, which
+// the tool turns into a note naming get_artifact_url.
+//
+// get_artifact_url returns the signed URL itself. Anyone holding it can download that one file
+// without signing in until it expires (15 minutes on MinIO, 30 on GCS), so the Control Plane
+// checks access before signing, as it does for read_artifact.
+//
 // # Insights board tools
 //
 // The board tools (boards.go) take their rules from the boards package and add how a board
