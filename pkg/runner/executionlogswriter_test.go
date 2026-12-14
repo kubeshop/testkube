@@ -188,3 +188,33 @@ func TestExecutionLogsWriter_RepeatedFailuresPreserveBody(t *testing.T) {
 	assert.Equal(t, int64(len(payload)), third.contentLength)
 	assert.Equal(t, len(payload), third.bodyLen, "third attempt still carries the full body")
 }
+
+// A presigned URL that has expired or points at the wrong bucket answers 403 or 404.
+// The upload failed, so Save must report it and keep the log for the next attempt.
+func TestExecutionLogsWriter_ClientErrorIsNotSaved(t *testing.T) {
+	for _, status := range []int{http.StatusForbidden, http.StatusNotFound} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			const payload = "log-payload-for-a-rejected-upload"
+			srv, rec := newUploadServer(func(n int) int {
+				if n == 1 {
+					return status
+				}
+				return http.StatusOK
+			})
+			defer srv.Close()
+
+			w := newLogWriter(t, srv.URL)
+			_, err := w.Write([]byte(payload))
+			require.NoError(t, err)
+
+			require.Error(t, w.Save(context.Background()))
+			assert.False(t, w.Saved(), "a rejected upload is not a saved log")
+
+			require.NoError(t, w.Save(context.Background()))
+			assert.True(t, w.Saved())
+			attempts := rec.snapshot()
+			require.Len(t, attempts, 2)
+			assert.Equal(t, len(payload), attempts[1].bodyLen, "the retry still carries the full log")
+		})
+	}
+}
