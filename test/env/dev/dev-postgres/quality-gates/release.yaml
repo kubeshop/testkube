@@ -1,7 +1,7 @@
-apiVersion: qualitygates.testkube.io/v1alpha1
+apiVersion: qualitygates.testkube.io/v1alpha1 # possible version mismatch
 kind: QualityGate
 metadata:
-  name: release
+  name: release-quality-gate
 spec:
   description: Validates release test results
   subject:
