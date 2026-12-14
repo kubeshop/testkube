@@ -105,6 +105,7 @@ func NewMCPServer(cfg MCPServerConfig, client Client) (*server.MCPServer, error)
 	// Artifact tools
 	mcpServer.AddTool(tools.ListArtifacts(client))
 	mcpServer.AddTool(tools.ReadArtifact(client))
+	mcpServer.AddTool(tools.GetArtifactURL(client))
 
 	// Insight (ingested metrics) tools
 	mcpServer.AddTool(tools.ListInsightSeries(client))

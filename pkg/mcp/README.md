@@ -46,7 +46,7 @@ This flexibility allows the same MCP tools to work in different deployment scena
 
 ### Available Tools
 
-The MCP server exposes up to 54 tools organized into the categories below. The two
+The MCP server exposes up to 55 tools organized into the categories below. The two
 Query tools register conditionally: with the default `APIClient`, they are added only
 when the control plane advertises the required endpoints (unless `SkipEndpointChecks`
 is set); other client implementations register them unconditionally. The Insight
@@ -97,10 +97,11 @@ but return an error when called.
 - `abort_workflow_execution` - Abort running workflow execution
 - `update_execution_tags` - Update tags on an execution (replace semantics)
 
-#### Artifact Tools (2 tools)
+#### Artifact Tools (3 tools)
 
 - `list_artifacts` - List artifacts for an execution
-- `read_artifact` - Read artifact content (handles both direct content and S3 URLs)
+- `read_artifact` - Read the text of an artifact; for a binary file it stops after the first bytes and points to `get_artifact_url`
+- `get_artifact_url` - Get a signed URL to download one artifact, for binary files such as screenshots and zip archives
 
 #### Metadata Tools (3 tools)
 

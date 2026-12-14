@@ -5,6 +5,7 @@ import "github.com/kubeshop/testkube/pkg/mcp/tools"
 type Client interface {
 	tools.ArtifactLister
 	tools.ArtifactReader
+	tools.ArtifactURLGetter
 
 	tools.ExecutionLogger
 	tools.ExecutionLister

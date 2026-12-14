@@ -1,11 +1,15 @@
 package tools
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
+	"io"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func makeLines(n int) string {
@@ -125,8 +129,47 @@ func TestProcessArtifact_Binary(t *testing.T) {
 	content := []byte("PNG\x89\x00\x00binary\x00data")
 	result := ProcessArtifact(content, "image.png", ArtifactReadParams{})
 
-	assert.Contains(t, result, "Binary artifact")
-	assert.Contains(t, result, "line-based display not available")
+	assert.Contains(t, result, `Artifact "image.png" is a binary file (17 B)`)
+	assert.Contains(t, result, "get_artifact_url")
+}
+
+// failingReader fails any read, so a test sees whether ReadArtifactContent read past the first bytes.
+type failingReader struct{}
+
+func (failingReader) Read([]byte) (int, error) {
+	return 0, errors.New("read past the first bytes")
+}
+
+// ReadArtifactContent must stop a binary download after its first bytes, and return text whole.
+func TestReadArtifactContent(t *testing.T) {
+	binaryHead := append([]byte("\x89PNG\x00"), bytes.Repeat([]byte("x"), binarySniffLen-5)...)
+	longText := strings.Repeat("a line of text\n", 100)
+
+	tests := []struct {
+		name       string
+		body       io.Reader
+		size       int64
+		want       string
+		wantBinary *BinaryArtifactError
+	}{
+		{name: "text longer than the sniffed bytes", body: strings.NewReader(longText), size: int64(len(longText)), want: longText},
+		{name: "empty", body: strings.NewReader(""), size: 0, want: ""},
+		{name: "binary stops after the first bytes", body: io.MultiReader(bytes.NewReader(binaryHead), failingReader{}), size: 185229, wantBinary: &BinaryArtifactError{Size: 185229}},
+		{name: "short binary", body: strings.NewReader("PK\x03\x04\x00"), size: -1, wantBinary: &BinaryArtifactError{Size: -1}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := ReadArtifactContent(tt.body, tt.size)
+			if tt.wantBinary != nil {
+				var binary *BinaryArtifactError
+				require.ErrorAs(t, err, &binary)
+				assert.Equal(t, tt.wantBinary, binary)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, got)
+		})
+	}
 }
 
 func TestProcessArtifact_HardCap(t *testing.T) {
