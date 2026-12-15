@@ -257,19 +257,16 @@ type keyedStep struct {
 func stepKeys(execution *testkube.TestWorkflowExecution) []keyedStep {
 	var steps []keyedStep
 	inSignature := make(map[string]bool)
-	var walk func(sigs []testkube.TestWorkflowSignature)
-	walk = func(sigs []testkube.TestWorkflowSignature) {
-		for _, sig := range sigs {
+	for i := range execution.Signature {
+		for _, sig := range execution.Signature[i].Sequence() {
 			key := sig.Ref
 			if sig.Id != "" {
 				key = sig.Id
 			}
 			steps = append(steps, keyedStep{ref: sig.Ref, key: key})
 			inSignature[sig.Ref] = true
-			walk(sig.Children)
 		}
 	}
-	walk(execution.Signature)
 	for ref := range execution.Result.Steps {
 		if !inSignature[ref] {
 			steps = append(steps, keyedStep{ref: ref, key: ref})
