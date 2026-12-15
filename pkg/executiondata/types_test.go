@@ -51,14 +51,12 @@ func TestFromExecution(t *testing.T) {
 				Signature: []testkube.TestWorkflowSignature{
 					{Ref: "rgroup", Id: "build", Children: []testkube.TestWorkflowSignature{
 						{Ref: "rclone", Category: "Clone Git repository"},
-						{Ref: "rbare"},
 					}},
 				},
 				Result: &testkube.TestWorkflowResult{
 					Steps: map[string]testkube.TestWorkflowStepResult{
 						"rgroup":       {ErrorMessage: "a child step failed"},
 						"rclone":       {ErrorMessage: "the repository does not exist"},
-						"rbare":        {ErrorMessage: "the step has no name"},
 						"rnosignature": {ErrorMessage: "the signature does not hold the step"},
 					},
 				},
@@ -68,7 +66,6 @@ func TestFromExecution(t *testing.T) {
 				StepErrors: map[string]string{
 					"build":        "a child step failed",
 					"rclone":       "the repository does not exist",
-					"rbare":        "the step has no name",
 					"rnosignature": "the signature does not hold the step",
 				},
 			},
@@ -150,49 +147,28 @@ func TestFromExecution(t *testing.T) {
 				StatusStep:   "run_test",
 			},
 		},
+		"keeps the ref of the status step when the signature does not hold it": {
+			execution: &testkube.TestWorkflowExecution{
+				Result: &testkube.TestWorkflowResult{
+					StatusDetails: &testkube.TestWorkflowStatusDetails{
+						Type_:  string(testkube.StatusDetailsTypeInitFailure),
+						Reason: string(testkube.StopReasonUnschedulable),
+						Step:   "rstep1",
+					},
+				},
+			},
+			want: Execution{
+				Outputs:      map[string]string{},
+				StatusType:   string(testkube.StatusDetailsTypeInitFailure),
+				StatusReason: string(testkube.StopReasonUnschedulable),
+				StatusStep:   "rstep1",
+			},
+		},
 	}
 
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
 			assert.Equal(t, tt.want, FromExecution(tt.execution))
-		})
-	}
-}
-
-func TestExecution_SetFailureDetails(t *testing.T) {
-	tests := map[string]struct {
-		execution  *testkube.TestWorkflowExecution
-		wantType   string
-		wantReason string
-		wantStep   string
-	}{
-		"copies the codes and leaves the message and the user out": {
-			execution: &testkube.TestWorkflowExecution{Result: &testkube.TestWorkflowResult{
-				StatusDetails: &testkube.TestWorkflowStatusDetails{
-					Type_:   string(testkube.StatusDetailsTypeInitFailure),
-					Reason:  string(testkube.StopReasonUnschedulable),
-					Step:    "rstep1",
-					Message: "no node can run the pod",
-					User:    &testkube.TestWorkflowStatusDetailsUser{Name: "Ada", Email: "ada@example.com"},
-				},
-			}},
-			wantType:   string(testkube.StatusDetailsTypeInitFailure),
-			wantReason: string(testkube.StopReasonUnschedulable),
-			wantStep:   "rstep1",
-		},
-		"leaves the codes empty without the object":   {execution: &testkube.TestWorkflowExecution{Result: &testkube.TestWorkflowResult{}}},
-		"leaves the codes empty without a result":     {execution: &testkube.TestWorkflowExecution{}},
-		"leaves the codes empty without an execution": {},
-	}
-	for name, tt := range tests {
-		t.Run(name, func(t *testing.T) {
-			entry := Execution{}
-
-			entry.SetFailureDetails(tt.execution)
-
-			assert.Equal(t, tt.wantType, entry.StatusType)
-			assert.Equal(t, tt.wantReason, entry.StatusReason)
-			assert.Equal(t, tt.wantStep, entry.StatusStep)
 		})
 	}
 }

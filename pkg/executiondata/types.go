@@ -25,9 +25,7 @@
 // workflows as a secret.
 package executiondata
 
-import (
-	"github.com/kubeshop/testkube/pkg/api/v1/testkube"
-)
+import "github.com/kubeshop/testkube/pkg/api/v1/testkube"
 
 const (
 	// ParentRef is the reserved reference pointing at the execution that scheduled
@@ -183,17 +181,15 @@ func FromExecution(execution *testkube.TestWorkflowExecution) Execution {
 	return result
 }
 
-// SetFailureDetails copies the error messages, the reason codes, the step attempts, and the codes of
-// the status details of the execution into the record. Every caller that builds a record from a
-// finished execution needs it, because a workflow reads these values of a child through the record and
-// not through the stored execution.
+// SetFailureDetails copies the failure details of the execution into the record. These are the error
+// messages, the reason codes, the step attempts, and the codes of the status details. A workflow reads
+// these values of a child through the record, not through the stored execution. So every caller that
+// builds a record from a finished execution needs it.
 //
 // The step maps use the key that stepKeys gives each step. The message and the user of the status
 // details stay out of the record. A workflow asserts the codes, and the words are already available
 // through ErrorMessage and StepErrors.
 func (e *Execution) SetFailureDetails(execution *testkube.TestWorkflowExecution) {
-	e.ErrorMessage, e.ErrorReason = "", ""
-	e.StepErrors, e.StepReasons, e.StepAttempts = nil, nil, nil
 	if execution == nil || execution.Result == nil {
 		return
 	}
