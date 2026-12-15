@@ -19,30 +19,29 @@ import (
 )
 
 func TestCheckName(t *testing.T) {
-	tests := []struct {
-		name    string
+	tests := map[string]struct {
 		in      string
 		wantErr string
 	}{
-		{name: "accepts a file in the folder", in: "result.csv"},
-		{name: "accepts a file in nested folders", in: "reports/a.csv"},
-		{name: "accepts a name at the length limit", in: strings.Repeat("a", MaxNameBytes)},
-		{name: "refuses an empty name", in: "", wantErr: "the file name is empty"},
-		{name: "refuses a name above the length limit", in: strings.Repeat("a", MaxNameBytes+1), wantErr: "the file name has 256 bytes, and the maximum is 255"},
-		{name: "refuses a new line, which starts a new line in the step log", in: "a\n\x01\x05b", wantErr: "has a control character"},
-		{name: "refuses a backslash", in: `reports\a.csv`, wantErr: `use "/" between the folders`},
-		{name: "refuses an absolute path", in: "/etc/passwd", wantErr: "goes above its folder"},
-		{name: "refuses a parent folder", in: "../a.csv", wantErr: "goes above its folder"},
-		{name: "refuses a path that is not in its short form", in: "./reports//a.csv", wantErr: `write it as "reports/a.csv"`},
-		{name: "refuses a name that ends with a folder separator", in: "reports/", wantErr: `write it as "reports"`},
-		{name: "refuses the folder itself", in: ".", wantErr: "is the folder itself"},
-		{name: "refuses the name of the answer file", in: "response.md", wantErr: `the file name "response.md" is kept for the answer of the AI Agent`},
-		{name: "refuses the name of the answer file in other case", in: "Response.MD", wantErr: "is kept for the answer of the AI Agent"},
-		{name: "refuses a file in a folder with the name of the answer file", in: "RESPONSE.md/a/b.txt", wantErr: "is kept for the answer of the AI Agent"},
-		{name: "accepts the name of the answer file in a folder", in: "sub/response.md"},
+		"accepts a file in the folder":                                {in: "result.csv"},
+		"accepts a file in nested folders":                            {in: "reports/a.csv"},
+		"accepts a name at the length limit":                          {in: strings.Repeat("a", MaxNameBytes)},
+		"refuses an empty name":                                       {in: "", wantErr: "the file name is empty"},
+		"refuses a name above the length limit":                       {in: strings.Repeat("a", MaxNameBytes+1), wantErr: "the file name has 256 bytes, and the maximum is 255"},
+		"refuses a new line, which starts a new line in the step log": {in: "a\n\x01\x05b", wantErr: "has a control character"},
+		"refuses a backslash":                                         {in: `reports\a.csv`, wantErr: `use "/" between the folders`},
+		"refuses an absolute path":                                    {in: "/etc/passwd", wantErr: "goes above its folder"},
+		"refuses a parent folder":                                     {in: "../a.csv", wantErr: "goes above its folder"},
+		"refuses a path that is not in its short form":                {in: "./reports//a.csv", wantErr: `write it as "reports/a.csv"`},
+		"refuses a name that ends with a folder separator":            {in: "reports/", wantErr: `write it as "reports"`},
+		"refuses the folder itself":                                   {in: ".", wantErr: "is the folder itself"},
+		"refuses the name of the answer file":                         {in: "response.md", wantErr: `the file name "response.md" is kept for the answer of the AI Agent`},
+		"refuses the name of the answer file in other case":           {in: "Response.MD", wantErr: "is kept for the answer of the AI Agent"},
+		"refuses a file in a folder with the name of the answer file": {in: "RESPONSE.md/a/b.txt", wantErr: "is kept for the answer of the AI Agent"},
+		"accepts the name of the answer file in a folder":             {in: "sub/response.md"},
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
 			err := CheckName(tt.in)
 			if tt.wantErr == "" {
 				require.NoError(t, err)
@@ -54,44 +53,38 @@ func TestCheckName(t *testing.T) {
 }
 
 func TestCheck(t *testing.T) {
-	tests := []struct {
-		name    string
+	tests := map[string]struct {
 		files   []*cloud.AgentTurnFile
 		wantErr string
 	}{
-		{name: "accepts no files"},
-		{name: "accepts the file count limit", files: sizedFiles(MaxFiles, 1)},
-		{name: "refuses one file above the file count limit", files: sizedFiles(MaxFiles+1, 1), wantErr: "the AI Agent wrote 17 files, and the maximum is 16"},
-		{name: "accepts a file at the size limit", files: sizedFiles(1, MaxFileBytes)},
-		{name: "refuses a file one byte above the size limit", files: sizedFiles(1, MaxFileBytes+1), wantErr: `the file "file-0.txt" has 262145 bytes, and the maximum is 262144`},
-		{name: "accepts files at the total size limit", files: sizedFiles(MaxTotalBytes/MaxFileBytes, MaxFileBytes)},
-		{
-			name:    "refuses files one byte above the total size limit",
+		"accepts no files":                             {},
+		"accepts the file count limit":                 {files: sizedFiles(MaxFiles, 1)},
+		"refuses one file above the file count limit":  {files: sizedFiles(MaxFiles+1, 1), wantErr: "the AI Agent wrote 17 files, and the maximum is 16"},
+		"accepts a file at the size limit":             {files: sizedFiles(1, MaxFileBytes)},
+		"refuses a file one byte above the size limit": {files: sizedFiles(1, MaxFileBytes+1), wantErr: `the file "file-0.txt" has 262145 bytes, and the maximum is 262144`},
+		"accepts files at the total size limit":        {files: sizedFiles(MaxTotalBytes/MaxFileBytes, MaxFileBytes)},
+		"refuses files one byte above the total size limit": {
 			files:   append(sizedFiles(MaxTotalBytes/MaxFileBytes, MaxFileBytes), &cloud.AgentTurnFile{Name: "extra.txt", Content: "x"}),
 			wantErr: "the files have 2097153 bytes in total, and the maximum is 2097152",
 		},
-		{
-			name:    "refuses a name that CheckName refuses",
+		"refuses a name that CheckName refuses": {
 			files:   []*cloud.AgentTurnFile{{Name: "ok.txt"}, {Name: "../escape.txt"}},
 			wantErr: `the file name "../escape.txt" goes above its folder`,
 		},
-		{
-			name:    "refuses a name that two files use",
+		"refuses a name that two files use": {
 			files:   []*cloud.AgentTurnFile{{Name: "reports/a.csv"}, {Name: "reports/a.csv"}},
 			wantErr: `the AI Agent wrote the file "reports/a.csv" two times`,
 		},
-		{
-			name:    "refuses a file in a folder that is also a file",
+		"refuses a file in a folder that is also a file": {
 			files:   []*cloud.AgentTurnFile{{Name: "reports/2024/a.csv"}, {Name: "reports"}},
 			wantErr: `the file "reports/2024/a.csv" is in the folder "reports"`,
 		},
-		{
-			name:  "accepts files in one folder and a file whose name starts with the folder name",
+		"accepts files in one folder and a file whose name starts with the folder name": {
 			files: []*cloud.AgentTurnFile{{Name: "reports/a.csv"}, {Name: "reports/b.csv"}, {Name: "reports.md"}},
 		},
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
 			err := Check(tt.files)
 			if tt.wantErr == "" {
 				require.NoError(t, err)
