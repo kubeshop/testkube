@@ -23,6 +23,7 @@ import (
 	"github.com/spf13/cobra"
 
 	testworkflowsv1 "github.com/kubeshop/testkube/api/testworkflows/v1"
+	initconstants "github.com/kubeshop/testkube/cmd/testworkflow-init/constants"
 	"github.com/kubeshop/testkube/cmd/testworkflow-init/data"
 	toolkitcommon "github.com/kubeshop/testkube/cmd/testworkflow-toolkit/common"
 	"github.com/kubeshop/testkube/cmd/testworkflow-toolkit/env"
@@ -55,7 +56,7 @@ const (
 // agentResponseFile is the file in the results folder of the step that holds the answer. The
 // answer is not a step output, because a step output has a size limit and an answer has none.
 // A later step gets its path from step.<id>.agent.responseFile.
-const agentResponseFile = data.StepAgentResponseName
+const agentResponseFile = initconstants.StepAgentResponseName
 
 // The modes of the files and the folders that the step writes. A later step can run as another
 // user, so all users can read and write them.
@@ -394,14 +395,10 @@ func (s *agentStep) writeFiles(root *os.Root, files []*cloud.AgentTurnFile) erro
 	if len(files) == 0 {
 		return nil
 	}
-	err := agentfiles.Check(files)
-	if err == nil {
-		err = checkReservedNames(files)
-	}
-	if err != nil {
+	if err := agentfiles.Check(files); err != nil {
 		return fmt.Errorf("the AI Agent wrote files that the step cannot write: %w", err)
 	}
-	if err = writeAgentFiles(root, files); err != nil {
+	if err := writeAgentFiles(root, files); err != nil {
 		// The step emptied the folder before the turn, and no file of the AI Agent has the name of
 		// the answer, so each name of the turn is a file of this write. A part of the files can
 		// make a later step act on a set that the AI Agent did not give.
@@ -415,22 +412,6 @@ func (s *agentStep) writeFiles(root *os.Root, files []*cloud.AgentTurnFile) erro
 	}
 	for _, file := range files {
 		s.printf("File: %s (%s)\n", file.GetName(), byteCount(len(file.GetContent())))
-	}
-	return nil
-}
-
-// checkReservedNames returns an error for a file of the AI Agent with the name of the answer
-// file, or in a folder with that name. Without it, a turn with no answer text gives a file of the
-// AI Agent as the answer to step.<id>.agent.responseFile, and a later step that reads the answer
-// file directly gets a folder of the AI Agent. The comparison ignores case, because on a file
-// system that ignores case, such as the default one of macOS, a name in other case is the same
-// file.
-func checkReservedNames(files []*cloud.AgentTurnFile) error {
-	for _, file := range files {
-		first, _, _ := strings.Cut(file.GetName(), "/")
-		if strings.EqualFold(first, agentResponseFile) {
-			return fmt.Errorf("the file name %q is kept for the answer of the AI Agent, which the step writes to %s: give the file a different name", file.GetName(), agentResponseFile)
-		}
 	}
 	return nil
 }

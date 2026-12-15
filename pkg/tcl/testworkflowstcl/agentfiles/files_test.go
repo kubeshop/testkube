@@ -36,6 +36,10 @@ func TestCheckName(t *testing.T) {
 		{name: "refuses a path that is not in its short form", in: "./reports//a.csv", wantErr: `write it as "reports/a.csv"`},
 		{name: "refuses a name that ends with a folder separator", in: "reports/", wantErr: `write it as "reports"`},
 		{name: "refuses the folder itself", in: ".", wantErr: "is the folder itself"},
+		{name: "refuses the name of the answer file", in: "response.md", wantErr: `the file name "response.md" is kept for the answer of the AI Agent`},
+		{name: "refuses the name of the answer file in other case", in: "Response.MD", wantErr: "is kept for the answer of the AI Agent"},
+		{name: "refuses a file in a folder with the name of the answer file", in: "RESPONSE.md/a/b.txt", wantErr: "is kept for the answer of the AI Agent"},
+		{name: "accepts the name of the answer file in a folder", in: "sub/response.md"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

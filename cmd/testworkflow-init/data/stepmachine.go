@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/kubeshop/testkube/cmd/testworkflow-init/constants"
 	"github.com/kubeshop/testkube/pkg/expressions"
 )
 
@@ -96,7 +97,7 @@ var StepMachine = expressions.NewMachine().
 			if state.GetStepByID(stepId) == nil {
 				return nil, false, nil
 			}
-			path := filepath.Join(StepResultsDir(stepId), StepAgentResponseName)
+			path := filepath.Join(StepResultsDir(stepId), constants.StepAgentResponseName)
 			if info, err := os.Stat(path); err != nil || info.IsDir() {
 				return nil, false, nil
 			}
@@ -112,7 +113,3 @@ var StepMachine = expressions.NewMachine().
 
 		return nil, false, nil
 	})
-
-// StepAgentResponseName is the name of the file with the answer of an agent step in its results
-// folder. The toolkit keeps this name for the answer, so a file of the AI Agent cannot have it.
-const StepAgentResponseName = "response.md"

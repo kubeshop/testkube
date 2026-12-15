@@ -171,7 +171,7 @@ func TestStepMachine_Agent(t *testing.T) {
 			if tc.answer {
 				for _, id := range []string{"gate", "other"} {
 					require.NoError(t, os.MkdirAll(StepResultsDir(id), 0o755))
-					require.NoError(t, os.WriteFile(filepath.Join(StepResultsDir(id), StepAgentResponseName), []byte("go"), 0o644))
+					require.NoError(t, os.WriteFile(filepath.Join(StepResultsDir(id), constants.StepAgentResponseName), []byte("go"), 0o644))
 				}
 			}
 			val, ok := resolveStepExpr(t, tc.expr)

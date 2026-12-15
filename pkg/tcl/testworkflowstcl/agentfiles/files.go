@@ -16,6 +16,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/kubeshop/testkube/cmd/testworkflow-init/constants"
 	"github.com/kubeshop/testkube/pkg/cloud"
 )
 
@@ -57,6 +58,12 @@ func CheckName(name string) error {
 	}
 	if name == "." {
 		return errors.New(`the file name "." is the folder itself: give the name of a file in it`)
+	}
+	// The step writes its answer to this name in the same folder, and a later step reads the
+	// answer there. A file system that ignores case, such as the default one of macOS, reads a
+	// name in other case as the same file.
+	if first, _, _ := strings.Cut(name, "/"); strings.EqualFold(first, constants.StepAgentResponseName) {
+		return fmt.Errorf("the file name %q is kept for the answer of the AI Agent, which the step writes to %s: give the file a different name", name, constants.StepAgentResponseName)
 	}
 	return nil
 }
