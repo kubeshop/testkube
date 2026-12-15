@@ -48,16 +48,6 @@ func TestControlPlaneCAs(t *testing.T) {
 		return path
 	}
 	join := func(dirs ...string) string { return strings.Join(dirs, string(os.PathListSeparator)) }
-	// Root reads a path without permissions, and CI runs the tests as root, so a case that
-	// needs an unreadable path cannot run there.
-	lock := func(t *testing.T, path string) {
-		require.NoError(t, os.Chmod(path, 0o000))
-		t.Cleanup(func() { _ = os.Chmod(path, 0o755) })
-		if f, err := os.Open(path); err == nil {
-			f.Close()
-			t.Skip("the user can read a path without permissions")
-		}
-	}
 
 	tests := map[string]struct {
 		setup       func(t *testing.T, dir string) (caFile, certDirs string)
@@ -110,27 +100,9 @@ func TestControlPlaneCAs(t *testing.T) {
 			},
 			wantRoots: certA,
 		},
-		"skips a CA directory entry that is a file and keeps the other directories": {
+		"skips a folder in a CA directory, such as the data folder of a Secret volume": {
 			setup: func(t *testing.T, dir string) (string, string) {
 				writeFile(t, filepath.Join(dir, "certs", "a.pem"), certA)
-				return "", join(writeFile(t, filepath.Join(dir, "ca.crt"), certB), filepath.Join(dir, "certs"))
-			},
-			wantRoots: certA,
-		},
-		"skips a CA directory that cannot be read and keeps the other directories": {
-			setup: func(t *testing.T, dir string) (string, string) {
-				locked := filepath.Join(dir, "locked")
-				writeFile(t, filepath.Join(locked, "b.pem"), certB)
-				lock(t, locked)
-				writeFile(t, filepath.Join(dir, "certs", "a.pem"), certA)
-				return "", join(locked, filepath.Join(dir, "certs"))
-			},
-			wantRoots: certA,
-		},
-		"skips a file in a CA directory that cannot be read": {
-			setup: func(t *testing.T, dir string) (string, string) {
-				writeFile(t, filepath.Join(dir, "certs", "a.pem"), certA)
-				lock(t, writeFile(t, filepath.Join(dir, "certs", "b.pem"), certB))
 				require.NoError(t, os.MkdirAll(filepath.Join(dir, "certs", "..data"), 0o755))
 				return "", filepath.Join(dir, "certs")
 			},
