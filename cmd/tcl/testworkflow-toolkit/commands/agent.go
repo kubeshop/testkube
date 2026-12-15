@@ -25,6 +25,7 @@ import (
 	testworkflowsv1 "github.com/kubeshop/testkube/api/testworkflows/v1"
 	initconstants "github.com/kubeshop/testkube/cmd/testworkflow-init/constants"
 	"github.com/kubeshop/testkube/cmd/testworkflow-init/data"
+	"github.com/kubeshop/testkube/cmd/testworkflow-init/instructions"
 	toolkitcommon "github.com/kubeshop/testkube/cmd/testworkflow-toolkit/common"
 	"github.com/kubeshop/testkube/cmd/testworkflow-toolkit/env"
 	"github.com/kubeshop/testkube/cmd/testworkflow-toolkit/env/config"
@@ -65,16 +66,13 @@ const (
 	stepDirMode  fs.FileMode = 0o777
 )
 
-// instructionStart is the first byte of an instruction for the init process and for the Runner.
-const instructionStart = "\x01"
-
 // plainText removes each instruction start byte from text that an AI Agent or a tool wrote.
 //
 // A log line that starts with this byte and the byte 0x05 is an instruction, and an instruction
 // can set the result or an output of a different step. Removing only the pair is not sufficient,
 // because the text around a removed pair can join into a new pair.
 func plainText(s string) string {
-	return strings.ReplaceAll(s, instructionStart, "")
+	return strings.ReplaceAll(s, instructions.InstructionStartByte, "")
 }
 
 // agentCapabilityError returns an error when the control plane cannot run the agent step as the
