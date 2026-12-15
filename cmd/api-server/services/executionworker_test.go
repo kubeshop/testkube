@@ -1,22 +1,17 @@
 package services
 
 import (
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rand"
-	"crypto/x509"
-	"crypto/x509/pkix"
 	"encoding/pem"
 	"fmt"
-	"math/big"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/kubeshop/testkube/pkg/utils/test"
 )
 
 func TestClusterDomainFromResolvConf(t *testing.T) {
@@ -39,12 +34,12 @@ func TestClusterDomainFromResolvConf(t *testing.T) {
 }
 
 func TestControlPlaneCAs(t *testing.T) {
-	certA := testCertPEM(t, "a")
-	certB := testCertPEM(t, "b")
+	certA := test.CACertificatePEM(t, "a")
+	certB := test.CACertificatePEM(t, "b")
 	keyPEM := string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: []byte("key")}))
 	largeBundle := strings.Builder{}
 	for i := 0; largeBundle.Len() <= maxRootCAsSize; i++ {
-		largeBundle.WriteString(testCertPEM(t, fmt.Sprintf("ca-%d", i)))
+		largeBundle.WriteString(test.CACertificatePEM(t, fmt.Sprintf("ca-%d", i)))
 	}
 
 	writeFile := func(t *testing.T, path, content string) string {
@@ -180,21 +175,4 @@ func TestControlPlaneCAs(t *testing.T) {
 			}
 		})
 	}
-}
-
-func testCertPEM(t *testing.T, name string) string {
-	t.Helper()
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	require.NoError(t, err)
-	template := &x509.Certificate{
-		SerialNumber:          big.NewInt(1),
-		Subject:               pkix.Name{CommonName: name},
-		NotBefore:             time.Now(),
-		NotAfter:              time.Now().Add(time.Hour),
-		IsCA:                  true,
-		BasicConstraintsValid: true,
-	}
-	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
-	require.NoError(t, err)
-	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
 }

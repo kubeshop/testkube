@@ -2,7 +2,6 @@ package env
 
 import (
 	"context"
-	"crypto/x509"
 	"fmt"
 	"math"
 	"net"
@@ -23,7 +22,6 @@ import (
 	"github.com/kubeshop/testkube/cmd/kubectl-testkube/config"
 	config2 "github.com/kubeshop/testkube/cmd/testworkflow-toolkit/env/config"
 	config3 "github.com/kubeshop/testkube/internal/config"
-	agentclient "github.com/kubeshop/testkube/pkg/agent/client"
 	"github.com/kubeshop/testkube/pkg/api/v1/client"
 	"github.com/kubeshop/testkube/pkg/api/v1/testkube"
 	"github.com/kubeshop/testkube/pkg/cache"
@@ -203,15 +201,8 @@ func CloudInternal() (cloud.TestKubeCloudAPIClient, error) {
 			return nil, fmt.Errorf("failed to connect with Cloud: control plane URL is not configured")
 		}
 		logger := log.NewSilent()
-		systemRoots, err := x509.SystemCertPool()
-		if err != nil {
-			return nil, fmt.Errorf("failed to load the system CA certificates: %w", err)
-		}
-		tlsConfig, err := cfg.TLSConfig(systemRoots)
-		if err != nil {
-			return nil, fmt.Errorf("failed to connect with Cloud: %w", err)
-		}
-		cloudConn, err = agentclient.NewGRPCConnectionWithTLSConfig(context.Background(), tlsConfig, cfg.Url, logger)
+		var err error
+		cloudConn, err = cfg.Dial(context.Background(), logger)
 		if err != nil {
 			return nil, fmt.Errorf("failed to connect with Cloud: %w", err)
 		}

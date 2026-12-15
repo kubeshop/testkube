@@ -2,22 +2,19 @@ package testworkflowconfig
 
 import (
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
-	"crypto/x509/pkix"
 	"encoding/pem"
-	"math/big"
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"golang.org/x/crypto/x509roots/fallback/bundle"
+
+	"github.com/kubeshop/testkube/pkg/utils/test"
 )
 
 func TestWorkerConnectionConfig_TLSConfig(t *testing.T) {
@@ -27,7 +24,7 @@ func TestWorkerConnectionConfig_TLSConfig(t *testing.T) {
 		return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert.Raw}))
 	}
 	// Every httptest server has the same certificate, so the other CA is a new certificate.
-	otherCAPEM := testCAPEM(t)
+	otherCAPEM := test.CACertificatePEM(t, "other")
 	trustedRoots := x509.NewCertPool()
 	trustedRoots.AddCert(server.Certificate())
 
@@ -100,21 +97,4 @@ func fallbackRoot(t *testing.T) *x509.Certificate {
 	}
 	t.Fatal("the fallback bundle has no root without a constraint")
 	return nil
-}
-
-func testCAPEM(t *testing.T) string {
-	t.Helper()
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	require.NoError(t, err)
-	template := &x509.Certificate{
-		SerialNumber:          big.NewInt(1),
-		Subject:               pkix.Name{CommonName: "other"},
-		NotBefore:             time.Now(),
-		NotAfter:              time.Now().Add(time.Hour),
-		IsCA:                  true,
-		BasicConstraintsValid: true,
-	}
-	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
-	require.NoError(t, err)
-	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
 }

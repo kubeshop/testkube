@@ -1,17 +1,21 @@
 package testworkflowconfig
 
 import (
+	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
 	"fmt"
 	"time"
 
+	"go.uber.org/zap"
 	"golang.org/x/crypto/x509roots/fallback/bundle"
+	"google.golang.org/grpc"
 
 	corev1 "k8s.io/api/core/v1"
 
 	testworkflowsv1 "github.com/kubeshop/testkube/api/testworkflows/v1"
+	agentclient "github.com/kubeshop/testkube/pkg/agent/client"
 	"github.com/kubeshop/testkube/pkg/api/v1/testkube"
 )
 
@@ -146,6 +150,20 @@ type WorkerConnectionConfig struct {
 	CAError string `json:"ce,omitempty"`
 
 	LocalApiUrl string `json:"A,omitempty"` // TODO: Avoid using internal API with Control Plane
+}
+
+// Dial connects to the control plane with the TLS settings of TLSConfig and the system roots of
+// the pod.
+func (c WorkerConnectionConfig) Dial(ctx context.Context, logger *zap.SugaredLogger) (*grpc.ClientConn, error) {
+	systemRoots, err := x509.SystemCertPool()
+	if err != nil {
+		return nil, fmt.Errorf("failed to load the system CA certificates: %w", err)
+	}
+	tlsConfig, err := c.TLSConfig(systemRoots)
+	if err != nil {
+		return nil, err
+	}
+	return agentclient.NewGRPCConnectionWithTLSConfig(ctx, tlsConfig, c.Url, logger)
 }
 
 // TLSConfig returns the TLS settings for the connection from an execution pod to the control plane.
