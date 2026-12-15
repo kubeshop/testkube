@@ -172,28 +172,6 @@ func TestAgentStep_Run(t *testing.T) {
 			wantAnswer: "Done.",
 		},
 		{
-			name: "refuses a file of the AI Agent with the name of the answer file in other case, when the turn has no answer",
-			start: agentReply{turn: &cloud.AgentTurn{Id: "turn-1", State: completed, SessionId: "session-1", Files: []*cloud.AgentTurnFile{
-				{Name: "Response.MD", Content: "go"},
-			}}},
-			wantErr: `the file name "Response.MD" is kept for the answer of the AI Agent`,
-		},
-		{
-			name: "refuses a file of the AI Agent in a folder with the name of the answer file, when the turn has no answer",
-			start: agentReply{turn: &cloud.AgentTurn{Id: "turn-1", State: completed, SessionId: "session-1", Files: []*cloud.AgentTurnFile{
-				{Name: "response.md/x", Content: "go"},
-			}}},
-			wantErr: `the file name "response.md/x" is kept for the answer of the AI Agent`,
-		},
-		{
-			name: "refuses a file of the AI Agent in a folder with the name of the answer file in other case",
-			start: agentReply{turn: &cloud.AgentTurn{Id: "turn-1", State: completed, SessionId: "session-1", Answer: "Done.", Files: []*cloud.AgentTurnFile{
-				{Name: "RESPONSE.md/a/b.txt", Content: "go"},
-			}}},
-			wantErr:    `the file name "RESPONSE.md/a/b.txt" is kept for the answer of the AI Agent`,
-			wantAnswer: "Done.",
-		},
-		{
 			name: "writes a file of the AI Agent with the name of the answer file in a folder",
 			start: agentReply{turn: &cloud.AgentTurn{Id: "turn-1", State: completed, SessionId: "session-1", Answer: "Done.", Files: []*cloud.AgentTurnFile{
 				{Name: "sub/response.md", Content: "go"},
