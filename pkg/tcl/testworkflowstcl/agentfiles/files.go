@@ -32,7 +32,7 @@ const (
 	MaxNameBytes = 255
 )
 
-// CheckName returns an error for a name that the step cannot write as a file in its files
+// CheckName returns an error for a name that the step cannot write as a file in its results
 // folder. A valid name is a relative path in its short form, with "/" between the folders.
 func CheckName(name string) error {
 	if name == "" {
