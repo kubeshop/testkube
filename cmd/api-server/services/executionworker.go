@@ -185,15 +185,15 @@ type pemCertificates struct {
 }
 
 func (c *pemCertificates) add(data []byte) {
+	if c.seen == nil {
+		c.seen = map[string]struct{}{}
+	}
 	for block, rest := pem.Decode(data); block != nil; block, rest = pem.Decode(rest) {
 		if block.Type != "CERTIFICATE" {
 			continue
 		}
 		if _, ok := c.seen[string(block.Bytes)]; ok {
 			continue
-		}
-		if c.seen == nil {
-			c.seen = map[string]struct{}{}
 		}
 		c.seen[string(block.Bytes)] = struct{}{}
 		c.out = append(c.out, pem.EncodeToMemory(block)...)
