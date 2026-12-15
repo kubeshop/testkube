@@ -57,6 +57,13 @@ const (
 // A later step gets its path from step.<id>.agent.responseFile.
 const agentResponseFile = data.StepAgentResponseName
 
+// The modes of the files and the folders that the step writes. A later step can run as another
+// user, so all users can read and write them.
+const (
+	stepFileMode fs.FileMode = 0o666
+	stepDirMode  fs.FileMode = 0o777
+)
+
 // instructionStart is the first byte of an instruction for the init process and for the Runner.
 const instructionStart = "\x01"
 
@@ -332,7 +339,7 @@ func (s *agentStep) writeAnswer(results *os.Root, turn *cloud.AgentTurn, outputs
 	// A turn can end on the outputs tool with no text. It then has no answer file, so
 	// step.<id>.agent.responseFile has no value, and a later step does not read an empty file.
 	if trimmed != "" {
-		if err := results.WriteFile(agentResponseFile, []byte(answer), 0o666); err != nil {
+		if err := results.WriteFile(agentResponseFile, []byte(answer), stepFileMode); err != nil {
 			return fmt.Errorf("cannot write the answer of the AI Agent: %w", err)
 		}
 	}
@@ -387,13 +394,14 @@ func (s *agentStep) writeFiles(root *os.Root, files []*cloud.AgentTurnFile) erro
 	if len(files) == 0 {
 		return nil
 	}
-	if err := agentfiles.Check(files); err != nil {
+	err := agentfiles.Check(files)
+	if err == nil {
+		err = checkReservedNames(files)
+	}
+	if err != nil {
 		return fmt.Errorf("the AI Agent wrote files that the step cannot write: %w", err)
 	}
-	if err := checkReservedNames(files); err != nil {
-		return fmt.Errorf("the AI Agent wrote files that the step cannot write: %w", err)
-	}
-	if err := writeAgentFiles(root, files); err != nil {
+	if err = writeAgentFiles(root, files); err != nil {
 		// The step emptied the folder before the turn, and no file of the AI Agent has the name of
 		// the answer, so each name of the turn is a file of this write. A part of the files can
 		// make a later step act on a set that the AI Agent did not give.
@@ -432,10 +440,9 @@ func checkReservedNames(files []*cloud.AgentTurnFile) error {
 func writeAgentFiles(root *os.Root, files []*cloud.AgentTurnFile) error {
 	for _, file := range files {
 		name := filepath.FromSlash(file.GetName())
-		// A later step can run as another user, so the modes are the same as in writeStepFile.
-		err := root.MkdirAll(filepath.Dir(name), 0o777)
+		err := root.MkdirAll(filepath.Dir(name), stepDirMode)
 		if err == nil {
-			err = root.WriteFile(name, []byte(file.GetContent()), 0o666)
+			err = root.WriteFile(name, []byte(file.GetContent()), stepFileMode)
 		}
 		if err != nil {
 			return fmt.Errorf("cannot write the file %q of the AI Agent: %w", file.GetName(), err)
@@ -488,12 +495,12 @@ func (s *agentStep) printf(format string, args ...any) {
 	fmt.Fprintf(s.out, format, args...)
 }
 
-// writeStepFile writes a file that the next steps read. They can run as a different user.
+// writeStepFile writes a file that the next steps read.
 func writeStepFile(path, content string) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0777); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), stepDirMode); err != nil {
 		return err
 	}
-	return os.WriteFile(path, []byte(content), 0666)
+	return os.WriteFile(path, []byte(content), stepFileMode)
 }
 
 func NewAgentCmd() *cobra.Command {
