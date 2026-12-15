@@ -13,28 +13,25 @@ import (
 	stage2 "github.com/kubeshop/testkube/pkg/testworkflows/testworkflowprocessor/stage"
 )
 
-// childMachines makes step.results in a helper stage mean the step of its parent group.
+// helperResultsMachines makes step.results in a helper stage mean the step of its parent group.
 // At runtime, step.results is the results directory of the stage that runs. A helper stage, for
 // example the upload of the artifacts, has its own id, so step.results is then a directory that
 // nothing writes to. The helper stage gets step.<id>.results of the stage that runs the operation
 // of the step instead. A stage before the operation, such as delay, content.git or setup, can
 // own the id of the step, so the id of the group is correct only for a step with no operation.
-func childMachines(group stage2.GroupStage, child stage2.Stage, machines []expressions.Machine) []expressions.Machine {
-	id, ok := helperResultsId(group, child)
-	if !ok {
-		return machines
-	}
+func helperResultsMachines(id string, machines []expressions.Machine) []expressions.Machine {
 	results := expressions.MustCompile(fmt.Sprintf("step.%s.results", id))
 	return append([]expressions.Machine{expressions.NewMachine().Register("step.results", results)}, machines...)
 }
 
-// helperResultsId returns the id of the stage that runs the operation of the group, when child is
-// a helper stage and the group runs at most one operation.
-func helperResultsId(group stage2.GroupStage, child stage2.Stage) (string, bool) {
-	if !isHelper(group, child) {
-		return "", false
+// helperResultsId returns the id of the stage that runs the operation of the group, and whether
+// the group runs at most one operation. helper is false when child is not a helper stage.
+func helperResultsId(group stage2.GroupStage, child stage2.Stage) (id string, single, helper bool) {
+	c, ok := child.(stage2.ContainerStage)
+	if !ok || !c.Helper() || group.Id() == "" {
+		return "", false, false
 	}
-	id := group.Id()
+	id = group.Id()
 	operations := 0
 	for _, ch := range group.Children() {
 		if c, ok := ch.(stage2.ContainerStage); ok && c.Operation() {
@@ -42,12 +39,7 @@ func helperResultsId(group stage2.GroupStage, child stage2.Stage) (string, bool)
 			operations++
 		}
 	}
-	return id, operations <= 1
-}
-
-func isHelper(group stage2.GroupStage, child stage2.Stage) bool {
-	helper, ok := child.(stage2.ContainerStage)
-	return ok && helper.Helper() && group.Id() != ""
+	return id, operations <= 1, true
 }
 
 // checkHelperResults fails when the paths or the working directory of a helper stage read
@@ -56,9 +48,6 @@ func isHelper(group stage2.GroupStage, child stage2.Stage) bool {
 // of the step, such as its environment, which the operations use. Those keep step.results as it
 // is, so they do not stop the workflow.
 func checkHelperResults(group stage2.GroupStage, child stage2.Stage, actions actiontypes.ActionList) error {
-	if _, ok := helperResultsId(group, child); ok || !isHelper(group, child) {
-		return nil
-	}
 	for _, action := range actions {
 		if action.Container == nil || action.Container.Ref != child.Ref() {
 			continue
@@ -183,8 +172,13 @@ func process(currentStatus string, parents []string, stage stage2.Stage, parentC
 		// Handle children
 		refs := make([]string, 0)
 		for _, ch := range group.Children() {
-			sub, err := process(currentStatus, parents, ch, group.Condition(), inheritedPure, childMachines(group, ch, machines)...)
-			if err == nil {
+			childMachines := machines
+			id, single, helper := helperResultsId(group, ch)
+			if helper && single {
+				childMachines = helperResultsMachines(id, machines)
+			}
+			sub, err := process(currentStatus, parents, ch, group.Condition(), inheritedPure, childMachines...)
+			if err == nil && helper && !single {
 				err = checkHelperResults(group, ch, sub)
 			}
 			if err != nil {
