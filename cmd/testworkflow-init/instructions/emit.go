@@ -8,7 +8,10 @@ import (
 )
 
 const (
-	InstructionPrefix         = "\u0001\u0005"
+	// InstructionStartByte is the first byte of InstructionPrefix. Text without this byte cannot
+	// start an instruction.
+	InstructionStartByte      = "\u0001"
+	InstructionPrefix         = InstructionStartByte + "\u0005"
 	HintPrefix                = "\u0006"
 	InstructionSeparator      = "\u0003"
 	InstructionValueSeparator = "\u0004"

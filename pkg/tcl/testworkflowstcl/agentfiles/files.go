@@ -17,6 +17,7 @@ import (
 	"unicode"
 
 	"github.com/kubeshop/testkube/cmd/testworkflow-init/constants"
+	"github.com/kubeshop/testkube/cmd/testworkflow-init/instructions"
 	"github.com/kubeshop/testkube/pkg/cloud"
 )
 
@@ -69,7 +70,8 @@ func CheckName(name string) error {
 }
 
 // Check returns an error when the files of one turn break a rule: a name that CheckName
-// refuses, a name that two files use, a name that is the folder of another file, or a limit.
+// refuses, a name that two files use, a name that is the folder of another file, content with the
+// first byte of an instruction for the init process, or a limit.
 // The step writes no file when Check fails, so a failed step does not leave a part of the files.
 func Check(files []*cloud.AgentTurnFile) error {
 	if len(files) > MaxFiles {
@@ -86,11 +88,16 @@ func Check(files []*cloud.AgentTurnFile) error {
 			return fmt.Errorf("the AI Agent wrote the file %q two times: give each file a different name", name)
 		}
 		names[name] = struct{}{}
-		size := len(file.GetContent())
-		if size > MaxFileBytes {
-			return fmt.Errorf("the file %q has %d bytes, and the maximum is %d: write a shorter file", name, size, MaxFileBytes)
+		content := file.GetContent()
+		if len(content) > MaxFileBytes {
+			return fmt.Errorf("the file %q has %d bytes, and the maximum is %d: write a shorter file", name, len(content), MaxFileBytes)
 		}
-		total += size
+		// A later step can print the file, and with this byte a line can start an instruction for
+		// the init process.
+		if strings.Contains(content, instructions.InstructionStartByte) {
+			return fmt.Errorf("the file %q has the control character U+0001: write text without it", name)
+		}
+		total += len(content)
 	}
 	if total > MaxTotalBytes {
 		return fmt.Errorf("the files have %d bytes in total, and the maximum is %d: write fewer or shorter files", total, MaxTotalBytes)

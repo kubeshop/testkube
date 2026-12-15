@@ -36,7 +36,8 @@
 //     show that the capability is missing, so that error does not ask for an upgrade. In both
 //     cases the command writes the default outputs first, as for a turn that fails.
 //   - Text from the AI Agent and its tools loses each byte 0x01 before the command prints it or
-//     writes it. With that byte the text can start an instruction for the init process.
+//     writes it. With that byte the text can start an instruction for the init process. The
+//     content of a file keeps each byte, so agentfiles.Check refuses a file with that byte.
 //   - The answer is the file response.md in the results folder of the step, next to the files
 //     of the AI Agent, and it is not a step output. The init process skips an output file above
 //     data.MaxOutputSize, and an answer has no size limit. A later step reads the path of the
