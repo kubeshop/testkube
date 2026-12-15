@@ -239,8 +239,8 @@ metadata:
 {{- end }}
 ---
 
-# The cluster-wide CRD read backs the cluster resources inventory (the TestTrigger resourceRef
-# picker). CRDs are cluster-scoped, so a namespaced Role cannot grant it.
+# The cluster resources inventory, which fills the TestTrigger resourceRef picker, reads the CRDs.
+# CRDs are cluster-scoped, so a namespaced Role cannot grant this read.
 apiVersion: {{ include "global.capabilities.rbac.apiVersion" . }}
 kind: ClusterRole
 metadata:
