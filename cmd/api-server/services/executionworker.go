@@ -113,11 +113,11 @@ func executionCAs(cfg *config.Config) (pinned, roots, caError string) {
 	return controlPlaneCAs(cfg.TestkubeProCAFile, os.Getenv("SSL_CERT_DIR")) //nolint:staticcheck // the runner still reads the deprecated CA file
 }
 
-// controlPlaneCAs reads the CA certificates that the runner uses for the control plane.
-// With a caFile, the runner trusts only that file, so its certificates are pinned and the
-// directories are not read. Otherwise the runner adds the files in certDirs to the system roots.
-// The certDirs list has the format of SSL_CERT_DIR.
-// A caError tells the execution pod to refuse the connection, because the runner cannot send its pin.
+// controlPlaneCAs reads the CA certificates that the runner uses for the control plane. With a
+// caFile, the runner trusts only that file, so the result pins its certificates and skips
+// certDirs. Otherwise the runner adds the files in certDirs, in the format of SSL_CERT_DIR, to the
+// system roots. A caError tells the execution pod to refuse the connection, because the runner
+// cannot send its pin.
 func controlPlaneCAs(caFile, certDirs string) (pinned, roots, caError string) {
 	if caFile != "" {
 		pin, err := pinnedCAs(caFile)

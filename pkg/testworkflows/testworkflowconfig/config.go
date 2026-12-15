@@ -145,8 +145,8 @@ type WorkerConnectionConfig struct {
 	// RootCAs are CAs that the runner trusts in addition to the system roots.
 	PinnedCAs string `json:"cp,omitempty"`
 	RootCAs   string `json:"ca,omitempty"`
-	// CAError is set when the runner pins a CA file that it cannot send. The pod then refuses to connect,
-	// because without the pin it trusts more CAs than the runner.
+	// The runner sets CAError when it pins a CA file that it cannot send. The pod then refuses to
+	// connect, because without the pin it trusts more CAs than the runner.
 	CAError string `json:"ce,omitempty"`
 
 	LocalApiUrl string `json:"A,omitempty"` // TODO: Avoid using internal API with Control Plane
