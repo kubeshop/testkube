@@ -385,12 +385,10 @@ func (s *agentStep) openResults() (*os.Root, error) {
 	return root, nil
 }
 
-// writeFiles writes the files of the AI Agent to the results folder of the step, where a later
-// step reads them at step.<id>.results, as it reads the files of any step. The AI Agent reads
-// text that an attacker can control, so it writes only there: it cannot change a file of the
-// repository or of an earlier step, which a later step can run. The step checks all files before
-// it writes one, and it removes the files that it wrote when a later write fails, so a failed
-// step leaves no part of the files. It prints the name of each file.
+// writeFiles writes the files of the AI Agent to the results folder of the step. The AI Agent
+// reads text that an attacker can control, so it writes nowhere else. The step checks all files
+// before it writes one, and it removes the files when a write fails, so a failed step leaves no
+// part of the files.
 func (s *agentStep) writeFiles(root *os.Root, files []*cloud.AgentTurnFile) error {
 	if len(files) == 0 {
 		return nil
@@ -439,11 +437,10 @@ func byteCount(n int) string {
 	return fmt.Sprintf("%d bytes", n)
 }
 
-// removeTurnFiles removes the answer and the files of the turn of an earlier attempt. A retry of
-// the step uses the same folder, and the init process clears only the step outputs. Without
-// this, a later step reads the answer or the files of the attempt that failed. Only this step
-// writes in its results folder, so the step empties it. RemoveAll in the root removes a
-// symbolic link and not its target.
+// removeTurnFiles empties the results folder, which only this step writes. A retry uses the same
+// folder, and the init process clears only the step outputs, so without this a later step reads
+// the answer or the files of the failed attempt. RemoveAll in the root removes a symbolic link and
+// not its target.
 func (s *agentStep) removeTurnFiles(results *os.Root) error {
 	entries, err := fs.ReadDir(results.FS(), ".")
 	if err != nil {

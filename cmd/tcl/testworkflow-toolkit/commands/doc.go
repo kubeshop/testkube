@@ -41,8 +41,8 @@
 //     of the AI Agent, and it is not a step output. The init process skips an output file above
 //     data.MaxOutputSize, and an answer has no size limit. A later step reads the path of the
 //     file at step.<id>.agent.responseFile. A file of the AI Agent with the name response.md, in
-//     any case, fails the step, because a turn with no answer text would otherwise give that
-//     file as the answer.
+//     upper or lower case, fails the step, because a turn with no answer text would otherwise
+//     give that file as the answer.
 //   - A retry of the step uses the same results folder, and the init process clears only the
 //     step outputs. So the command empties the results folder before it starts a turn, and a
 //     later step never reads the answer or the files of an earlier attempt.
@@ -92,8 +92,8 @@
 //     that an attacker can control, so it writes only to this folder: it cannot change a file of
 //     the repository or of an earlier step, which a later step can run.
 //   - The command checks all files with pkg/tcl/testworkflowstcl/agentfiles before it writes
-//     one. A name that is not a relative path in the folder, a name in a folder with the name of
-//     the answer file, or a breach of a limit, fails the step, and the step then writes no file.
+//     one. A name that is not a relative path in the folder, a name whose first part is the name
+//     of the answer file, or a breach of a limit, fails the step, and the step then writes no file.
 //     When a write fails, the command removes the files of the turn, so a failed step leaves no
 //     part of the files. The command prints the name and the size of each file.
 //   - The processor gives an ID to each step, so each agent step has a results directory. When
