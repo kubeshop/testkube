@@ -28,7 +28,11 @@ type ControlPlaneResourceId struct {
 	// resource is the kind's plural name, as in ControlPlaneResource.
 	Resource *string `protobuf:"bytes,1,opt,name=resource" json:"resource,omitempty"`
 	// name is the resource's metadata.name.
-	Name          *string `protobuf:"bytes,2,opt,name=name" json:"name,omitempty"`
+	Name *string `protobuf:"bytes,2,opt,name=name" json:"name,omitempty"`
+	// namespace is the Kubernetes namespace the object was deleted from.
+	// Optional: when empty the Control Plane uses the agent's default namespace,
+	// as before this field existed.
+	Namespace     *string `protobuf:"bytes,3,opt,name=namespace" json:"namespace,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -77,14 +81,22 @@ func (x *ControlPlaneResourceId) GetName() string {
 	return ""
 }
 
+func (x *ControlPlaneResourceId) GetNamespace() string {
+	if x != nil && x.Namespace != nil {
+		return *x.Namespace
+	}
+	return ""
+}
+
 var File_testkube_sync_v1_control_plane_resource_id_proto protoreflect.FileDescriptor
 
 const file_testkube_sync_v1_control_plane_resource_id_proto_rawDesc = "" +
 	"\n" +
-	"0testkube/sync/v1/control_plane_resource_id.proto\x12\x10testkube.sync.v1\"H\n" +
+	"0testkube/sync/v1/control_plane_resource_id.proto\x12\x10testkube.sync.v1\"f\n" +
 	"\x16ControlPlaneResourceId\x12\x1a\n" +
 	"\bresource\x18\x01 \x01(\tR\bresource\x12\x12\n" +
-	"\x04name\x18\x02 \x01(\tR\x04nameB\xd5\x01\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12\x1c\n" +
+	"\tnamespace\x18\x03 \x01(\tR\tnamespaceB\xd5\x01\n" +
 	"\x14com.testkube.sync.v1B\x1bControlPlaneResourceIdProtoP\x01Z>github.com/kubeshop/testkube/pkg/proto/testkube/sync/v1;syncv1\xa2\x02\x03TSX\xaa\x02\x10Testkube.Sync.V1\xca\x02\x10Testkube\\Sync\\V1\xe2\x02\x1cTestkube\\Sync\\V1\\GPBMetadata\xea\x02\x12Testkube::Sync::V1b\beditionsp\xe8\a"
 
 var (

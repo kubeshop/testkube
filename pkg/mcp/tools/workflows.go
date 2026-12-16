@@ -8,6 +8,7 @@ import (
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
 
+	"github.com/kubeshop/testkube/pkg/api/v1/testkube"
 	"github.com/kubeshop/testkube/pkg/mcp/formatters"
 )
 
@@ -200,6 +201,18 @@ type RunWorkflowParams struct {
 	WorkflowName string
 	Config       map[string]any
 	Target       map[string]any
+	// Silent runs the execution fully silent, as the CLI's --silent does.
+	Silent bool
+}
+
+// SilentExecutionFields returns the execution request fields of a fully silent run,
+// the same ones the CLI's --silent sends.
+func SilentExecutionFields() map[string]any {
+	return map[string]any{
+		"silentMode": testkube.SilentMode{Webhooks: true, Insights: true, Health: true, Metrics: true, Cdevents: true},
+		// Older agents read only this flag.
+		"disableWebhooks": true,
+	}
 }
 
 type WorkflowRunner interface {
@@ -215,6 +228,8 @@ func RunWorkflow(client WorkflowRunner) (tool mcp.Tool, handler server.ToolHandl
 			mcp.Description("Configuration parameters for the workflow. Use get_workflow_definition tool first to examine the spec.config section to see what parameters are available.")),
 		mcp.WithObject("target",
 			mcp.Description("Target specification for multi-agent execution (optional). Supports: {\"name\": \"agent-name\"} for name-based targeting, {\"labels\": {\"env\": \"prod\"}} for label-based targeting, or standard ExecutionTarget format with match/not/replicate fields.")),
+		mcp.WithBoolean("silent",
+			mcp.Description("Run as a silent execution (default: false), like the CLI's --silent: no webhooks (such as Slack or PagerDuty alerts), CDEvents or metrics, and the run is left out of Insights and workflow health. Use for debugging or validation runs. A workflow with spec.execution.silent: true always runs silent.")),
 	)
 
 	handler = func(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -238,10 +253,16 @@ func RunWorkflow(client WorkflowRunner) (tool mcp.Tool, handler server.ToolHandl
 			target = targetValue
 		}
 
+		silent, err := OptionalParam[bool](request, "silent")
+		if err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
+
 		params := RunWorkflowParams{
 			WorkflowName: workflowName,
 			Config:       config,
 			Target:       target,
+			Silent:       silent,
 		}
 
 		result, err := client.RunWorkflow(ctx, params)

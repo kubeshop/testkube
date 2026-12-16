@@ -15,5 +15,5 @@
 //
 // README.md in this directory describes the architecture, the tool patterns and usage examples.
 // The Insights board tools keep their rules in the boards package; the tools package documents how
-// they write.
+// they write, and how the Quality Gate tools depend on the Control Plane.
 package mcp

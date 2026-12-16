@@ -62,7 +62,7 @@ type JobConfig struct {
 	Annotations map[string]string `json:"annotations,omitempty" expr:"template,template"`
 
 	// namespace for execution of test workflow
-	Namespace string `json:"namespace,omitempty"`
+	Namespace string `json:"namespace,omitempty" expr:"template"`
 
 	// duration in seconds the job may be active on the node
 	ActiveDeadlineSeconds *int64 `json:"activeDeadlineSeconds,omitempty" expr:"ignore"`

@@ -109,6 +109,23 @@
 // testkube-cloud-api (js/packages/shared-types/src/workflows.ts, TestWorkflowStepParallelBase)
 // reads the same field, so it changes to the boxed form together with this one.
 //
+// # Agent steps of an execution
+//
+// AgentSteps returns the agent operation of each step in the resolved workflow of an execution,
+// nested steps and parallel steps included. RequiredAgentSteps walks the same tree and keeps only
+// the agent steps whose failure fails the execution, so a check before the start of an execution
+// fails it only for such a step. It leaves out:
+//
+//   - an optional or negative step, and the steps under it
+//   - a step with a condition other than the default, "passed" or "always", such as "failed", and
+//     the steps under it
+//   - the agent operation of an optional or negative parallel step, because the runner gives the
+//     flags of the parallel step to its own agent operation
+//   - a parallel step that starts no worker for sure: a literal maxCount of 0, or a literal count of
+//     0 with no maxCount, because the runner replaces count with maxCount when maxCount is set
+//
+// A value that is not a literal is checked, because only the runner knows it.
+//
 // # Pod-level resources
 //
 // TestWorkflowPodConfig.Resources is a TestWorkflowPodResources, not the TestWorkflowResources of

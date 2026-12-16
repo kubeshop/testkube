@@ -113,6 +113,32 @@ func TestFixtures_Invalid(t *testing.T) {
 		},
 		"mcp-server-builtin-name.yaml": {"metadata.name", "built-in Testkube MCP server"},
 		"mcp-server-missing-url.yaml":  {"spec.url", "spec.command", "only a stdio server"},
+		"qualitygate-bad.yaml": {
+			`metadata.name: Invalid value: "Release"`,
+			`spec.subject[1]: Duplicate value: "release"`,
+			`spec.where.tags[release]: Invalid value: "release": is also a subject key`,
+			`spec.where.tags[branch]: Invalid value: "main,dev": must not contain ',' or '='`,
+			`spec.checks[1].name: Duplicate value: "e2e"`,
+			"spec.checks[1].manual: Forbidden: set only one of workflowRef and manual",
+			"spec.checks[2].workflowRef.selector.matchLabels: Required value",
+			"spec.checks[3]: Required value: set workflowRef",
+			`spec.decisions.waive[0].kind: Unsupported value: "team"`,
+			`spec.decisions.hold[0].email: Invalid value: "penn": not an email address`,
+		},
+		"qualitygate-bad-pass.yaml": {
+			`spec.checks[0].pass: Invalid value: "coverage >= 80": reads "coverage"`,
+			"spec.checks[1].pass: Invalid value", "reads execution, which is set only for a check that names one Test Workflow",
+			"spec.checks[2].pass: Invalid value", "not a valid expression",
+			"spec.checks[3].pass: Forbidden: only a check with a workflowRef has a pass expression",
+		},
+		"qualitygate-bad-inputs.yaml": {
+			`spec.checks[0].manual.inputs[1st]: Invalid value: "1st"`,
+			`spec.checks[0].manual.inputs[count].default: Invalid value: "many": not an integer`,
+			"spec.checks[0].manual.inputs[flag]: Forbidden: minimum and maximum apply only to an integer or number",
+			"spec.checks[0].manual.inputs[flag].enum: Forbidden: a boolean has no enum",
+			`spec.checks[0].manual.inputs[level].enum[1]: Invalid value: "x": does not match the pattern`,
+			`spec.checks[0].manual.inputs[size].type: Unsupported value: "float"`,
+		},
 	}
 	files, err := filepath.Glob(filepath.Join("testdata", "invalid", "*.yaml"))
 	require.NoError(t, err)
@@ -331,7 +357,7 @@ func TestLookup(t *testing.T) {
 	assert.Equal(t, insightsv1.BoardKind, kind.Kind)
 	assert.Equal(t, ScopeOrganization, kind.Scope)
 
-	_, ok = LookupName("qualitygate")
+	_, ok = LookupName("dashboard")
 	assert.False(t, ok)
 
 	got, err := KindOf(&insightsv1.Board{})

@@ -1,15 +1,22 @@
 package orchestration
 
 import (
+	"bytes"
+	"context"
 	"os"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"go.uber.org/mock/gomock"
 
 	"github.com/stretchr/testify/assert"
 
+	"github.com/kubeshop/testkube/cmd/testworkflow-init/constants"
 	"github.com/kubeshop/testkube/cmd/testworkflow-init/data"
+	"github.com/kubeshop/testkube/cmd/testworkflow-init/output"
+	"github.com/kubeshop/testkube/pkg/controlplaneclient"
+	"github.com/kubeshop/testkube/pkg/credentials"
 	"github.com/kubeshop/testkube/pkg/executiondata"
 )
 
@@ -103,14 +110,7 @@ func TestGetSensitiveWords(t *testing.T) {
 // the logs is still a secret that may not be published into the execution record, where
 // another workflow could read it back through execution().outputs.
 func TestGetSensitiveValues_EnvironmentSecrets(t *testing.T) {
-	original := os.Environ()
-	t.Cleanup(func() {
-		os.Clearenv()
-		for _, item := range original {
-			key, value, _ := strings.Cut(item, "=")
-			assert.NoError(t, os.Setenv(key, value))
-		}
-	})
+	keepProcessEnv(t)
 
 	os.Clearenv()
 	require.NoError(t, os.Setenv("_01S_TOKEN", "ab"))
@@ -119,7 +119,7 @@ func TestGetSensitiveValues_EnvironmentSecrets(t *testing.T) {
 	setup := newSetup()
 	setup.initialize()
 	setup.SetSensitiveWordMinimumLength(4)
-	require.NoError(t, setup.UseEnv("01"))
+	require.NoError(t, setup.UseEnv(context.Background(), "01"))
 
 	t.Run("masking skips a value too short to mask usefully", func(t *testing.T) {
 		words := setup.GetSensitiveWords()
@@ -145,15 +145,7 @@ func TestGetSensitiveValues_EnvironmentSecrets(t *testing.T) {
 // guard inspects - the command guard only sees arguments. So a withheld output reaching
 // a variable has to stop the step here, rather than arrive at the tool as its value.
 func TestUseEnv_WithheldOutput(t *testing.T) {
-	// UseEnv replaces the process environment, so put it back for the tests after this one.
-	original := os.Environ()
-	t.Cleanup(func() {
-		os.Clearenv()
-		for _, item := range original {
-			key, value, _ := strings.Cut(item, "=")
-			assert.NoError(t, os.Setenv(key, value))
-		}
-	})
+	keepProcessEnv(t)
 
 	marker := executiondata.WithheldMarker("producer", "token")
 
@@ -164,7 +156,7 @@ func TestUseEnv_WithheldOutput(t *testing.T) {
 		setup := newSetup()
 		setup.initialize()
 
-		err := setup.UseEnv("01")
+		err := setup.UseEnv(context.Background(), "01")
 		require.Error(t, err)
 		assert.ErrorContains(t, err, `the "TOKEN" environment variable`)
 		assert.ErrorContains(t, err, "was not published outside the workflow that produced it")
@@ -181,10 +173,97 @@ func TestUseEnv_WithheldOutput(t *testing.T) {
 		setup := newSetup()
 		setup.initialize()
 
-		err := setup.UseEnv("02")
+		err := setup.UseEnv(context.Background(), "02")
 		require.Error(t, err)
 		assert.ErrorContains(t, err, `the "TOKEN" environment variable`)
 		assert.Empty(t, os.Getenv("TOKEN"), "the marker must not reach the environment")
+	})
+}
+
+// The token an identity_token() variable resolves to only exists at runtime, so UseEnv
+// is the one place that can mark it sensitive. Without that, the token would be printed
+// in the logs and could be published as a step output.
+func TestUseEnv_IdentityToken(t *testing.T) {
+	keepProcessEnv(t)
+	originalStd := output.Std
+	t.Cleanup(func() {
+		output.Std = originalStd
+		data.ClearState()
+	})
+
+	const token = "eyJhbGciOiJSUzI1NiJ9.fake-identity-token.signature"
+	ctrl := gomock.NewController(t)
+	client := controlplaneclient.NewMockClient(ctrl)
+	client.EXPECT().
+		GetIdentityToken(gomock.Any(), "env-id", "exec-id", "sts.amazonaws.com").
+		Return(token, nil).
+		Times(1)
+
+	var logs bytes.Buffer
+	output.Std = output.NewStream(&logs)
+
+	os.Clearenv()
+	require.NoError(t, os.Setenv("_01C_AWS_WEB_IDENTITY_TOKEN", `{{ identity_token("sts.amazonaws.com") }}`))
+
+	setup := newSetup()
+	setup.initialize()
+	setup.SetSensitiveWordMinimumLength(4)
+	setup.identityTokens = credentials.NewIdentityTokenRepository(func() controlplaneclient.Client {
+		return client
+	}, "env-id", "exec-id")
+	require.NoError(t, setup.UseEnv(context.Background(), "01"))
+
+	t.Run("installs the minted token", func(t *testing.T) {
+		assert.Equal(t, token, os.Getenv("AWS_WEB_IDENTITY_TOKEN"))
+	})
+
+	t.Run("masks it in the logs", func(t *testing.T) {
+		output.Std.Printf("token: %s\n", os.Getenv("AWS_WEB_IDENTITY_TOKEN"))
+		output.Std.Flush()
+		assert.NotContains(t, logs.String(), token)
+		assert.Contains(t, logs.String(), "token: *****")
+	})
+
+	t.Run("tracks it as a sensitive word and value", func(t *testing.T) {
+		assert.Contains(t, setup.GetSensitiveWords(), token)
+		assert.Contains(t, setup.GetSensitiveValues(), token)
+	})
+}
+
+// A step can save a resolved token as an output that a later container reads. That container runs its own init
+// process, so the token is sensitive there only if the state says so.
+func TestRuntimeSensitiveWords_NextContainer(t *testing.T) {
+	const token = "eyJhbGciOiJSUzI1NiJ9.fake-identity-token.signature"
+	originalStd := output.Std
+	t.Cleanup(func() {
+		output.Std = originalStd
+		data.ClearState()
+	})
+	data.ClearState()
+	output.Std = output.NewStream(&bytes.Buffer{})
+
+	resolving := newSetup()
+	resolving.AddRuntimeSensitiveWords(token)
+	require.Equal(t, []string{token}, data.GetState().GetSensitiveValues())
+
+	next := newSetup()
+	next.SetSensitiveWordMinimumLength(4)
+	require.NotContains(t, next.GetSensitiveValues(), token)
+	next.RestoreRuntimeSensitiveWords()
+
+	t.Run("masks it in the logs", func(t *testing.T) {
+		var logs bytes.Buffer
+		stream := output.NewStream(&logs)
+		stream.SetSensitiveWords(next.GetSensitiveWords())
+		stream.Printf("token: %s\n", token)
+		stream.Flush()
+		assert.NotContains(t, logs.String(), token)
+	})
+
+	t.Run("withholds an output holding it", func(t *testing.T) {
+		publishable, withheld := data.PartitionSensitiveOutputs(map[string]string{"token": token}, next.GetSensitiveValues())
+		assert.Empty(t, publishable)
+		assert.Equal(t, []string{"token"}, withheld)
 	})
 }
 
@@ -222,4 +301,50 @@ func TestSetupInitialize_TableDriven(t *testing.T) {
 			assert.Equal(t, tc.expectedEnvGroups, setup.envGroups)
 		})
 	}
+}
+
+func TestUseEnv_StepValues(t *testing.T) {
+	keepProcessEnv(t)
+	t.Cleanup(data.ClearState)
+
+	tests := []struct {
+		name string
+		expr string
+		want string
+	}{
+		{name: "an output of an earlier step", expr: "{{ step.produce.outputs.word }}", want: "hello"},
+		{name: "an output with shell text stays one literal value", expr: "{{ step.produce.outputs.untrusted }}", want: `go"; $(id) #`},
+		{name: "the status of an earlier step", expr: "{{ step.produce.status }}", want: "timeout"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			data.ClearState()
+			timeout := constants.StepStatusTimeout
+			step := data.GetState().GetStep("rproduce")
+			step.Id = "produce"
+			step.Status = &timeout
+			data.GetState().SetStepOutput("produce", "word", "hello")
+			data.GetState().SetStepOutput("produce", "untrusted", `go"; $(id) #`)
+			t.Setenv("_01C_VALUE", tt.expr)
+
+			setup := newSetup()
+			setup.initialize()
+			require.NoError(t, setup.UseEnv(context.Background(), "01"))
+			assert.Equal(t, tt.want, os.Getenv("VALUE"))
+		})
+	}
+}
+
+// keepProcessEnv puts the whole process environment back after the test. UseEnv clears the
+// environment, so t.Setenv is not sufficient: it restores only the keys that it set.
+func keepProcessEnv(t *testing.T) {
+	t.Helper()
+	original := os.Environ()
+	t.Cleanup(func() {
+		os.Clearenv()
+		for _, item := range original {
+			key, value, _ := strings.Cut(item, "=")
+			assert.NoError(t, os.Setenv(key, value))
+		}
+	})
 }

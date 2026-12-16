@@ -95,8 +95,12 @@ func tokenizeNext(exp string, i int) (token, int, error) {
 				}
 			}
 			decoder := json.NewDecoder(bytes.NewBuffer([]byte(exp[i:])))
+			decoder.UseNumber()
 			var val interface{}
 			err := decoder.Decode(&val)
+			if err == nil {
+				val, err = decodeLiteralNumbers(val)
+			}
 			if err != nil {
 				return token{}, i, fmt.Errorf("error while decoding JSON from index %d in expression: %s: %w", i, exp, err)
 			}
@@ -136,4 +140,37 @@ func mustTokenize(exp string) []token {
 		panic(err)
 	}
 	return tokens
+}
+
+// maxExactFloatInt is 2^53, the largest range in which a float64 holds every integer.
+const maxExactFloatInt = 1 << 53
+
+// decodeLiteralNumbers turns the json.Number values of a literal into float64, as
+// decoding without UseNumber did, except for whole numbers that a float64 can't hold
+// exactly. Those become int64, so a literal like 1700000000123456789 (a timestamp in
+// nanoseconds) keeps every digit instead of being rounded to 1700000000123456768.
+func decodeLiteralNumbers(v interface{}) (interface{}, error) {
+	var err error
+	switch t := v.(type) {
+	case json.Number:
+		if i, err := t.Int64(); err == nil && (i > maxExactFloatInt || i < -maxExactFloatInt) {
+			return i, nil
+		}
+		return t.Float64()
+	case map[string]interface{}:
+		for k := range t {
+			if t[k], err = decodeLiteralNumbers(t[k]); err != nil {
+				return nil, err
+			}
+		}
+		return t, nil
+	case []interface{}:
+		for i := range t {
+			if t[i], err = decodeLiteralNumbers(t[i]); err != nil {
+				return nil, err
+			}
+		}
+		return t, nil
+	}
+	return v, nil
 }

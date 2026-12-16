@@ -16,6 +16,7 @@ import (
 	aiv1 "github.com/kubeshop/testkube/api/ai/v1alpha1"
 	commonv1 "github.com/kubeshop/testkube/api/common/v1"
 	insightsv1 "github.com/kubeshop/testkube/api/insights/v1alpha1"
+	qualitygatesv1 "github.com/kubeshop/testkube/api/qualitygates/v1alpha1"
 )
 
 // lastAppliedAnnotation is kubectl's copy of the applied object, which a
@@ -175,6 +176,9 @@ func PrepareForApply(obj Object) (Object, error) {
 		o.ObjectMeta = meta
 		o.Status = commonv1.ControlPlaneResourceStatus{}
 	case *aiv1.Skill:
+		o.ObjectMeta = meta
+		o.Status = commonv1.ControlPlaneResourceStatus{}
+	case *qualitygatesv1.QualityGate:
 		o.ObjectMeta = meta
 		o.Status = commonv1.ControlPlaneResourceStatus{}
 	}

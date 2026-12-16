@@ -30,6 +30,7 @@ import (
 	"github.com/kubeshop/testkube/pkg/cloud"
 	"github.com/kubeshop/testkube/pkg/configmap"
 	"github.com/kubeshop/testkube/pkg/controlplaneclient"
+	"github.com/kubeshop/testkube/pkg/grpcutils"
 	phttp "github.com/kubeshop/testkube/pkg/http"
 	"github.com/kubeshop/testkube/pkg/imageinspector"
 	"github.com/kubeshop/testkube/pkg/k8sclient"
@@ -45,6 +46,11 @@ var (
 	cloudMu     sync.Mutex
 	cloudClient cloud.TestKubeCloudAPIClient
 	cloudConn   *grpc.ClientConn
+)
+
+const (
+	proContextAttempts   = 3
+	proContextRetryDelay = 500 * time.Millisecond
 )
 
 func loadProContext() (*cloud.ProContextResponse, error) {
@@ -70,7 +76,20 @@ func loadProContext() (*cloud.ProContextResponse, error) {
 	if err != nil {
 		return nil, err
 	}
-	proContext, err := cloudInternal.GetProContext(ctx, &emptypb.Empty{})
+	// A restart of the control plane at the start of a step is a transient error, and the step
+	// would fail on it, so the read tries again a few times.
+	var proContext *cloud.ProContextResponse
+	for attempt := 1; ; attempt++ {
+		proContext, err = cloudInternal.GetProContext(ctx, &emptypb.Empty{})
+		if err == nil || attempt == proContextAttempts || !grpcutils.IsTransient(err) {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return nil, err
+		case <-time.After(time.Duration(attempt) * proContextRetryDelay):
+		}
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -83,12 +102,20 @@ func IsExternalStorage() bool {
 	return capabilities.Enabled(GetCapabilities(), capabilities.CapabilityCloudStorage)
 }
 
-func GetCapabilities() []*cloud.Capability {
+// ReadCapabilities returns the capabilities that the control plane publishes. Unlike
+// GetCapabilities, it returns the error when the toolkit cannot read them, so a caller can tell a
+// failed read from a control plane that does not publish a capability.
+func ReadCapabilities() ([]*cloud.Capability, error) {
 	proContext, err := loadProContext()
 	if err != nil {
-		return nil
+		return nil, err
 	}
-	return proContext.Capabilities
+	return proContext.Capabilities, nil
+}
+
+func GetCapabilities() []*cloud.Capability {
+	published, _ := ReadCapabilities()
+	return published
 }
 
 func HasJunitSupport() bool {
@@ -145,11 +172,22 @@ func Testkube() client.Client {
 		port = int(portStr)
 	}
 	if config2.UseProxy() {
-		return client.NewProxyAPIClient(Kubernetes(), client.NewAPIConfig(config2.Namespace(), host, port))
+		service, namespace := proxyTarget(host, config2.Namespace())
+		return client.NewProxyAPIClient(Kubernetes(), client.NewAPIConfig(namespace, service, port))
 	}
 	httpClient := phttp.NewClient(true)
 	sseClient := phttp.NewSSEClient(true)
 	return client.NewDirectAPIClient(httpClient, sseClient, fmt.Sprintf("http://%s", net.JoinHostPort(host, strconv.Itoa(port))), "")
+}
+
+// proxyTarget reads the Service and its namespace from a host in the form <service>.<namespace>[.svc.<domain>.].
+// A host without a dot names a Service in the namespace of the execution.
+func proxyTarget(host, executionNamespace string) (service, namespace string) {
+	parts := strings.SplitN(host, ".", 3)
+	if len(parts) < 2 || parts[1] == "" {
+		return parts[0], executionNamespace
+	}
+	return parts[0], parts[1]
 }
 
 func CloudInternal() (cloud.TestKubeCloudAPIClient, error) {

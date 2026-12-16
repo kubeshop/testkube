@@ -9,4 +9,8 @@ message ControlPlaneResourceId {
   string resource = 1;
   // name is the resource's metadata.name.
   string name = 2;
+  // namespace is the Kubernetes namespace the object was deleted from.
+  // Optional: when empty the Control Plane uses the agent's default namespace,
+  // as before this field existed.
+  string namespace = 3;
 }

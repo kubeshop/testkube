@@ -5,6 +5,7 @@ import "github.com/kubeshop/testkube/pkg/mcp/tools"
 type Client interface {
 	tools.ArtifactLister
 	tools.ArtifactReader
+	tools.ArtifactURLGetter
 
 	tools.ExecutionLogger
 	tools.ExecutionLister
@@ -52,4 +53,19 @@ type Client interface {
 	tools.BoardUpdater
 	tools.BoardDeleter
 	tools.BoardInsightQuerier
+
+	// Quality Gate interfaces
+	tools.QualityGateLister
+	tools.QualityGateGetter
+	tools.QualityGateCreator
+	tools.QualityGateUpdater
+	tools.QualityGateDeleter
+	tools.QualityGateEvaluationLister
+	tools.QualityGateEvaluationCreator
+	tools.QualityGateEvaluationGetter
+	tools.QualityGateEvaluationDeleter
+	tools.QualityGateEvaluationRecomputer
+	tools.QualityGateEvaluationHistoryLister
+	tools.QualityGateAttestationLister
+	tools.QualityGateAttestationCreator
 }

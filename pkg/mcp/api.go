@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -332,7 +333,52 @@ func (c *APIClient) ListArtifacts(ctx context.Context, executionID string) (stri
 }
 
 func (c *APIClient) ReadArtifact(ctx context.Context, executionID, filename string, params tools.ArtifactReadParams) (string, error) {
-	response, err := c.makeRequest(ctx, APIRequest{
+	artifactURL, response, err := c.artifactURL(ctx, executionID, filename)
+	if err != nil {
+		return "", err
+	}
+	// Without a URL the response is the content itself (could be JSON artifact content).
+	if artifactURL == "" {
+		return response, nil
+	}
+
+	req, err := http.NewRequestWithContext(ctx, "GET", artifactURL, nil)
+	if err != nil {
+		return "", fmt.Errorf("failed to create download request: %w", err)
+	}
+
+	resp, err := c.client.Do(req)
+	if err != nil {
+		return "", fmt.Errorf("failed to download artifact: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return "", fmt.Errorf("failed to download artifact: %d %s", resp.StatusCode, resp.Status)
+	}
+
+	content, err := tools.ReadArtifactContent(resp.Body, resp.ContentLength)
+	if err != nil {
+		return "", fmt.Errorf("failed to read artifact content: %w", err)
+	}
+	return content, nil
+}
+
+func (c *APIClient) GetArtifactURL(ctx context.Context, executionID, filename string) (string, error) {
+	artifactURL, _, err := c.artifactURL(ctx, executionID, filename)
+	if err != nil {
+		return "", err
+	}
+	if artifactURL == "" {
+		return "", errors.New("the Control Plane returned no download URL for this artifact")
+	}
+	return artifactURL, nil
+}
+
+// artifactURL asks the Control Plane for the signed URL of an artifact. When the answer holds no
+// URL, artifactURL is empty and response is the raw answer.
+func (c *APIClient) artifactURL(ctx context.Context, executionID, filename string) (artifactURL, response string, err error) {
+	response, err = c.makeRequest(ctx, APIRequest{
 		Method: "POST",
 		Path:   "/test-workflow-executions/{executionId}/artifacts",
 		Scope:  ApiScopeOrgEnv,
@@ -344,53 +390,26 @@ func (c *APIClient) ReadArtifact(ctx context.Context, executionID, filename stri
 		},
 	})
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 
-	// Try to parse as JSON to check if it's a URL response
 	var urlResponse struct {
 		URL  string `json:"url"`
 		Data struct {
 			URL string `json:"url"`
 		} `json:"data"`
 	}
-
-	if err := json.Unmarshal([]byte(response), &urlResponse); err == nil {
-		// Check if we have a URL to download from
-		artifactURL := urlResponse.URL
-		if artifactURL == "" && urlResponse.Data.URL != "" {
-			artifactURL = urlResponse.Data.URL
-		}
-
-		// Only treat as URL response if we actually have a URL that looks like a URL
-		if artifactURL != "" && (strings.HasPrefix(artifactURL, "http://") || strings.HasPrefix(artifactURL, "https://")) {
-			// This is a URL response, we must download the content
-			req, err := http.NewRequestWithContext(ctx, "GET", artifactURL, nil)
-			if err != nil {
-				return "", fmt.Errorf("failed to create download request: %w", err)
-			}
-
-			resp, err := c.client.Do(req)
-			if err != nil {
-				return "", fmt.Errorf("failed to download artifact: %w", err)
-			}
-			defer resp.Body.Close()
-
-			if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-				return "", fmt.Errorf("failed to download artifact: %d %s", resp.StatusCode, resp.Status)
-			}
-
-			bodyBytes, err := io.ReadAll(resp.Body)
-			if err != nil {
-				return "", fmt.Errorf("failed to read artifact content: %w", err)
-			}
-
-			return string(bodyBytes), nil
-		}
+	if err := json.Unmarshal([]byte(response), &urlResponse); err != nil {
+		return "", response, nil
 	}
-
-	// If not a URL response, return the content as-is (could be JSON artifact content)
-	return response, nil
+	artifactURL = urlResponse.URL
+	if artifactURL == "" {
+		artifactURL = urlResponse.Data.URL
+	}
+	if !strings.HasPrefix(artifactURL, "http://") && !strings.HasPrefix(artifactURL, "https://") {
+		return "", response, nil
+	}
+	return artifactURL, response, nil
 }
 
 func (c *APIClient) GetExecutionLogs(ctx context.Context, executionID string, params tools.ExecutionLogParams) (string, error) {
@@ -692,6 +711,10 @@ func (c *APIClient) RunWorkflow(ctx context.Context, params tools.RunWorkflowPar
 
 	if params.Target != nil {
 		body["target"] = convertTargetToExecutionTarget(params.Target)
+	}
+
+	if params.Silent {
+		maps.Copy(body, tools.SilentExecutionFields())
 	}
 
 	return c.makeRequest(ctx, APIRequest{

@@ -36,7 +36,7 @@ const (
 var ansiEscapeRe = regexp.MustCompile(`\x1b(\[[0-9;]*[A-Za-z]?)?`)
 
 func Run(ctx context.Context, run lite.ActionExecute, container lite.LiteActionContainer) {
-	machine := runtime.GetInternalTestWorkflowMachine()
+	machine := runtime.GetInternalTestWorkflowMachine(ctx)
 	state := data.GetState()
 	step := state.GetStep(run.Ref)
 
