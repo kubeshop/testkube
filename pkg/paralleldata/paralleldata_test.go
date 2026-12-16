@@ -130,3 +130,19 @@ func TestScopedParallelFunction(t *testing.T) {
 		assert.Contains(t, err.Error(), "there is no worker 1")
 	})
 }
+
+func TestParallelFunctionArguments(t *testing.T) {
+	groups := map[string]Group{"shard": {Count: 1, Workers: []Worker{{Index: 0}}}}
+	tests := map[string]string{
+		`parallel("shard").status`:          "expects 2 arguments, 1 provided",
+		`parallel(1, 0).status`:             "expects the reference to be a string",
+		`parallel("", 0).status`:            "expects a non-empty reference",
+		`parallel("shard", "first").status`: "expects the index to be a number",
+	}
+	for expression, wantErr := range tests {
+		t.Run(expression, func(t *testing.T) {
+			_, err := resolve(t, expression, NewMachine(groups))
+			require.ErrorContains(t, err, wantErr)
+		})
+	}
+}

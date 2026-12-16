@@ -332,3 +332,14 @@ func TestProcessWorkerNotificationsUpdates(t *testing.T) {
 		assert.False(t, update.result.FinishedAt.IsZero())
 	})
 }
+
+func TestPublishWorkers(t *testing.T) {
+	cfg := config.NewConfigV2ForTest(testworkflowconfig.InternalConfig{})
+
+	assert.Empty(t, captureStdout(t, func() { publishWorkers(cfg, "", paralleldata.Group{Count: 1}) }),
+		"a step with no id records nothing")
+
+	out := captureStdout(t, func() { publishWorkers(cfg, "shard", paralleldata.Group{Count: 2}) })
+	assert.Contains(t, out, paralleldata.InstructionName("shard"))
+	assert.Contains(t, out, `"workers":[]`, "no worker is an empty list")
+}

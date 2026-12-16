@@ -1328,6 +1328,11 @@ func (o *ResumeOrchestrator) resumeAllWorkers(ctx context.Context) {
 	}
 }
 
+// workerRunner runs one worker until it ends. onResult is called with the result before the cleanup.
+type workerRunner interface {
+	ExecuteWorker(ctx context.Context, worker WorkerSpec, paramsSpec *commontcl.ParamsSpec, onResult ...func(passed bool, result *testkube.TestWorkflowResult, err error)) (bool, error)
+}
+
 // parallelRun holds the workers of a parallel step and what their execution needs.
 type parallelRun struct {
 	workers           []WorkerSpec
@@ -1344,8 +1349,7 @@ type parallelRun struct {
 
 // execute runs the workers with the parallelism limit, and blocks until all of them end.
 func (r *parallelRun) execute(ctx context.Context) *ParallelExecutionResult {
-	// The specs, namespaces and descriptions keep the order of the workers
-	specs := make([]testworkflowsv1.TestWorkflowSpec, len(r.workers))
+	// The namespaces and descriptions keep the order of the workers
 	namespaces := make([]string, len(r.workers))
 	descriptions := make([]string, len(r.workers))
 	for i, worker := range r.workers {
@@ -1353,7 +1357,6 @@ func (r *parallelRun) execute(ctx context.Context) *ParallelExecutionResult {
 			Index:       int(worker.Index),
 			Description: worker.Description,
 		})
-		specs[i] = worker.Spec
 		namespaces[i] = worker.Namespace
 		descriptions[i] = worker.Description
 	}
@@ -1372,15 +1375,7 @@ func (r *parallelRun) execute(ctx context.Context) *ParallelExecutionResult {
 	executor.parallelGroups = r.groups
 	executor.outputs = newWorkerOutputs()
 
-	failures := &workerFailures{}
-
-	// ExecuteParallel callback. Returns true if worker passed, false if failed
-	run := func(index int64, namespace string, spec *testworkflowsv1.TestWorkflowSpec) bool {
-		worker := r.worker(index, namespace)
-		worker.Spec = *spec
-		return r.executeWorker(execCtx, cancel, executor, worker, failures)
-	}
-	spawn.ExecuteParallel(execCtx, run, specs, namespaces, r.parallelism)
+	failures := r.runWorkers(execCtx, cancel, executor)
 
 	// Signal orchestrator to exit by closing updates channel
 	close(updates)
@@ -1388,6 +1383,28 @@ func (r *parallelRun) execute(ctx context.Context) *ParallelExecutionResult {
 	result := failures.result(r.params.Count, r.failFast)
 	result.Workers = executor.outputs.group(r.params.Count)
 	return result
+}
+
+// runWorkers runs the workers with the runner, and returns how they ended. With fail-fast, the first
+// worker that fails calls cancel, which ends execCtx and so stops the others.
+func (r *parallelRun) runWorkers(execCtx context.Context, cancel context.CancelFunc, runner workerRunner) *workerFailures {
+	specs := make([]testworkflowsv1.TestWorkflowSpec, len(r.workers))
+	namespaces := make([]string, len(r.workers))
+	for i, worker := range r.workers {
+		specs[i] = worker.Spec
+		namespaces[i] = worker.Namespace
+	}
+
+	failures := &workerFailures{}
+
+	// ExecuteParallel callback. Returns true if worker passed, false if failed
+	run := func(index int64, namespace string, spec *testworkflowsv1.TestWorkflowSpec) bool {
+		worker := r.worker(index, namespace)
+		worker.Spec = *spec
+		return r.executeWorker(execCtx, cancel, runner, worker, failures)
+	}
+	spawn.ExecuteParallel(execCtx, run, specs, namespaces, r.parallelism)
+	return failures
 }
 
 // worker returns the worker with the index and the namespace.
@@ -1402,12 +1419,12 @@ func (r *parallelRun) worker(index int64, namespace string) WorkerSpec {
 
 // executeWorker runs one worker, records how it ended in failures, and reports whether it passed.
 // With fail-fast, a worker that fails stops the others through cancel, which ends execCtx.
-func (r *parallelRun) executeWorker(execCtx context.Context, cancel context.CancelFunc, executor *WorkerExecutor, worker WorkerSpec, failures *workerFailures) bool {
+func (r *parallelRun) executeWorker(execCtx context.Context, cancel context.CancelFunc, runner workerRunner, worker WorkerSpec, failures *workerFailures) bool {
 	// The callback runs when the worker ends, before the cleanup of the worker. The shared context is
 	// read before this worker cancels it, so a canceled context means that another worker stopped
 	// this one. A worker that ended with an error before a result calls no callback.
 	reported := false
-	passed, err := executor.ExecuteWorker(execCtx, worker, r.params, func(workerPassed bool, result *testkube.TestWorkflowResult, workerErr error) {
+	passed, err := runner.ExecuteWorker(execCtx, worker, r.params, func(workerPassed bool, result *testkube.TestWorkflowResult, workerErr error) {
 		reported = true
 		if workerPassed {
 			return

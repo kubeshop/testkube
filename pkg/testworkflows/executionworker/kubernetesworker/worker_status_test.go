@@ -199,3 +199,23 @@ func TestWorker_StatusNotifications_Errors(t *testing.T) {
 		}
 	})
 }
+
+func TestStatusReader_ReadsTheCurrentStep(t *testing.T) {
+	reader := newStatusReader(&statusController{}, []testkube.TestWorkflowSignature{{Ref: "one"}, {Ref: "two"}}, false)
+	result := func(current string) *testkube.TestWorkflowResult {
+		return &testkube.TestWorkflowResult{
+			Status:         common.Ptr(testkube.RUNNING_TestWorkflowStatus),
+			Initialization: &testkube.TestWorkflowStepResult{FinishedAt: time.Now()},
+			Steps: map[string]testkube.TestWorkflowStepResult{
+				current: {QueuedAt: time.Now(), Status: common.Ptr(testkube.RUNNING_TestWorkflowStepStatus)},
+			},
+		}
+	}
+
+	for _, step := range []string{"one", "two"} {
+		n := reader.next(controller.Notification{Result: result(step)})
+		require.NotNil(t, n)
+		assert.Equal(t, step, n.Ref)
+	}
+	assert.Nil(t, reader.next(controller.Notification{Result: result("two")}))
+}
