@@ -29,6 +29,10 @@ import (
 	"github.com/kubeshop/testkube/pkg/testworkflows/testworkflowresolver"
 )
 
+// base64Flag tells a toolkit command that its specification is base64-encoded, which keeps the
+// init process from resolving the expressions in it.
+const base64Flag = "--base64"
+
 func ProcessExecute(_ testworkflowprocessor.InternalProcessor, layer testworkflowprocessor.Intermediate, container stage.Container, step testworkflowsv1.Step) (stage.Stage, error) {
 	if step.Execute == nil {
 		return nil, nil
@@ -93,7 +97,7 @@ func ProcessExecute(_ testworkflowprocessor.InternalProcessor, layer testworkflo
 	if err != nil {
 		return nil, errors.Wrap(err, "execute: encoding error")
 	}
-	container.SetArgs("--base64", encoded)
+	container.SetArgs(base64Flag, encoded)
 
 	// Add default label
 	types := make([]string, 0)
@@ -137,7 +141,7 @@ func ProcessAgent(_ testworkflowprocessor.InternalProcessor, layer testworkflowp
 		SetImage(constants.DefaultToolkitImage).
 		SetImagePullPolicy(corev1.PullIfNotPresent).
 		SetCommand(constants.DefaultToolkitPath, "agent").
-		SetArgs("--base64", encoded).
+		SetArgs(base64Flag, encoded).
 		EnableToolkit(stage.Ref())
 
 	return stage, nil
@@ -316,7 +320,7 @@ func ProcessParallel(_ testworkflowprocessor.InternalProcessor, layer testworkfl
 	if err != nil {
 		return nil, errors.Wrap(err, "parallel: encoding error")
 	}
-	args := []string{"--base64", encoded}
+	args := []string{base64Flag, encoded}
 	// The step id names the workers in parallel(), so the later steps can read what they published
 	if step.Id != "" {
 		args = append(args, "--id", step.Id)
@@ -382,7 +386,7 @@ func ProcessServicesStart(_ testworkflowprocessor.InternalProcessor, layer testw
 	if err != nil {
 		return nil, errors.Wrap(err, "services: encoding error")
 	}
-	stage.Container().SetArgs("--base64", encoded)
+	stage.Container().SetArgs(base64Flag, encoded)
 
 	return stage, nil
 }
