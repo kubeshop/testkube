@@ -60,6 +60,15 @@
 //  3. The level is simplified with its nested bodies detached.
 //  4. The resolver recurses into each body.
 //
+// A call whose arguments resolve only inside the worker, such as parallel("seed", env.INDEX),
+// outlasts both resolutions. The worker then carries the groups it can still read in its
+// internal configuration (InternalConfig.ParallelGroups), where data.ParallelGroups finds them,
+// and its own parallel steps pass them on to nested workers. forwardedGroups in parallel.go
+// picks them: the groups References finds in the final spec, or all of them when a reference is
+// itself an expression, without the ids the worker declares. They may take 64 KiB, because the
+// configuration reaches the pod in one environment variable. A larger set fails the worker before
+// its pod is created.
+//
 // Worker specs are resolved twice, in buildSingleWorkerSpec and again in ExecuteWorker. While
 // a name still holds an expression in the first pass, that level and the levels in it defer
 // parallel() to the second pass, which derives the id from the name as it is. Keep

@@ -11,6 +11,7 @@ package commands
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -19,6 +20,7 @@ import (
 
 	testworkflowsv1 "github.com/kubeshop/testkube/api/testworkflows/v1"
 	"github.com/kubeshop/testkube/cmd/tcl/testworkflow-toolkit/spawn"
+	"github.com/kubeshop/testkube/cmd/testworkflow-init/data"
 	"github.com/kubeshop/testkube/cmd/testworkflow-toolkit/env/config"
 	"github.com/kubeshop/testkube/internal/common"
 	"github.com/kubeshop/testkube/pkg/api/v1/testkube"
@@ -342,4 +344,95 @@ func TestPublishWorkers(t *testing.T) {
 	out := captureStdout(t, func() { publishWorkers(cfg, "shard", paralleldata.Group{Count: 2}) })
 	assert.Contains(t, out, paralleldata.InstructionName("shard"))
 	assert.Contains(t, out, `"workers":[]`, "no worker is an empty list")
+}
+
+// workerReads evaluates a template as the pod of the worker does, with the groups its parent passed to it.
+func workerReads(t *testing.T, forwarded map[string]paralleldata.Group, template string) (string, error) {
+	t.Helper()
+	data.ClearState()
+	t.Cleanup(data.ClearState)
+	data.GetState().InternalConfig.ParallelGroups = forwarded
+	env := expressions.NewMachine().Register("env.INDEX", "0").Register("env.STEP", "seed")
+	return expressions.EvalTemplate(template, env, data.ParallelDataMachine())
+}
+
+func TestForwardedGroups(t *testing.T) {
+	const readSeedByEnv = `echo {{ parallel("seed", env.INDEX).outputs.value }}`
+
+	// finalSpec is the specification a worker starts with, after both resolutions in the parent pod
+	finalSpec := func(t *testing.T, steps ...testworkflowsv1.Step) *testworkflowsv1.TestWorkflowSpec {
+		t.Helper()
+		parallel := &testworkflowsv1.StepParallel{Steps: steps}
+		require.NoError(t, resolveWorkerSpec(parallel, parentGroups, false))
+		spec := parallel.NewTestWorkflowSpec()
+		require.NoError(t, resolveWorkerSpec(spec, parentGroups, true))
+		return spec
+	}
+
+	t.Run("an index that resolves inside the worker reads the parent group", func(t *testing.T) {
+		spec := finalSpec(t, shellStep("Read", readSeedByEnv))
+		forwarded, err := forwardedGroups(spec, parentGroups)
+		require.NoError(t, err)
+		assert.Equal(t, map[string]paralleldata.Group{"seed": parentGroups["seed"]}, forwarded, "only what the worker reads")
+
+		value, err := workerReads(t, forwarded, spec.Steps[0].Shell)
+		require.NoError(t, err)
+		assert.Equal(t, "echo from-parent", value)
+	})
+
+	t.Run("a step that resolves inside the worker may be any parent group", func(t *testing.T) {
+		spec := finalSpec(t, shellStep("Read", `echo {{ parallel(env.STEP, 0).outputs.value }}`))
+		forwarded, err := forwardedGroups(spec, parentGroups)
+		require.NoError(t, err)
+		assert.Equal(t, parentGroups, forwarded)
+
+		value, err := workerReads(t, forwarded, spec.Steps[0].Shell)
+		require.NoError(t, err)
+		assert.Equal(t, "echo from-parent", value)
+	})
+
+	t.Run("a condition reads the parent group too", func(t *testing.T) {
+		step := shellStep("Read", "true")
+		step.Condition = `parallel("seed", env.INDEX).outputs.value == "from-parent"`
+		forwarded, err := forwardedGroups(finalSpec(t, step), parentGroups)
+		require.NoError(t, err)
+		assert.Contains(t, forwarded, "seed")
+	})
+
+	t.Run("a nested worker gets the group through this one", func(t *testing.T) {
+		forwarded, err := forwardedGroups(finalSpec(t, parallelStep("", "inner", shellStep("Read", readSeedByEnv))), parentGroups)
+		require.NoError(t, err)
+		assert.Contains(t, forwarded, "seed")
+	})
+
+	t.Run("the worker's own step is never answered by the parent group", func(t *testing.T) {
+		spec := finalSpec(t, shellStep("Read too early", readSeedByEnv), parallelStep("", "seed"))
+		forwarded, err := forwardedGroups(spec, parentGroups)
+		require.NoError(t, err)
+		assert.NotContains(t, forwarded, "seed")
+
+		_, err = workerReads(t, forwarded, spec.Steps[0].Shell)
+		assert.ErrorContains(t, err, `unknown parallel step "seed"`)
+	})
+
+	t.Run("nothing is passed when the parent resolved every call", func(t *testing.T) {
+		forwarded, err := forwardedGroups(finalSpec(t, shellStep("Read", readSeed)), parentGroups)
+		require.NoError(t, err)
+		assert.Empty(t, forwarded)
+	})
+
+	t.Run("nothing is passed when no parallel step finished", func(t *testing.T) {
+		forwarded, err := forwardedGroups(finalSpec(t, shellStep("Read", readSeedByEnv)), nil)
+		require.NoError(t, err)
+		assert.Empty(t, forwarded)
+	})
+
+	t.Run("more than the pod can carry is refused", func(t *testing.T) {
+		large := map[string]paralleldata.Group{"seed": {Count: 1, Workers: []paralleldata.Worker{{
+			Outputs: map[string]string{"value": strings.Repeat("x", maxForwardedGroupsSize)},
+		}}}}
+		_, err := forwardedGroups(finalSpec(t, shellStep("Read", readSeedByEnv)), large)
+		assert.ErrorContains(t, err, "the worker reads the outputs of seed")
+		assert.ErrorContains(t, err, "over the limit")
+	})
 }

@@ -155,6 +155,7 @@ func (w *worker) Execute(ctx context.Context, request executionworkertypes.Execu
 		scheduledAt = request.Execution.ScheduledAt
 	}
 	cfg := w.buildInternalConfig(resourceId, request.ArtifactsPathPrefix, request.Execution, request.ControlPlane, request.Workflow, request.Token)
+	cfg.ParallelGroups = request.ParallelGroups
 	secrets := w.buildSecrets(request.Secrets)
 
 	// Ensure the execution namespace is allowed

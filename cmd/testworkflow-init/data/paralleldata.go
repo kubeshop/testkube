@@ -2,6 +2,7 @@ package data
 
 import (
 	"encoding/json"
+	"maps"
 
 	"github.com/kubeshop/testkube/cmd/testworkflow-init/output"
 	"github.com/kubeshop/testkube/pkg/expressions"
@@ -11,8 +12,12 @@ import (
 // ParallelGroups rebuilds what the workers of the finished parallel steps published,
 // keyed by the step id. Each group was recorded as a hint by the `parallel` step, so it
 // survives across steps and across processes.
+//
+// A worker of a parallel step also reads the groups that its parent pod passed to it. A group
+// recorded here replaces one of those with the same id.
 func ParallelGroups() map[string]paralleldata.Group {
 	groups := make(map[string]paralleldata.Group)
+	maps.Copy(groups, GetState().InternalConfig.ParallelGroups)
 	for stepId, raw := range GetState().GetOutputsWithPrefix(paralleldata.InstructionPrefix) {
 		var group paralleldata.Group
 		if err := json.Unmarshal([]byte(raw), &group); err != nil {

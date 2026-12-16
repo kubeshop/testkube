@@ -167,6 +167,33 @@ spec:
           echo "outer worker reads shard_0: {{ parallel("shard_0", 0).outputs.value }}"
           [ "{{ parallel("shard_0", 0).outputs.value }}" = "own" ] || exit 1
 
+  # The index resolves only inside the worker, so the worker carries the group of the parent.
+  - name: Read with an argument from the worker
+    id: late
+    parallel:
+      count: 1
+      container:
+        env:
+        - name: INDEX
+          value: "0"
+      steps:
+      - name: Read the parent seed
+        shell: |
+          echo "worker reads: {{ parallel("seed", env.INDEX).outputs.value }}"
+          [ "{{ parallel("seed", env.INDEX).outputs.value }}" = "from-parent" ] || exit 1
+      - name: Read the parent seed in a nested worker
+        parallel:
+          count: 1
+          container:
+            env:
+            - name: INDEX
+              value: "0"
+          steps:
+          - name: Read
+            shell: |
+              echo "nested worker reads: {{ parallel("seed", env.INDEX).outputs.value }}"
+              [ "{{ parallel("seed", env.INDEX).outputs.value }}" = "from-parent" ] || exit 1
+
   - name: Named from the parent
     id: named
     parallel:

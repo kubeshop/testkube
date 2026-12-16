@@ -6,6 +6,7 @@ import (
 
 	testworkflowsv1 "github.com/kubeshop/testkube/api/testworkflows/v1"
 	"github.com/kubeshop/testkube/pkg/api/v1/testkube"
+	"github.com/kubeshop/testkube/pkg/paralleldata"
 	"github.com/kubeshop/testkube/pkg/testworkflows/executionworker/utils"
 	"github.com/kubeshop/testkube/pkg/testworkflows/testworkflowconfig"
 )
@@ -33,6 +34,8 @@ type ExecuteRequest struct {
 	Execution           testworkflowconfig.ExecutionConfig
 	ControlPlane        testworkflowconfig.ControlPlaneConfig // TODO: Think if it's required
 	ArtifactsPathPrefix string
+	// ParallelGroups are the parallel steps of the caller that the workflow reads with parallel().
+	ParallelGroups map[string]paralleldata.Group
 }
 
 type ServiceRequest struct {

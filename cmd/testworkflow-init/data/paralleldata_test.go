@@ -58,3 +58,18 @@ func TestParallelDataInConditionAndResult(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, constants.StepStatusFailed, status)
 }
+
+func TestParallelGroupsOfTheParentPod(t *testing.T) {
+	ClearState()
+	t.Cleanup(ClearState)
+
+	group := func(value string) paralleldata.Group {
+		return paralleldata.Group{Count: 1, Workers: []paralleldata.Worker{{Outputs: map[string]string{"value": value}}}}
+	}
+	passed := map[string]paralleldata.Group{"seed": group("from-parent"), "shard": group("from-parent")}
+	GetState().InternalConfig.ParallelGroups = passed
+	GetState().SetOutput("step", paralleldata.InstructionName("shard"), group("own"))
+
+	assert.Equal(t, map[string]paralleldata.Group{"seed": group("from-parent"), "shard": group("own")}, ParallelGroups())
+	assert.Equal(t, group("from-parent"), passed["shard"], "the configuration is not changed")
+}

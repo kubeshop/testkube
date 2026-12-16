@@ -12,8 +12,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -451,6 +453,43 @@ func resolveWorkerSpec(spec interface{}, groups map[string]paralleldata.Group, f
 	}
 	scope := workerScope{groups: groups, final: final, machines: machines}
 	return scope.resolve([]interface{}{spec}, lists, map[string]bool{}, false)
+}
+
+// maxForwardedGroupsSize bounds the groups passed to a worker. They travel in the internal configuration,
+// which the init process reads from one environment variable, and Linux caps one at 128 KiB.
+const maxForwardedGroupsSize = 64 * 1024
+
+// forwardedGroups returns the groups of this pod that a worker has to carry with it: the ones a parallel()
+// call of its final specification still reads, because an argument resolves only inside the worker, such as
+// env.INDEX. A nested worker gets them through this one, so its steps count too.
+//
+// A group with the id of a parallel step the worker declares is left out. The worker reads its own step, and
+// until that step ends the call has to fail rather than read the group of this pod.
+func forwardedGroups(spec *testworkflowsv1.TestWorkflowSpec, groups map[string]paralleldata.Group) (map[string]paralleldata.Group, error) {
+	if len(groups) == 0 {
+		return nil, nil
+	}
+	refs, dynamic := paralleldata.References(spec)
+	if !dynamic && len(refs) == 0 {
+		return nil, nil
+	}
+	declared := levelParallelIds([]*[]testworkflowsv1.Step{&spec.Setup, &spec.Steps, &spec.After})
+
+	forwarded := make(map[string]paralleldata.Group)
+	for id, group := range groups {
+		if (dynamic || refs[id]) && !slices.Contains(declared, id) {
+			forwarded[id] = group
+		}
+	}
+	serialized, err := json.Marshal(forwarded)
+	if err != nil {
+		return nil, errors.Wrap(err, "passing the outputs of the earlier parallel steps")
+	}
+	if len(serialized) > maxForwardedGroupsSize {
+		return nil, fmt.Errorf("the worker reads the outputs of %s with parallel() arguments that resolve only inside the worker, and their %d bytes are over the limit of %d: use arguments that resolve before the worker starts, such as index, matrix or shard",
+			strings.Join(slices.Sorted(maps.Keys(forwarded)), ", "), len(serialized), maxForwardedGroupsSize)
+	}
+	return forwarded, nil
 }
 
 type workerScope struct {
@@ -929,6 +968,7 @@ func (e *WorkerExecutor) ExecuteWorker(ctx context.Context, worker WorkerSpec, p
 
 	// Apply final expression resolution with all context (resource, worker, PVC, params)
 	_ = resolveWorkerSpec(&worker.Spec, e.parallelGroups, true, machine)
+	forwarded, forwardErr := forwardedGroups(&worker.Spec, e.parallelGroups)
 
 	// The log condition is evaluated in this pod, where parallel() reads only the steps that finished here
 	machine = expressions.CombinedMachines(machine, paralleldata.NewScopedMachine(e.parallelGroups, nil))
@@ -945,6 +985,12 @@ func (e *WorkerExecutor) ExecuteWorker(ctx context.Context, worker WorkerSpec, p
 	case e.updates <- Update{index: worker.Index}:
 	}
 
+	if forwardErr != nil {
+		log("error", "failed to prepare resources", forwardErr.Error())
+		e.registry.Destroy(worker.Index)
+		return false, forwardErr
+	}
+
 	// Deploy the resource with timeout
 	scheduledAt := time.Now()
 
@@ -959,6 +1005,7 @@ func (e *WorkerExecutor) ExecuteWorker(ctx context.Context, worker WorkerSpec, p
 		ControlPlane: cfg.ControlPlane,
 		// Each worker gets unique artifact path based on its index
 		ArtifactsPathPrefix: spawn.ParallelCreateResourceConfig(e.cfg, "", worker.Index).FsPrefix,
+		ParallelGroups:      forwarded,
 	})
 	if err != nil {
 		log("error", "failed to prepare resources", err.Error())
