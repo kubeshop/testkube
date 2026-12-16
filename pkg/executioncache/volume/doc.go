@@ -318,7 +318,7 @@
 // exact hit, so the step would never repair it.
 //
 // A volume that will not take an entry falls back to the object store. The open-time
-// probe cannot predict a volume filling mid-copy, so saveToVolume reports whether it
+// probe cannot predict a volume filling mid-copy, so cacheSave.toVolume reports whether it
 // settled the save. What falls through is decided by whether the other backend would
 // answer differently - and both limits do: the size, because the volume weighs the tree
 // where the archive weighs the gzip of it, and the count, because the volume counts

@@ -367,30 +367,27 @@ func runCacheSave(ctx context.Context, encoded string, mounts []string, statePat
 		return err
 	}
 
-	key := spec.Key
-	paths := spec.Paths
-
-	// Prefer what the restore stage resolved. An install may have rewritten the
-	// lockfile the key hashes, so recomputing it here could store the entry under a key
-	// no later run will look for.
+	save := &cacheSave{
+		key:        spec.Key,
+		scope:      spec.Scope,
+		paths:      spec.Paths,
+		maxSize:    maxSize,
+		repository: repository,
+		out:        out,
+	}
 	if state, ok := readCacheState(statePath); ok {
 		if state.Hit == executioncache.HitExact {
 			fmt.Fprintf(out, "cache: hit for %q, nothing to save\n", state.Key)
 			return nil
 		}
-		if state.Key != "" {
-			key = state.Key
-		}
-		if len(state.Paths) > 0 {
-			paths = state.Paths
-		}
+		save.prefer(state)
 	}
 
-	if err := validateScopedCacheKey(key); err != nil {
+	if err := validateScopedCacheKey(save.key); err != nil {
 		return err
 	}
 	if reason := executioncache.Reason(repository); reason != "" {
-		fmt.Fprintf(out, "cache: not saving %q: %s\n", key, reason)
+		fmt.Fprintf(out, "cache: not saving %q: %s\n", save.key, reason)
 		return nil
 	}
 
@@ -399,7 +396,7 @@ func runCacheSave(ctx context.Context, encoded string, mounts []string, statePat
 	// is exactly what it was, which is what a pod with no volume - or one whose volume
 	// turned out to be unusable - still runs.
 	if inbox := cacheInbox(out); inbox != nil {
-		done, err := saveToVolume(ctx, inbox, key, spec.Scope, paths, maxSize, repository, out)
+		done, err := save.toVolume(ctx, inbox)
 		inbox.Close()
 		if done {
 			return err
@@ -413,19 +410,85 @@ func runCacheSave(ctx context.Context, encoded string, mounts []string, statePat
 		// has already installed what it needed, and a save that lands somewhere is
 		// worth more than one that lands nowhere until an operator notices the volume
 		// is full.
-		fmt.Fprintf(out, "cache: storing %q in the object store instead\n", key)
+		fmt.Fprintf(out, "cache: storing %q in the object store instead\n", save.key)
 	}
+	return save.toObjectStore(ctx, mounts)
+}
 
+// cacheSave is one save of the cached paths: what to store, under which key, and where to
+// ask for the grant.
+type cacheSave struct {
+	key, scope string
+	paths      []string
+	maxSize    int64
+	repository executioncache.Repository
+	out        io.Writer
+}
+
+// prefer takes the key and the paths that the restore stage resolved.
+//
+// An install may have rewritten the lockfile the key hashes, so recomputing it here could
+// store the entry under a key no later run will look for.
+func (c *cacheSave) prefer(state executioncache.State) {
+	if state.Key != "" {
+		c.key = state.Key
+	}
+	if len(state.Paths) > 0 {
+		c.paths = state.Paths
+	}
+}
+
+// grant asks the control plane where to upload an object of this size. It returns nil when
+// there is nothing to upload, having said why unless it also returns an error.
+func (c *cacheSave) grant(ctx context.Context, size int64) (*executioncache.SaveResult, error) {
+	// Partitioned by volume exactly as the restore is, including on the object-store
+	// path: a key stored there is looked up by a runner that does have the volume.
+	upload, err := c.repository.Save(ctx, executioncache.SaveRequest{
+		Key:   scopedCacheKey(c.key),
+		Scope: executioncache.ParseScope(c.scope),
+		Size:  size,
+	})
+	if err != nil {
+		if reason, degraded := executioncache.Degraded(err); degraded {
+			fmt.Fprintf(c.out, "cache: not saving %q: %s\n", c.key, reason)
+			return nil, nil
+		}
+		return nil, err
+	}
+	if upload.AlreadyExists {
+		// Another execution stored this key between our restore and now. Entries are
+		// immutable, so there is nothing to do and nothing wrong.
+		fmt.Fprintf(c.out, "cache: %q is already stored, nothing to save\n", c.key)
+		return nil, nil
+	}
+	return &upload, nil
+}
+
+// reportFailedUpload says why an upload stored nothing. A cache that could not be saved is
+// not a failure of the step.
+func (c *cacheSave) reportFailedUpload(err error) {
+	if errors.Is(err, errCacheEntryWon) {
+		// Losing the race is not a failure. Both executions reached the same
+		// content-derived key, so the entry now stored is the one this step would
+		// have written, and the next run will hit it.
+		fmt.Fprintf(c.out, "cache: %q was stored by another execution first, nothing to save\n", c.key)
+		return
+	}
+	fmt.Fprintf(c.out, "cache: not saving %q: %s\n", c.key, err.Error())
+}
+
+// toObjectStore packs the cached paths into an archive and uploads it.
+func (c *cacheSave) toObjectStore(ctx context.Context, mounts []string) error {
 	// Timed from here, not from the upload. Packing reads and compresses the whole tree
 	// and is usually the larger half of a save, so timing only the transfer reported a
 	// number that had little to do with how long the step waited.
 	started := time.Now()
 
-	archive, size, entries, err := packCache(paths, mounts, maxSize)
+	archive, size, entries, err := packCache(c.paths, mounts, c.maxSize)
 	if err != nil {
 		if errors.Is(err, errArchiveTooLarge) {
-			fmt.Fprintf(out, "cache: not saving %q: the archive is over the %s limit\n",
-				key, humanize.Bytes(uint64(maxSize)))
+			fmt.Fprintf(c.out, "cache: not saving %q: the archive is over the %s limit\n",
+				c.key, humanize.Bytes(uint64(c.maxSize)))
 			return nil
 		}
 		return fmt.Errorf("packing the cache: %w", err)
@@ -442,7 +505,7 @@ func runCacheSave(ctx context.Context, encoded string, mounts []string, statePat
 	// the paths were never created - the install put its output somewhere else, or the
 	// step did not need to install - and either way there is nothing to cache.
 	if entries == 0 {
-		fmt.Fprintf(out, "cache: not saving %q: nothing was found under %s\n", key, strings.Join(paths, ", "))
+		fmt.Fprintf(c.out, "cache: not saving %q: nothing was found under %s\n", c.key, strings.Join(c.paths, ", "))
 		return nil
 	}
 
@@ -453,49 +516,26 @@ func runCacheSave(ctx context.Context, encoded string, mounts []string, statePat
 	// with nothing to say why. Refusing to publish it leaves a plain miss instead,
 	// which is the same outcome without the mystery.
 	if entries > cacheMaxEntries {
-		fmt.Fprintf(out, "cache: not saving %q: it holds more than %d files\n", key, cacheMaxEntries)
+		fmt.Fprintf(c.out, "cache: not saving %q: it holds more than %d files\n", c.key, cacheMaxEntries)
 		return nil
 	}
 
-	// Partitioned by volume exactly as the restore is, including on this fallback path:
-	// a key stored here is looked up by a runner that does have the volume.
-	upload, err := repository.Save(ctx, executioncache.SaveRequest{
-		Key:   scopedCacheKey(key),
-		Scope: executioncache.ParseScope(spec.Scope),
-		Size:  size,
-	})
-	if err != nil {
-		if reason, degraded := executioncache.Degraded(err); degraded {
-			fmt.Fprintf(out, "cache: not saving %q: %s\n", key, reason)
-			return nil
-		}
+	upload, err := c.grant(ctx, size)
+	if upload == nil {
 		return err
-	}
-	if upload.AlreadyExists {
-		// Another execution stored this key between our restore and now. Entries are
-		// immutable, so there is nothing to do and nothing wrong.
-		fmt.Fprintf(out, "cache: %q is already stored, nothing to save\n", key)
-		return nil
 	}
 
 	uploadStarted := time.Now()
 	if err := uploadCache(ctx, upload.URL, upload.Headers, archive, size); err != nil {
-		if errors.Is(err, errCacheEntryWon) {
-			// Losing the race is not a failure. Both executions reached the same
-			// content-derived key, so the entry now stored is the one this step would
-			// have written, and the next run will hit it.
-			fmt.Fprintf(out, "cache: %q was stored by another execution first, nothing to save\n", key)
-			return nil
-		}
-		fmt.Fprintf(out, "cache: not saving %q: %s\n", key, err.Error())
+		c.reportFailedUpload(err)
 		return nil
 	}
 
 	// Both halves are reported separately: they scale with different things - packing
 	// with the size and file count of the tree, the upload with the archive and the
 	// link - so one total hides which of them to do something about.
-	fmt.Fprintf(out, "cache: saved %q (%s in %s, %s packing and %s uploading)\n",
-		key, humanize.Bytes(uint64(size)), time.Since(started).Truncate(time.Millisecond),
+	fmt.Fprintf(c.out, "cache: saved %q (%s in %s, %s packing and %s uploading)\n",
+		c.key, humanize.Bytes(uint64(size)), time.Since(started).Truncate(time.Millisecond),
 		packed.Truncate(time.Millisecond), time.Since(uploadStarted).Truncate(time.Millisecond))
 	return nil
 }
@@ -633,74 +673,99 @@ func cacheInbox(out io.Writer) *volume.Inbox {
 // size reports how much the entry held, for the line the restore prints. It is zero
 // for an archive, whose compressed size the caller already knows from the grant.
 func downloadCache(ctx context.Context, store *volume.Store, url string, allowedPaths []string, maxUnpackedSize int64) (wrote bool, size int64, err error) {
-	client := &http.Client{Timeout: cacheTransferTimeout}
+	d := &cacheDownload{
+		client:          &http.Client{Timeout: cacheTransferTimeout},
+		store:           store,
+		url:             url,
+		allowedPaths:    allowedPaths,
+		maxUnpackedSize: maxUnpackedSize,
+	}
 
 	var lastErr error
 	for attempt := 1; attempt <= cacheRetryMaxAttempts; attempt++ {
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-		if err != nil {
-			return wrote, 0, err
-		}
-		resp, err := client.Do(req)
-		if err == nil && resp.StatusCode != http.StatusOK {
-			err = fmt.Errorf("status code %d", resp.StatusCode)
-			// An entry may have been evicted between the grant and the fetch, and a
-			// grant may have expired. Neither is worth retrying.
-			if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusForbidden {
-				resp.Body.Close()
-				return wrote, 0, err
-			}
-		}
-		if err == nil {
-			// An object either points at an entry on the shared volume or is the
-			// archive itself. Which one it is, is decided by its first bytes rather
-			// than by configuration, so an entry written before the volume existed -
-			// or by a cluster that has none - restores with nothing to get wrong.
-			body := bufio.NewReaderSize(resp.Body, volume.MaxPointerBytes)
-			head, peekErr := body.Peek(len(volume.Magic))
-			if peekErr == nil && bytes.Equal(head, []byte(volume.Magic)) {
-				wrote, size, err = restoreFromVolume(store, body, allowedPaths, maxUnpackedSize)
-				resp.Body.Close()
-
-				// A pointer that was read and could not be followed will not start
-				// working on a retry: the bytes only ever existed on the volume, and
-				// fetching the same few hundred bytes again answers the same.
-				//
-				// Failing to read it is a different thing, though. The magic is only
-				// the first bytes; the rest arrives over the same connection an
-				// archive would, and a reset part-way through is what the retries
-				// around this loop exist for. Treating every pointer outcome as final
-				// gave the pointer path less resilience than the archive path it
-				// replaced, for a failure that has nothing to do with pointers.
-				if !errors.Is(err, errPointerUnread) {
-					return wrote, size, err
-				}
-				lastErr = err
-				continue
-			}
-
-			err = common.UnpackTarball("/", body,
-				common.WithMaxTotalBytes(maxUnpackedSize),
-				common.WithMaxEntries(cacheMaxEntries),
-				common.WithAllowedRoots(allowedPaths...),
-				// Tools may trim their caches by modification time.
-				common.WithModTimes(),
-				common.WithWriteObserver(func() { wrote = true }))
-			resp.Body.Close()
-			if err == nil {
-				return wrote, 0, nil
-			}
-			// A stored entry never changes, so retrying cannot succeed.
-			var limitErr *common.UnpackLimitError
-			if errors.As(err, &limitErr) {
-				return wrote, 0, err
-			}
-		} else if resp != nil {
-			resp.Body.Close()
+		size, retry, err := d.attempt(ctx)
+		if !retry {
+			return d.wrote, size, err
 		}
 		lastErr = err
 	}
-	return wrote, 0, lastErr
+	return d.wrote, 0, lastErr
+}
+
+// cacheDownload is one entry being restored, across the attempts to fetch it.
+type cacheDownload struct {
+	client          *http.Client
+	store           *volume.Store
+	url             string
+	allowedPaths    []string
+	maxUnpackedSize int64
+
+	// wrote reports whether any attempt created something. See downloadCache.
+	wrote bool
+}
+
+// attempt fetches the entry once and restores it. retry reports that it failed in a way
+// another attempt may not.
+func (d *cacheDownload) attempt(ctx context.Context) (size int64, retry bool, err error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, d.url, nil)
+	if err != nil {
+		return 0, false, err
+	}
+	resp, err := d.client.Do(req)
+	if err != nil {
+		return 0, true, err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		// An entry may have been evicted between the grant and the fetch, and a
+		// grant may have expired. Neither is worth retrying.
+		settled := resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusForbidden
+		return 0, !settled, fmt.Errorf("status code %d", resp.StatusCode)
+	}
+
+	// An object either points at an entry on the shared volume or is the
+	// archive itself. Which one it is, is decided by its first bytes rather
+	// than by configuration, so an entry written before the volume existed -
+	// or by a cluster that has none - restores with nothing to get wrong.
+	body := bufio.NewReaderSize(resp.Body, volume.MaxPointerBytes)
+	head, err := body.Peek(len(volume.Magic))
+	if err == nil && bytes.Equal(head, []byte(volume.Magic)) {
+		return d.followPointer(body)
+	}
+	return d.unpack(body)
+}
+
+// followPointer restores the entry on the shared volume that the object points at.
+func (d *cacheDownload) followPointer(body io.Reader) (size int64, retry bool, err error) {
+	wrote, size, err := restoreFromVolume(d.store, body, d.allowedPaths, d.maxUnpackedSize)
+	d.wrote = d.wrote || wrote
+
+	// A pointer that was read and could not be followed will not start
+	// working on a retry: the bytes only ever existed on the volume, and
+	// fetching the same few hundred bytes again answers the same.
+	//
+	// Failing to read it is a different thing, though. The magic is only
+	// the first bytes; the rest arrives over the same connection an
+	// archive would, and a reset part-way through is what the retries
+	// in downloadCache exist for. Treating every pointer outcome as final
+	// gave the pointer path less resilience than the archive path it
+	// replaced, for a failure that has nothing to do with pointers.
+	return size, errors.Is(err, errPointerUnread), err
+}
+
+// unpack restores an object that is the archive itself.
+func (d *cacheDownload) unpack(body io.Reader) (size int64, retry bool, err error) {
+	err = common.UnpackTarball("/", body,
+		common.WithMaxTotalBytes(d.maxUnpackedSize),
+		common.WithMaxEntries(cacheMaxEntries),
+		common.WithAllowedRoots(d.allowedPaths...),
+		// Tools may trim their caches by modification time.
+		common.WithModTimes(),
+		common.WithWriteObserver(func() { d.wrote = true }))
+	// A stored entry never changes, so retrying one over a limit cannot succeed.
+	var limitErr *common.UnpackLimitError
+	return 0, err != nil && !errors.As(err, &limitErr), err
 }
 
 // restoreFromVolume copies an entry off the shared volume onto the filesystem.
@@ -799,62 +864,90 @@ func uploadCache(ctx context.Context, url string, headers map[string]string, arc
 
 	var lastErr error
 	for attempt := 1; attempt <= cacheRetryMaxAttempts; attempt++ {
-		if _, err := archive.Seek(0, io.SeekStart); err != nil {
-			if lastErr != nil {
-				// Whatever stopped the previous attempt is the useful half. Returning
-				// the rewind failure on its own reported a symptom of retrying and hid
-				// the reason there was anything to retry.
-				return fmt.Errorf("%w (and the archive could not be rewound to retry: %s)", lastErr, err)
-			}
+		if err := rewindArchive(archive, lastErr); err != nil {
 			return err
 		}
-		// io.NopCloser, because http.Client.Do closes the request body and the body here
-		// is the archive itself - so a plain *os.File left every attempt after the first
-		// to fail on the rewind above with "file already closed", whatever the store had
-		// actually answered.
-		req, err := http.NewRequestWithContext(ctx, http.MethodPut, url, io.NopCloser(archive))
+		req, err := newUploadRequest(ctx, url, headers, archive, size)
 		if err != nil {
 			return err
 		}
-		req.ContentLength = size
-		req.Header.Set("Content-Type", "application/gzip")
-		for name, value := range headers {
-			req.Header.Set(name, value)
-		}
 
-		resp, err := client.Do(req)
-		if err == nil {
-			status := resp.StatusCode
-			resp.Body.Close()
-			if status >= 200 && status < 300 {
-				return nil
-			}
+		status, err := sendUpload(client, req)
+		switch {
+		case err != nil:
+			// No answer at all: the request may have been applied and the response lost.
+			lastErr = err
+		case status >= 200 && status < 300:
+			return nil
+		case executioncache.UploadRefused(status):
 			// The condition refused the write, so the entry is already there. Retrying
 			// would only be refused again.
-			if executioncache.UploadRefused(status) {
-				return ambiguous(errCacheEntryWon)
-			}
-			err = fmt.Errorf("status code %d", status)
-			// None of these change on a second attempt: the first two are a grant the
-			// store will not honour, and the others are the store saying it does not
-			// implement what the request asked of it - most likely the condition that
-			// makes the write conditional at all.
-			switch status {
-			case http.StatusForbidden, http.StatusBadRequest,
-				http.StatusNotImplemented, http.StatusMethodNotAllowed:
-				return ambiguous(err)
-			}
+			return ambiguous(errCacheEntryWon)
+		case uploadRejected(status):
+			return ambiguous(fmt.Errorf("status code %d", status))
+		default:
 			// Any other status is retried, and the store answering one does not prove
 			// it did not apply the write first - a proxy can turn a stored object into
 			// a 502 on the way back.
-			mayHaveLanded = true
-		} else {
-			// No answer at all: the request may have been applied and the response lost.
-			mayHaveLanded = true
+			lastErr = fmt.Errorf("status code %d", status)
 		}
-		lastErr = err
+		mayHaveLanded = true
 	}
 	return ambiguous(lastErr)
+}
+
+// rewindArchive returns to the start of the archive before an attempt to send it. lastErr
+// is what stopped the previous attempt, if there was one.
+func rewindArchive(archive io.Seeker, lastErr error) error {
+	_, err := archive.Seek(0, io.SeekStart)
+	if err != nil && lastErr != nil {
+		// Whatever stopped the previous attempt is the useful half. Returning
+		// the rewind failure on its own reported a symptom of retrying and hid
+		// the reason there was anything to retry.
+		return fmt.Errorf("%w (and the archive could not be rewound to retry: %s)", lastErr, err)
+	}
+	return err
+}
+
+func newUploadRequest(ctx context.Context, url string, headers map[string]string, archive io.Reader, size int64) (*http.Request, error) {
+	// io.NopCloser, because http.Client.Do closes the request body and the body here
+	// is the archive itself - so a plain *os.File left every attempt after the first
+	// to fail on the rewind above with "file already closed", whatever the store had
+	// actually answered.
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, url, io.NopCloser(archive))
+	if err != nil {
+		return nil, err
+	}
+	req.ContentLength = size
+	req.Header.Set("Content-Type", "application/gzip")
+	for name, value := range headers {
+		req.Header.Set(name, value)
+	}
+	return req, nil
+}
+
+// sendUpload sends the request and returns the status the store answered.
+func sendUpload(client *http.Client, req *http.Request) (int, error) {
+	resp, err := client.Do(req)
+	if err != nil {
+		return 0, err
+	}
+	resp.Body.Close()
+	return resp.StatusCode, nil
+}
+
+// uploadRejected reports a status that a second attempt would not change.
+//
+// The first two are a grant the store will not honour, and the others are the store
+// saying it does not implement what the request asked of it - most likely the condition
+// that makes the write conditional at all.
+func uploadRejected(status int) bool {
+	switch status {
+	case http.StatusForbidden, http.StatusBadRequest,
+		http.StatusNotImplemented, http.StatusMethodNotAllowed:
+		return true
+	}
+	return false
 }
 
 // clearCachePaths empties the cached directories without removing them, because an
@@ -929,7 +1022,7 @@ func readCacheState(path string) (executioncache.State, bool) {
 	return state, true
 }
 
-// saveToVolume copies the cached tree onto the shared volume and stores a pointer to it.
+// toVolume copies the cached tree onto the shared volume and stores a pointer to it.
 //
 // The ordering is what keeps an entry from ever being half-published, and it is the
 // same ordering the archive path has, with the copy standing in for the pack:
@@ -956,20 +1049,12 @@ func readCacheState(path string) (executioncache.State, bool) {
 // answers by storing in the object store instead. Every other outcome, including the
 // ordinary ones where nothing is stored, is settled: falling back on those would store
 // a second copy of something the control plane has already ruled on.
-func saveToVolume(
-	ctx context.Context,
-	inbox *volume.Inbox,
-	key, scope string,
-	paths []string,
-	maxSize int64,
-	repository executioncache.Repository,
-	out io.Writer,
-) (done bool, err error) {
+func (c *cacheSave) toVolume(ctx context.Context, inbox *volume.Inbox) (done bool, err error) {
 	started := time.Now()
 
 	dir, staged, err := inbox.Stage()
 	if err != nil {
-		fmt.Fprintf(out, "cache: the shared volume would not take %q: %s\n", key, err.Error())
+		fmt.Fprintf(c.out, "cache: the shared volume would not take %q: %s\n", c.key, err.Error())
 		return false, nil
 	}
 	committed := false
@@ -979,8 +1064,8 @@ func saveToVolume(
 		}
 	}()
 
-	size, entries, err := volume.SaveTree(dir, paths, volume.CopyLimits{
-		MaxTotalBytes: maxSize,
+	size, entries, err := volume.SaveTree(dir, c.paths, volume.CopyLimits{
+		MaxTotalBytes: c.maxSize,
 		MaxEntries:    cacheMaxEntries,
 	})
 	if err != nil {
@@ -1000,7 +1085,7 @@ func saveToVolume(
 		// The volume filling mid-copy lands here too. The probe at open time cannot
 		// predict it, because a volume with room for a probe file can still run out
 		// during a copy of gigabytes.
-		fmt.Fprintf(out, "cache: the shared volume would not take %q: %s\n", key, err.Error())
+		fmt.Fprintf(c.out, "cache: the shared volume would not take %q: %s\n", c.key, err.Error())
 		return false, nil
 	}
 	copied := time.Since(started)
@@ -1009,7 +1094,7 @@ func saveToVolume(
 	// immutable for its lifetime, so an empty one would answer every later run with a
 	// hit that restores nothing, and no rerun could displace it.
 	if entries == 0 {
-		fmt.Fprintf(out, "cache: not saving %q: nothing was found under %s\n", key, strings.Join(paths, ", "))
+		fmt.Fprintf(c.out, "cache: not saving %q: nothing was found under %s\n", c.key, strings.Join(c.paths, ", "))
 		return true, nil
 	}
 
@@ -1017,7 +1102,7 @@ func saveToVolume(
 	if err != nil {
 		// A rename within one directory failing means the volume is sick, not that
 		// this entry is unwelcome - so this is the other case worth falling back on.
-		fmt.Fprintf(out, "cache: the shared volume would not take %q: %s\n", key, err.Error())
+		fmt.Fprintf(c.out, "cache: the shared volume would not take %q: %s\n", c.key, err.Error())
 		return false, nil
 	}
 	committed = true
@@ -1037,25 +1122,13 @@ func saveToVolume(
 	body := bytes.NewReader(volume.Encode(pointer))
 	bodyLen := int64(body.Len())
 
-	upload, err := repository.Save(ctx, executioncache.SaveRequest{
-		Key:   scopedCacheKey(key),
-		Scope: executioncache.ParseScope(scope),
-		// The pointer is the object, so this is what the bucket is about to receive.
-		// The tree itself is on a volume the control plane does not provision and
-		// cannot measure; it is bounded by maxSize above and reclaimed by the agent's
-		// sweep, not by a quota.
-		Size: bodyLen,
-	})
-	if err != nil {
-		if reason, degraded := executioncache.Degraded(err); degraded {
-			fmt.Fprintf(out, "cache: not saving %q: %s\n", key, reason)
-			return true, nil
-		}
+	// The pointer is the object, so this is what the bucket is about to receive.
+	// The tree itself is on a volume the control plane does not provision and
+	// cannot measure; it is bounded by maxSize above and reclaimed by the agent's
+	// sweep, not by a quota.
+	upload, err := c.grant(ctx, bodyLen)
+	if upload == nil {
 		return true, err
-	}
-	if upload.AlreadyExists {
-		fmt.Fprintf(out, "cache: %q is already stored, nothing to save\n", key)
-		return true, nil
 	}
 
 	uploadStarted := time.Now()
@@ -1065,11 +1138,7 @@ func saveToVolume(
 		// pointer being refused, not another execution's winning, and that pointer
 		// names this entry.
 		mayBePublished = errors.Is(err, errUploadMayHaveLanded)
-		if errors.Is(err, errCacheEntryWon) {
-			fmt.Fprintf(out, "cache: %q was stored by another execution first, nothing to save\n", key)
-			return true, nil
-		}
-		fmt.Fprintf(out, "cache: not saving %q: %s\n", key, err.Error())
+		c.reportFailedUpload(err)
 		return true, nil
 	}
 	published = true
@@ -1077,8 +1146,8 @@ func saveToVolume(
 	// Both halves are reported separately for the same reason the archive path reports
 	// them separately: the copy scales with the tree, the upload with the control
 	// plane, and one total hides which of them to do something about.
-	fmt.Fprintf(out, "cache: saved %q to the shared volume (%s in %s, %s copying and %s storing)\n",
-		key, humanize.Bytes(uint64(size)), time.Since(started).Truncate(time.Millisecond),
+	fmt.Fprintf(c.out, "cache: saved %q to the shared volume (%s in %s, %s copying and %s storing)\n",
+		c.key, humanize.Bytes(uint64(size)), time.Since(started).Truncate(time.Millisecond),
 		copied.Truncate(time.Millisecond), time.Since(uploadStarted).Truncate(time.Millisecond))
 	return true, nil
 }

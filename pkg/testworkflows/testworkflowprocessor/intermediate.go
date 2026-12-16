@@ -194,7 +194,7 @@ func (s *intermediate) AppendStepCacheVolume(cfg *testworkflowconfig.StepCacheVo
 	return s
 }
 
-// StepCacheInboxName is what this execution's inbox is called from the volume root.
+// StepCacheVolumeID identifies the attached volume, and is empty when there is none.
 func (s *intermediate) StepCacheVolumeID() string {
 	if s.StepCacheVolume == nil {
 		return ""
@@ -202,6 +202,7 @@ func (s *intermediate) StepCacheVolumeID() string {
 	return s.StepCacheVolume.ID
 }
 
+// StepCacheInboxName is what this execution's inbox is called from the volume root.
 func (s *intermediate) StepCacheInboxName() string {
 	return s.stepCacheInboxName
 }

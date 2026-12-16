@@ -124,3 +124,64 @@ func TestListAsksTheApiServerForExecutionJobsOnly(t *testing.T) {
 	assert.Contains(t, selectors[0], constants.ResourceIdLabelName,
 		"the namespace holds Jobs that are not executions, and they are not this query's business")
 }
+
+func TestListFilters(t *testing.T) {
+	job := func(id, rootID, namespace, organization, environment string) *batchv1.Job {
+		job := executionJob(t, id, id)
+		encoded, err := json.Marshal(testworkflowconfig.InternalConfig{
+			Execution: testworkflowconfig.ExecutionConfig{Id: rootID, OrganizationId: organization, EnvironmentId: environment},
+			Resource:  testworkflowconfig.ResourceConfig{Id: id, RootId: rootID},
+		})
+		require.NoError(t, err)
+		job.Namespace = namespace
+		job.Labels[constants.RootResourceIdLabelName] = rootID
+		job.Labels[constants.GroupIdLabelName] = "group-" + rootID
+		job.Spec.Template.Annotations[constants.InternalAnnotationName] = string(encoded)
+		return &job
+	}
+
+	finished := job("finished", "finished", "ns-1", "org-1", "env-1")
+	finished.Status.Conditions = []batchv1.JobCondition{{Type: batchv1.JobComplete, Status: corev1.ConditionTrue}}
+	finished.Status.CompletionTime = common.Ptr(metav1.Now())
+	broken := job("broken", "broken", "ns-1", "org-1", "env-1")
+	broken.Spec.Template.Annotations[constants.InternalAnnotationName] = "not JSON"
+
+	clientSet := fake.NewSimpleClientset(
+		finished,
+		broken,
+		job("root", "root", "ns-1", "org-1", "env-1"),
+		job("worker", "root", "ns-1", "org-1", "env-1"),
+		job("other", "other", "ns-2", "org-2", "env-2"),
+		job("not-configured", "not-configured", "ns-3", "org-1", "env-1"),
+	)
+	w := &worker{
+		clientSet: clientSet,
+		config:    Config{Cluster: ClusterConfig{Namespaces: map[string]NamespaceConfig{"ns-1": {}, "ns-2": {}}}},
+	}
+
+	tests := []struct {
+		name    string
+		options executionworkertypes.ListOptions
+		want    []string
+	}{
+		{name: "all in the configured namespaces, without a job whose configuration is invalid", want: []string{"finished", "root", "worker", "other"}},
+		{name: "finished", options: executionworkertypes.ListOptions{Finished: common.Ptr(true)}, want: []string{"finished"}},
+		{name: "not finished", options: executionworkertypes.ListOptions{Finished: common.Ptr(false)}, want: []string{"root", "worker", "other"}},
+		{name: "root", options: executionworkertypes.ListOptions{Root: common.Ptr(true)}, want: []string{"finished", "root", "other"}},
+		{name: "not root", options: executionworkertypes.ListOptions{Root: common.Ptr(false)}, want: []string{"worker"}},
+		{name: "root id", options: executionworkertypes.ListOptions{RootId: "root"}, want: []string{"root", "worker"}},
+		{name: "group id", options: executionworkertypes.ListOptions{GroupId: "group-other"}, want: []string{"other"}},
+		{name: "organization", options: executionworkertypes.ListOptions{OrganizationId: "org-2"}, want: []string{"other"}},
+		{name: "environment", options: executionworkertypes.ListOptions{EnvironmentId: "env-1"}, want: []string{"finished", "root", "worker"}},
+		{name: "namespace", options: executionworkertypes.ListOptions{Namespaces: []string{"ns-2", "ns-3"}}, want: []string{"other"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := w.List(context.Background(), tt.options)
+			require.NoError(t, err)
+			assert.ElementsMatch(t, tt.want, common.MapSlice(got, func(item executionworkertypes.ListResultItem) string {
+				return item.Resource.Id
+			}))
+		})
+	}
+}

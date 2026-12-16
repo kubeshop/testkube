@@ -17,6 +17,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 
 	"github.com/pkg/errors"
+	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -615,56 +616,73 @@ func (w *worker) List(ctx context.Context, options executionworkertypes.ListOpti
 	// TODO: make concurrent calls
 	list := make([]executionworkertypes.ListResultItem, 0)
 	for _, ns := range namespaces {
-		// Paged to the end rather than taking the first response and stopping.
-		//
-		// Limit is a page size, not a bound on what exists, and everything that
-		// narrows this list - finished or not, root or not, the organization, the
-		// environment - is applied below, to whatever came back. A namespace holding
-		// more jobs than one page therefore used to answer with a truncated list that
-		// looked complete, and a caller asking which executions are running would
-		// silently not be told about some of them. The step cache's lease renewal is
-		// one such caller, and an execution missing from its answer has its inbox swept
-		// while its pod is still writing to it.
-		pageOptions := listOptions
-		for {
-			// TODO: retry?
-			jobs, err := w.clientSet.BatchV1().Jobs(ns).List(ctx, pageOptions)
-			if err != nil {
-				return nil, err
-			}
-			for _, job := range jobs.Items {
-				if options.Finished != nil && *options.Finished != watchers.IsJobFinished(&job) {
-					continue
-				}
-				if options.Root != nil && *options.Root != (job.Labels[constants.RootResourceIdLabelName] == job.Labels[constants.ResourceIdLabelName]) {
-					continue
-				}
-				var cfg testworkflowconfig.InternalConfig
-				err = json.Unmarshal([]byte(job.Spec.Template.Annotations[constants.InternalAnnotationName]), &cfg)
-				if err != nil {
-					log.DefaultLogger.Warnw("detected execution job that have invalid internal configuration", "name", job.Name, "namespace", job.Namespace, "error", err)
-					continue
-				}
-				if options.OrganizationId != "" && options.OrganizationId != cfg.Execution.OrganizationId {
-					continue
-				}
-				if options.EnvironmentId != "" && options.EnvironmentId != cfg.Execution.EnvironmentId {
-					continue
-				}
-				list = append(list, executionworkertypes.ListResultItem{
-					Execution: cfg.Execution,
-					Workflow:  cfg.Workflow,
-					Resource:  cfg.Resource,
-					Namespace: job.Namespace,
-				})
-			}
-			if jobs.Continue == "" {
-				break
-			}
-			pageOptions.Continue = jobs.Continue
+		items, err := w.listNamespace(ctx, ns, listOptions, options)
+		if err != nil {
+			return nil, err
 		}
+		list = append(list, items...)
 	}
 	return list, nil
+}
+
+// listNamespace lists the executions of one namespace that match the options.
+func (w *worker) listNamespace(ctx context.Context, namespace string, listOptions metav1.ListOptions, options executionworkertypes.ListOptions) ([]executionworkertypes.ListResultItem, error) {
+	// Paged to the end rather than taking the first response and stopping.
+	//
+	// Limit is a page size, not a bound on what exists, and everything that
+	// narrows this list - finished or not, root or not, the organization, the
+	// environment - is applied below, to whatever came back. A namespace holding
+	// more jobs than one page therefore used to answer with a truncated list that
+	// looked complete, and a caller asking which executions are running would
+	// silently not be told about some of them. The step cache's lease renewal is
+	// one such caller, and an execution missing from its answer has its inbox swept
+	// while its pod is still writing to it.
+	var list []executionworkertypes.ListResultItem
+	for {
+		// TODO: retry?
+		jobs, err := w.clientSet.BatchV1().Jobs(namespace).List(ctx, listOptions)
+		if err != nil {
+			return nil, err
+		}
+		for i := range jobs.Items {
+			if item, ok := listResultItem(&jobs.Items[i], options); ok {
+				list = append(list, item)
+			}
+		}
+		if jobs.Continue == "" {
+			return list, nil
+		}
+		listOptions.Continue = jobs.Continue
+	}
+}
+
+// listResultItem reads the execution of a job. It reports false when the options leave the job out, or
+// when the job has no valid configuration.
+func listResultItem(job *batchv1.Job, options executionworkertypes.ListOptions) (executionworkertypes.ListResultItem, bool) {
+	if options.Finished != nil && *options.Finished != watchers.IsJobFinished(job) {
+		return executionworkertypes.ListResultItem{}, false
+	}
+	if options.Root != nil && *options.Root != (job.Labels[constants.RootResourceIdLabelName] == job.Labels[constants.ResourceIdLabelName]) {
+		return executionworkertypes.ListResultItem{}, false
+	}
+	var cfg testworkflowconfig.InternalConfig
+	err := json.Unmarshal([]byte(job.Spec.Template.Annotations[constants.InternalAnnotationName]), &cfg)
+	if err != nil {
+		log.DefaultLogger.Warnw("detected execution job that have invalid internal configuration", "name", job.Name, "namespace", job.Namespace, "error", err)
+		return executionworkertypes.ListResultItem{}, false
+	}
+	if options.OrganizationId != "" && options.OrganizationId != cfg.Execution.OrganizationId {
+		return executionworkertypes.ListResultItem{}, false
+	}
+	if options.EnvironmentId != "" && options.EnvironmentId != cfg.Execution.EnvironmentId {
+		return executionworkertypes.ListResultItem{}, false
+	}
+	return executionworkertypes.ListResultItem{
+		Execution: cfg.Execution,
+		Workflow:  cfg.Workflow,
+		Resource:  cfg.Resource,
+		Namespace: job.Namespace,
+	}, true
 }
 
 // abortRequested aborts the execution in the background with the runner actor, because the watch asked for it.

@@ -102,16 +102,6 @@ func (s *Sweeper) Sweep(ctx context.Context) error {
 		return nil
 	}
 
-	now := time.Now
-	if s.Now != nil {
-		now = s.Now
-	}
-	cutoff := now().Add(-s.Retention)
-
-	// Collected rather than returned at the first failure, so the sweep reaches every
-	// inbox and the caller still hears about the ones it could not take.
-	var failed []string
-
 	inboxes, err := os.ReadDir(filepath.Join(s.Root, InboxDir))
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -122,128 +112,171 @@ func (s *Sweeper) Sweep(ctx context.Context) error {
 		return err
 	}
 
+	now := time.Now
+	if s.Now != nil {
+		now = s.Now
+	}
+	pass := &sweepPass{Sweeper: s, now: now, cutoff: now().Add(-s.Retention)}
 	for _, entry := range inboxes {
 		if ctx.Err() != nil {
 			return nil
 		}
-		// entry.Info rather than entry.IsDir, and read once here because the mtime
-		// below wants it too.
-		//
-		// The two agree: os resolves a kind readdir did not know with an lstat before
-		// handing the DirEntry over (file_unix.go, newUnixDirent), so IsDir is not the
-		// hazard on a network filesystem it looks like. This is one source for both
-		// questions rather than a guard against that.
-		info, err := entry.Info()
-		if err != nil {
-			if os.IsNotExist(err) {
-				// Swept by another agent between the listing and here.
-				continue
-			}
-			failed = append(failed, fmt.Sprintf("%s: reading it: %s", entry.Name(), err))
-			continue
-		}
-		if !info.IsDir() {
-			continue
-		}
-
-		// Asked before the lease and before the mtime, because it is the one answer
-		// that cannot have been tampered with from inside a pod or lost to a file this
-		// process could not write.
-		if s.Protected != nil && s.Protected(entry.Name()) {
-			continue
-		}
-		dir := filepath.Join(s.Root, InboxDir, entry.Name())
-
-		// A live execution holds its inbox whether or not it has written to it lately,
-		// and only the lease can say so. Checked before mtime, because an execution
-		// that has cached nothing yet is exactly the one mtime judges most harshly.
-		if s.LeaseTTL > 0 {
-			// Lstat, not Stat: the step owns what .lease is, and a Stat would follow it
-			// to whatever it names - another inbox's lease, or any file reachable from
-			// here whose mtime happens to suit. A lease that is a link is not a lease.
-			switch lease, err := os.Lstat(filepath.Join(dir, LeaseName)); {
-			case err == nil && lease.Mode()&os.ModeSymlink != 0:
-				failed = append(failed, fmt.Sprintf("%s: its lease is a symlink, which is not believed", entry.Name()))
-			case err == nil:
-				// Age, not "before now plus the window": a negative age is a timestamp
-				// in the future, and a future one stays in the future, so it would
-				// keep this inbox for good. The step's own command holds the inbox
-				// mount - the save stage is pure and merges into it - so a workflow
-				// can write .lease itself and date it a century ahead, and the shared
-				// volume would never reclaim that directory again.
-				//
-				// A little slack below zero, because the agent and whatever serves the
-				// volume keep their own clocks and a lease written moments ago may
-				// read as marginally ahead.
-				if age := now().Sub(lease.ModTime()); age >= -maxClockSkew && age < s.LeaseTTL {
-					continue
-				}
-			case !os.IsNotExist(err):
-				// Recorded and stepped over, never returned. The lease sits inside a
-				// directory the step's own command can write, so a workflow can
-				// replace it with a symlink pointing at itself and every Stat of it
-				// answers ELOOP - and returning here would stop the sweep at that
-				// inbox for good, on every pass, with everything after it never
-				// reclaimed. A lease that cannot be read is simply not believed, so
-				// this falls through to the mtime below and the inbox expires the
-				// ordinary way.
-				failed = append(failed, fmt.Sprintf("%s: reading its lease: %s", entry.Name(), err))
-			}
-		}
-
-		// The inbox's own mtime moves whenever an entry is added to or removed from it,
-		// so it tracks the execution's last write without having to walk inside. Read
-		// once, above, where the kind was established.
-		//
-		// A future mtime is kept from pinning the inbox the same way, and for the same
-		// reason: the step can touch its own inbox directory. Beyond the skew window it
-		// is not a clock difference, so it is treated as expired rather than as
-		// infinitely recent. A running execution is still safe - the lease above is
-		// what holds a live inbox, and the agent writes that one.
-		modified := info.ModTime()
-		if modified.After(cutoff) && !modified.After(now().Add(maxClockSkew)) {
-			// Retention bounds how long an entry outlives the pointer naming it, so an
-			// inbox holding no entries has nothing to be held for. The agent makes one
-			// for every execution the volume is enabled for - it cannot know whether a
-			// parallel worker bundled later will cache - and most of those never write
-			// anything, so holding them all for days would spend a great many inodes
-			// on a volume the whole cluster shares.
-			//
-			// Still only once the lease has gone stale, which is what says the
-			// execution is over. An inbox that is empty because its step has not
-			// reached its cache yet is a running one, and the lease is what tells the
-			// two apart.
-			if s.LeaseTTL <= 0 || now().Sub(modified) < s.LeaseTTL {
-				continue
-			}
-			empty, err := inboxIsEmpty(dir)
-			if err != nil {
-				failed = append(failed, fmt.Sprintf("%s: reading it: %s", entry.Name(), err))
-				continue
-			}
-			if !empty {
-				continue
-			}
-		}
-
-		// Reported and stepped over rather than returned. Every inbox here is already
-		// expired, so one the agent cannot remove - a directory left unwritable by the
-		// step that made it, a file the volume will not release - must not stop the
-		// sweep reaching the rest: that turns one stuck entry into a volume that never
-		// reclaims anything again. The next pass tries it afresh.
-		if err := os.RemoveAll(dir); err != nil && !os.IsNotExist(err) {
-			failed = append(failed, fmt.Sprintf("%s: %s", entry.Name(), err))
-		}
+		pass.inbox(entry)
 	}
+	return pass.err()
+}
 
+// sweepPass is one pass over the inboxes.
+type sweepPass struct {
+	*Sweeper
+	now func() time.Time
+	// cutoff is the time of the last write before which an inbox is past its retention.
+	cutoff time.Time
+	// failed is collected rather than returned at the first failure, so the sweep reaches
+	// every inbox and the caller still hears about the ones it could not take.
+	failed []string
+}
+
+func (p *sweepPass) fail(format string, args ...any) {
+	p.failed = append(p.failed, fmt.Sprintf(format, args...))
+}
+
+func (p *sweepPass) err() error {
 	// Returned together, after everything that could be swept has been. Continuing is
 	// what keeps one stuck inbox from stranding the rest; reporting is what keeps it
 	// from being stuck in silence, with the volume filling and nothing said.
-	if len(failed) > 0 {
+	if len(p.failed) > 0 {
 		return fmt.Errorf("could not remove %d expired cache inbox(es): %s",
-			len(failed), strings.Join(failed, "; "))
+			len(p.failed), strings.Join(p.failed, "; "))
 	}
 	return nil
+}
+
+// inbox removes one inbox, unless something still holds it.
+func (p *sweepPass) inbox(entry os.DirEntry) {
+	name := entry.Name()
+
+	// entry.Info rather than entry.IsDir, and read once here because the mtime
+	// below wants it too.
+	//
+	// The two agree: os resolves a kind readdir did not know with an lstat before
+	// handing the DirEntry over (file_unix.go, newUnixDirent), so IsDir is not the
+	// hazard on a network filesystem it looks like. This is one source for both
+	// questions rather than a guard against that.
+	info, err := entry.Info()
+	if err != nil {
+		// One that is gone was swept by another agent between the listing and here.
+		if !os.IsNotExist(err) {
+			p.fail("%s: reading it: %s", name, err)
+		}
+		return
+	}
+	if !info.IsDir() {
+		return
+	}
+
+	// Asked before the lease and before the mtime, because it is the one answer
+	// that cannot have been tampered with from inside a pod or lost to a file this
+	// process could not write.
+	if p.Protected != nil && p.Protected(name) {
+		return
+	}
+
+	// The lease is checked before the mtime, because an execution that has cached nothing
+	// yet is exactly the one mtime judges most harshly.
+	dir := filepath.Join(p.Root, InboxDir, name)
+	if p.leased(name, dir) || !p.expired(name, dir, info.ModTime()) {
+		return
+	}
+
+	// Reported and stepped over rather than returned. Every inbox here is already
+	// expired, so one the agent cannot remove - a directory left unwritable by the
+	// step that made it, a file the volume will not release - must not stop the
+	// sweep reaching the rest: that turns one stuck entry into a volume that never
+	// reclaims anything again. The next pass tries it afresh.
+	if err := os.RemoveAll(dir); err != nil && !os.IsNotExist(err) {
+		p.fail("%s: %s", name, err)
+	}
+}
+
+// leased reports whether a lease holds the inbox.
+//
+// A live execution holds its inbox whether or not it has written to it lately, and only
+// the lease can say so.
+func (p *sweepPass) leased(name, dir string) bool {
+	if p.LeaseTTL <= 0 {
+		return false
+	}
+
+	// Lstat, not Stat: the step owns what .lease is, and a Stat would follow it
+	// to whatever it names - another inbox's lease, or any file reachable from
+	// here whose mtime happens to suit. A lease that is a link is not a lease.
+	switch lease, err := os.Lstat(filepath.Join(dir, LeaseName)); {
+	case err == nil && lease.Mode()&os.ModeSymlink != 0:
+		p.fail("%s: its lease is a symlink, which is not believed", name)
+	case err == nil:
+		// Age, not "before now plus the window": a negative age is a timestamp
+		// in the future, and a future one stays in the future, so it would
+		// keep this inbox for good. The step's own command holds the inbox
+		// mount - the save stage is pure and merges into it - so a workflow
+		// can write .lease itself and date it a century ahead, and the shared
+		// volume would never reclaim that directory again.
+		//
+		// A little slack below zero, because the agent and whatever serves the
+		// volume keep their own clocks and a lease written moments ago may
+		// read as marginally ahead.
+		age := p.now().Sub(lease.ModTime())
+		return age >= -maxClockSkew && age < p.LeaseTTL
+	case !os.IsNotExist(err):
+		// Recorded and stepped over, never returned. The lease sits inside a
+		// directory the step's own command can write, so a workflow can
+		// replace it with a symlink pointing at itself and every Stat of it
+		// answers ELOOP - and returning here would stop the sweep at that
+		// inbox for good, on every pass, with everything after it never
+		// reclaimed. A lease that cannot be read is simply not believed, so
+		// this falls through to the mtime below and the inbox expires the
+		// ordinary way.
+		p.fail("%s: reading its lease: %s", name, err)
+	}
+	return false
+}
+
+// expired reports whether an inbox that no lease holds can go, by when it was last
+// written to.
+func (p *sweepPass) expired(name, dir string, modified time.Time) bool {
+	// The inbox's own mtime moves whenever an entry is added to or removed from it,
+	// so it tracks the execution's last write without having to walk inside. Read
+	// once, above, where the kind was established.
+	//
+	// A future mtime is kept from pinning the inbox the same way, and for the same
+	// reason: the step can touch its own inbox directory. Beyond the skew window it
+	// is not a clock difference, so it is treated as expired rather than as
+	// infinitely recent. A running execution is still safe - the lease above is
+	// what holds a live inbox, and the agent writes that one.
+	if !modified.After(p.cutoff) || modified.After(p.now().Add(maxClockSkew)) {
+		return true
+	}
+
+	// Retention bounds how long an entry outlives the pointer naming it, so an
+	// inbox holding no entries has nothing to be held for. The agent makes one
+	// for every execution the volume is enabled for - it cannot know whether a
+	// parallel worker bundled later will cache - and most of those never write
+	// anything, so holding them all for days would spend a great many inodes
+	// on a volume the whole cluster shares.
+	//
+	// Still only once the lease has gone stale, which is what says the
+	// execution is over. An inbox that is empty because its step has not
+	// reached its cache yet is a running one, and the lease is what tells the
+	// two apart.
+	if p.LeaseTTL <= 0 || p.now().Sub(modified) < p.LeaseTTL {
+		return false
+	}
+	empty, err := inboxIsEmpty(dir)
+	if err != nil {
+		p.fail("%s: reading it: %s", name, err)
+		return false
+	}
+	return empty
 }
 
 // PointerLifetime reports how long a cache pointer can still be served, and whether

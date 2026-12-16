@@ -44,6 +44,15 @@ func remaining(max, used int64) int64 {
 	return max - used
 }
 
+// count takes one more entry into used, and refuses the one that passes MaxEntries.
+func (l CopyLimits) count(used *int) error {
+	*used++
+	if l.MaxEntries > 0 && *used > l.MaxEntries {
+		return ErrTooManyEntries
+	}
+	return nil
+}
+
 // RestoreTree copies an entry's mirrored tree onto the filesystem.
 //
 // src is <entry>/root, where every path is an absolute container path with its leading
@@ -70,116 +79,24 @@ func RestoreTree(entry *os.Root, declaredPaths []string, limits CopyLimits) (wro
 	}
 	defer src.Close()
 
-	// Absent for an entry written before modes were recorded, and for one where nothing
-	// differed from the defaults. Both mean the same thing here: restore at the
-	// defaults, which is what those entries were getting anyway.
-	//
-	// Streamed rather than read whole, and bounded by the same entry limit that bounds
-	// the tree: this is read before any of those limits apply, and the file is not
-	// necessarily one this installation wrote - a workflow can commit an entry carrying
-	// a manifest of any size, which every later execution restoring that key would
-	// otherwise read into memory entire.
-	modes := Modes{}
-	switch recorded, readErr := entry.Open(ModesName); {
-	case readErr == nil:
-		modes = DecodeModesFrom(recorded, limits.MaxEntries)
-		recorded.Close()
-	case !errors.Is(readErr, fs.ErrNotExist):
-		return false, readErr
+	modes, err := readModes(entry, limits)
+	if err != nil {
+		return false, err
 	}
 
-	var (
-		total    int64
-		entries  int
-		wanted   int
-		restored int
+	r := &treeRestore{src: src, limits: limits}
+	defer r.close()
 
-		// Where each declared path's recorded modes will be set, once every one of
-		// them has been written. See the append below.
-		pending []declaredRoot
-	)
-	defer func() {
-		for _, p := range pending {
-			p.dst.Close()
+	wanted := coverPaths(declaredPaths)
+	restored := 0
+	for _, dest := range wanted {
+		found, err := r.declaredPath(dest)
+		if err != nil {
+			return r.wrote, err
 		}
-	}()
-
-	for _, declared := range coverPaths(declaredPaths) {
-		dest := path.Clean(declared)
-		if dest == "" || dest == "/" || dest == "." {
-			continue
+		if found {
+			restored++
 		}
-		wanted++
-
-		// Where this path lives inside the entry: the same absolute name with the
-		// leading separator dropped, which is how the entry mirrors the filesystem.
-		within := strings.TrimPrefix(dest, "/")
-		// Lstat, so that a declared path which is itself a link arrives as one rather
-		// than as whatever it points at.
-		info, statErr := src.Lstat(within)
-		if statErr != nil {
-			if errors.Is(statErr, fs.ErrNotExist) {
-				// The entry does not carry this path. A smaller entry than the step
-				// declared is a normal thing to restore, not a fault.
-				continue
-			}
-			// Anything else - a permission problem, an I/O error, a volume that went
-			// away mid-restore - is not evidence that the path is absent, and reading
-			// it as such would report a hit for a path nothing was restored to. The
-			// entry is exact, so the save stage would then skip replacing it, and a
-			// declared path that did restore leaves a tree that looks whole and is
-			// not. Report it and let the caller clear up and call it a miss.
-			return wrote, statErr
-		}
-		restored++
-
-		// A link declared as the path is written straight out rather than walked.
-		// fs.WalkDir stats its own root through the filesystem, which follows a link:
-		// a dangling one fails the restore outright, and a live one would walk whatever
-		// it points at and put that at the declared path in place of the link.
-		if info.Mode()&fs.ModeSymlink != 0 {
-			didWrite, linkErr := restoreLink(src, within, dest, &entries, limits)
-			if didWrite {
-				wrote = true
-			}
-			if linkErr != nil {
-				return wrote, linkErr
-			}
-			continue
-		}
-
-		// A declared path that is itself a file is restored into its parent under its
-		// own name, because the root this writes through has to be a directory. Rooting
-		// it at the declared path would mean creating a directory where the file
-		// belongs, and the walk below skips its own starting point - so a single-file
-		// cache saved correctly and then restored nothing at all.
-		rootedAt, rootName := dest, ""
-		if !info.IsDir() {
-			rootedAt, rootName = path.Dir(dest), path.Base(dest)
-		}
-
-		dst, openErr := openDeclaredRoot(rootedAt)
-		if openErr != nil {
-			return wrote, openErr
-		}
-
-		didWrite, copyErr := restoreInto(src, within, dst, rootName, &total, &entries, limits)
-		if didWrite {
-			wrote = true
-		}
-		if copyErr != nil {
-			dst.Close()
-			return wrote, copyErr
-		}
-
-		// Held open rather than having its modes set here. A recorded mode can take a
-		// directory's write bit away, and a later declared path can still fail: the
-		// caller then clears what was written, and cannot, because the tree it has to
-		// empty is one this restore just made unwritable. It reports a miss and leaves
-		// a part of a cache behind for the install to find.
-		//
-		// A handful of declared paths, so a handful of descriptors held to the end.
-		pending = append(pending, declaredRoot{dst: dst, within: within, rootName: rootName})
 	}
 
 	// An entry that carries none of the paths this step asked for is not a hit, even
@@ -196,20 +113,128 @@ func RestoreTree(entry *os.Root, declaredPaths []string, limits CopyLimits) (wro
 	// Some but not all is fine, and stays a hit: SaveTree skips a declared path that
 	// did not exist when the entry was written, so an entry smaller than the step
 	// declared is the ordinary shape of one.
-	if wanted > 0 && restored == 0 {
-		return wrote, ErrEntryHoldsNoDeclaredPath
+	if len(wanted) > 0 && restored == 0 {
+		return r.wrote, ErrEntryHoldsNoDeclaredPath
 	}
 
 	// Set only now that every declared path has been written, so that nothing this
 	// restore might still have to clear up is made unwritable while it could still
 	// fail. Deepest first within each path, because narrowing a directory before what
 	// is inside it has been restored would shut the restore out of its own work.
-	for _, p := range pending {
+	for _, p := range r.pending {
 		if err := applyModes(p.dst, p.within, p.rootName, modes); err != nil {
-			return wrote, err
+			return r.wrote, err
 		}
 	}
-	return wrote, nil
+	return r.wrote, nil
+}
+
+// readModes reads the modes recorded beside an entry's tree.
+//
+// Absent for an entry written before modes were recorded, and for one where nothing
+// differed from the defaults. Both mean the same thing here: restore at the
+// defaults, which is what those entries were getting anyway.
+//
+// Streamed rather than read whole, and bounded by the same entry limit that bounds
+// the tree: this is read before any of those limits apply, and the file is not
+// necessarily one this installation wrote - a workflow can commit an entry carrying
+// a manifest of any size, which every later execution restoring that key would
+// otherwise read into memory entire.
+func readModes(entry *os.Root, limits CopyLimits) (Modes, error) {
+	recorded, err := entry.Open(ModesName)
+	if errors.Is(err, fs.ErrNotExist) {
+		return Modes{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer recorded.Close()
+	return DecodeModesFrom(recorded, limits.MaxEntries), nil
+}
+
+// treeRestore is one restore of an entry: where it reads from, and what it has used of
+// the limits across every declared path.
+type treeRestore struct {
+	src     *os.Root
+	limits  CopyLimits
+	total   int64
+	entries int
+
+	// wrote tells the caller to clear the declared paths after a failure, so it has to
+	// mean "this touched the filesystem", not "this copied bytes". It is set before a
+	// mutation rather than after it.
+	wrote bool
+
+	// pending is where each declared path's recorded modes will be set, once every one
+	// of them has been written.
+	pending []declaredRoot
+}
+
+func (r *treeRestore) close() {
+	for _, p := range r.pending {
+		p.dst.Close()
+	}
+}
+
+// declaredPath restores one declared path, and reports whether the entry carries it.
+func (r *treeRestore) declaredPath(dest string) (found bool, err error) {
+	// Where this path lives inside the entry: the same absolute name with the
+	// leading separator dropped, which is how the entry mirrors the filesystem.
+	within := strings.TrimPrefix(dest, "/")
+	// Lstat, so that a declared path which is itself a link arrives as one rather
+	// than as whatever it points at.
+	info, err := r.src.Lstat(within)
+	if errors.Is(err, fs.ErrNotExist) {
+		// The entry does not carry this path. A smaller entry than the step declared is
+		// a normal thing to restore, not a fault.
+		return false, nil
+	}
+	if err != nil {
+		// Anything else - a permission problem, an I/O error, a volume that went
+		// away mid-restore - is not evidence that the path is absent, and reading
+		// it as such would report a hit for a path nothing was restored to. The
+		// entry is exact, so the save stage would then skip replacing it, and a
+		// declared path that did restore leaves a tree that looks whole and is
+		// not. Report it and let the caller clear up and call it a miss.
+		return false, err
+	}
+
+	// A link declared as the path is written straight out rather than walked.
+	// fs.WalkDir stats its own root through the filesystem, which follows a link:
+	// a dangling one fails the restore outright, and a live one would walk whatever
+	// it points at and put that at the declared path in place of the link.
+	if info.Mode()&fs.ModeSymlink != 0 {
+		return true, r.declaredLink(within, dest)
+	}
+
+	// A declared path that is itself a file is restored into its parent under its
+	// own name, because the root this writes through has to be a directory. Rooting
+	// it at the declared path would mean creating a directory where the file
+	// belongs, and the walk below skips its own starting point - so a single-file
+	// cache saved correctly and then restored nothing at all.
+	rootedAt, rootName := dest, ""
+	if !info.IsDir() {
+		rootedAt, rootName = path.Dir(dest), path.Base(dest)
+	}
+
+	dst, err := openDeclaredRoot(rootedAt)
+	if err != nil {
+		return true, err
+	}
+	if err := r.subtree(within, dst, rootName); err != nil {
+		dst.Close()
+		return true, err
+	}
+
+	// Held open rather than having its modes set here. A recorded mode can take a
+	// directory's write bit away, and a later declared path can still fail: the
+	// caller then clears what was written, and cannot, because the tree it has to
+	// empty is one this restore just made unwritable. It reports a miss and leaves
+	// a part of a cache behind for the install to find.
+	//
+	// A handful of declared paths, so a handful of descriptors held to the end.
+	r.pending = append(r.pending, declaredRoot{dst: dst, within: within, rootName: rootName})
+	return true, nil
 }
 
 // declaredRoot is one declared path's destination, kept open until every other has been
@@ -331,14 +356,12 @@ func openDeclaredRoot(dest string) (*os.Root, error) {
 	return os.OpenRoot(filepath.FromSlash(dest))
 }
 
-// restoreInto copies one declared path's subtree out of the entry and into dst.
+// subtree copies one declared path's subtree out of the entry and into dst.
 // rootName is empty when dst is rooted at the declared path itself, and is the name to
 // write it under when the declared path is a single file or link and dst is therefore
 // rooted at its parent.
-func restoreInto(src *os.Root, within string, dst *os.Root, rootName string, total *int64, entries *int, limits CopyLimits) (bool, error) {
-	var wrote bool
-
-	err := fs.WalkDir(src.FS(), within, func(name string, d fs.DirEntry, err error) error {
+func (r *treeRestore) subtree(within string, dst *os.Root, rootName string) error {
+	return fs.WalkDir(r.src.FS(), within, func(name string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -346,94 +369,98 @@ func restoreInto(src *os.Root, within string, dst *os.Root, rootName string, tot
 		// Relative to the declared path, which is what dst is rooted at.
 		rel := strings.TrimPrefix(strings.TrimPrefix(name, within), "/")
 		if rel == "" {
-			if rootName == "" {
-				// The declared directory itself: dst is already rooted at it, so
-				// there is nothing to create.
-				return nil
-			}
 			// A single file or link declared as the path: dst is its parent, and this
 			// is the one entry to write there.
 			rel = rootName
 		}
-
-		// Directories are counted, and before they are made, exactly as the save counts
-		// them - a tree that passed the limit going in has to pass it coming out, or
-		// the entry would store and then be refused by every restore of it, under a
-		// key no later run could replace. Nothing else bounds a directory: MaxTotalBytes
-		// weighs file contents and a directory has none, so an entry of millions of
-		// empty directories would otherwise cost an inode and a mkdir apiece on every
-		// restore.
-		//
-		// Made still counts as written: wrote is what tells the caller to clear the
-		// declared paths after a failure, so it has to mean "this touched the
-		// filesystem", not "this copied bytes". A restore that creates a directory tree
-		// and then stops at the limit would otherwise report nothing written and leave
-		// that tree behind for the install to find.
-		if d.IsDir() {
-			*entries++
-			if limits.MaxEntries > 0 && *entries > limits.MaxEntries {
-				return ErrTooManyEntries
-			}
-			wrote = true
-			if err := dst.MkdirAll(rel, DefaultDirMode); err != nil {
-				return err
-			}
-			// Set, for the reason copyIntoRoot sets a file's: MkdirAll's mode is
-			// filtered by the umask, and the manifest records only what differs from
-			// the default, so a directory cached at an ordinary 0755 would otherwise
-			// come back at whatever the restoring process happened to allow.
-			return dst.Chmod(rel, DefaultDirMode)
-		}
-
-		*entries++
-		if limits.MaxEntries > 0 && *entries > limits.MaxEntries {
-			return ErrTooManyEntries
-		}
-
-		info, err := d.Info()
-		if err != nil {
-			return err
-		}
-
-		// A symlink is recreated as a symlink rather than followed. Creating one is
-		// safe whatever it points at - it is only a name - and the os.Root this writes
-		// through is what stops anything later following it out of the declared path.
-		// Dropping them instead would restore an incomplete tree that still answers as
-		// an exact hit, so the step would never repair it: node_modules/.bin is
-		// entirely symlinks.
-		if info.Mode()&fs.ModeSymlink != 0 {
-			target, readErr := src.Readlink(name)
-			if readErr != nil {
-				return readErr
-			}
-			// Set before the first mutation rather than after the last one: the Remove
-			// below can succeed and the Symlink then fail, which has changed the tree
-			// even though nothing was created.
-			wrote = true
-			if mkErr := dst.MkdirAll(path.Dir(rel), DefaultDirMode); mkErr != nil && path.Dir(rel) != "." {
-				return mkErr
-			}
-			// An entry restored over an existing tree may find the link already there.
-			_ = dst.Remove(rel)
-			return dst.Symlink(target, rel)
-		}
-
-		if !info.Mode().IsRegular() {
-			// Sockets, devices and pipes cannot be reproduced meaningfully and no
-			// dependency tree needs them.
+		if rel == "" {
+			// The declared directory itself: dst is already rooted at it, so there is
+			// nothing to create.
 			return nil
 		}
-
-		// Likewise set before the copy, not from the byte count it returns: an empty
-		// file is still a file the install would find, and copyIntoRoot removes what
-		// is already at the path before creating anything, so even a copy that fails
-		// immediately may have changed the tree.
-		wrote = true
-		n, copyErr := copyIntoRoot(src, name, dst, rel, info, remaining(limits.MaxTotalBytes, *total))
-		*total += n
-		return copyErr
+		return r.entry(name, d, dst, rel)
 	})
-	return wrote, err
+}
+
+// entry copies one directory, link or file of the entry to rel under dst.
+func (r *treeRestore) entry(name string, d fs.DirEntry, dst *os.Root, rel string) error {
+	// Directories are counted, and before they are made, exactly as the save counts
+	// them - a tree that passed the limit going in has to pass it coming out, or
+	// the entry would store and then be refused by every restore of it, under a
+	// key no later run could replace. Nothing else bounds a directory: MaxTotalBytes
+	// weighs file contents and a directory has none, so an entry of millions of
+	// empty directories would otherwise cost an inode and a mkdir apiece on every
+	// restore.
+	if err := r.limits.count(&r.entries); err != nil {
+		return err
+	}
+	if d.IsDir() {
+		return r.directory(dst, rel)
+	}
+
+	info, err := d.Info()
+	if err != nil {
+		return err
+	}
+	if info.Mode()&fs.ModeSymlink != 0 {
+		return r.link(name, dst, rel)
+	}
+	if !info.Mode().IsRegular() {
+		// Sockets, devices and pipes cannot be reproduced meaningfully and no
+		// dependency tree needs them.
+		return nil
+	}
+
+	// Set before the copy, not from the byte count it returns: an empty
+	// file is still a file the install would find, and copyIntoRoot removes what
+	// is already at the path before creating anything, so even a copy that fails
+	// immediately may have changed the tree.
+	r.wrote = true
+	n, err := copyIntoRoot(r.src, name, dst, rel, info, remaining(r.limits.MaxTotalBytes, r.total))
+	r.total += n
+	return err
+}
+
+// directory creates one directory of the entry.
+//
+// Made counts as written. A restore that creates a directory tree and then stops at the
+// limit would otherwise report nothing written and leave that tree behind for the install
+// to find.
+func (r *treeRestore) directory(dst *os.Root, rel string) error {
+	r.wrote = true
+	if err := dst.MkdirAll(rel, DefaultDirMode); err != nil {
+		return err
+	}
+	// Set, for the reason copyIntoRoot sets a file's: MkdirAll's mode is
+	// filtered by the umask, and the manifest records only what differs from
+	// the default, so a directory cached at an ordinary 0755 would otherwise
+	// come back at whatever the restoring process happened to allow.
+	return dst.Chmod(rel, DefaultDirMode)
+}
+
+// link recreates one symlink of the entry.
+//
+// A symlink is recreated as a symlink rather than followed. Creating one is
+// safe whatever it points at - it is only a name - and the os.Root this writes
+// through is what stops anything later following it out of the declared path.
+// Dropping them instead would restore an incomplete tree that still answers as
+// an exact hit, so the step would never repair it: node_modules/.bin is
+// entirely symlinks.
+func (r *treeRestore) link(name string, dst *os.Root, rel string) error {
+	target, err := r.src.Readlink(name)
+	if err != nil {
+		return err
+	}
+	// Set before the first mutation rather than after the last one: the Remove
+	// below can succeed and the Symlink then fail, which has changed the tree
+	// even though nothing was created.
+	r.wrote = true
+	if mkErr := dst.MkdirAll(path.Dir(rel), DefaultDirMode); mkErr != nil && path.Dir(rel) != "." {
+		return mkErr
+	}
+	// An entry restored over an existing tree may find the link already there.
+	_ = dst.Remove(rel)
+	return dst.Symlink(target, rel)
 }
 
 // SaveTree copies the declared paths into a staged entry, mirroring the filesystem.
@@ -448,171 +475,185 @@ func restoreInto(src *os.Root, within string, dst *os.Root, rootName string, tot
 // nothing to save and publish an entry that answers every later run with a hit that
 // restores nothing.
 func SaveTree(dst string, paths []string, limits CopyLimits) (int64, int, error) {
-	var (
-		total int64
-		// counted bounds the work this entry will cost - every inode, directories
-		// included - and is what MaxEntries applies to.
-		//
-		// content is what the caller means by an empty entry, and counts only files and
-		// links. A tree of nothing but directories restores nothing, so publishing it
-		// under an immutable key would answer every later run with a hit holding no
-		// files at all.
-		counted int
-		content int
-
-		// What the tree itself cannot carry: a file on the volume is read by an
-		// execution that may run as another user, so it is stored readable by anyone
-		// and its own mode no longer says what the source's was. See ModesName.
-		modes = NewRecorder()
-	)
-	for _, p := range coverPaths(paths) {
-		src := path.Clean(p)
-		if src == "" || src == "/" || src == "." {
-			continue
-		}
-		base := filepath.Join(dst, filepath.FromSlash(strings.TrimPrefix(src, "/")))
-
-		// The prefix above this declared path's own root is created once, by one
-		// MkdirAll, and the walk below never visits it - so its mode is set here rather
-		// than per directory. An unwritable directory anywhere in the chain is one the
-		// agent cannot unlink through when it sweeps.
-		//
-		// Made only once the walk has found something, though, because a declared path
-		// that does not exist has to leave nothing at all behind. Creating it up front
-		// put an empty mirrored tree in the entry for every absent path, and a restore
-		// reads the presence of that directory as the path being carried: it reports an
-		// exact hit, writes nothing, and the save stage then skips replacing an entry
-		// that holds nothing for that path.
-		//
-		// Up to the declared path's parent, not the path itself. A workflow may cache a
-		// single file - validateCache allows it and clearCachePaths handles it - and
-		// making base a directory then meant the copy of that file onto it failed with
-		// EISDIR, so every such cache fell back to the object store. The branches below
-		// create base themselves, as whatever the source actually is.
-		prefix := sync.OnceValue(func() error { return mkdirAllShared(dst, filepath.Dir(base)) })
-
-		// filepath.Walk lstats, so a symlink arrives as a symlink rather than as
-		// whatever it points at - which is what lets the entry carry the link itself.
-		err := filepath.Walk(filepath.FromSlash(src), func(name string, info os.FileInfo, err error) error {
-			if err != nil {
-				if os.IsNotExist(err) {
-					return nil
-				}
-				return err
-			}
-			if prefixErr := prefix(); prefixErr != nil {
-				return prefixErr
-			}
-
-			rel, relErr := filepath.Rel(filepath.FromSlash(src), name)
-			if relErr != nil {
-				return relErr
-			}
-			target := base
-			if rel != "." {
-				target = filepath.Join(base, rel)
-			}
-
-			// Keyed by where this lands inside the entry, which is what the restore
-			// walks. A link's own mode means nothing on either side, so only files and
-			// directories are recorded.
-			if info.Mode()&os.ModeSymlink == 0 {
-				within, relErr := filepath.Rel(dst, target)
-				if relErr != nil {
-					return relErr
-				}
-				modes.Record(filepath.ToSlash(within), info.Mode(), info.IsDir())
-			}
-
-			switch {
-			case info.IsDir():
-				// Counted, and before it is made. A directory costs an inode on the
-				// shared volume and a mkdir on every restore, and nothing else here
-				// bounds one: MaxTotalBytes weighs file contents, of which a directory
-				// has none. A step controls what is under its own cached paths, so a
-				// tree of millions of empty directories would otherwise be copied onto
-				// a volume every execution shares, and recreated by every restore.
-				//
-				// The root of a declared path is not skipped here the way it is on the
-				// restore side, because rel == "." is that root and it is one
-				// directory either way.
-				counted++
-				if limits.MaxEntries > 0 && counted > limits.MaxEntries {
-					return ErrTooManyEntries
-				}
-				return mkdirShared(target)
-
-			case info.Mode()&os.ModeSymlink != 0:
-				// counted bounds the work and so is taken before any is done; an entry
-				// that turns out not to be staged leaves the limit a shade
-				// conservative, which is the harmless direction.
-				//
-				// content is taken after, because it decides whether this entry holds
-				// anything at all. A link that disappears between the walk and the
-				// Readlink below is skipped - the entry is a snapshot, not a
-				// transaction - and counting it would publish an entry of nothing but
-				// directories as though it held content. A restore of that reports an
-				// exact hit having written nothing, under a key no later run can
-				// replace.
-				counted++
-				if limits.MaxEntries > 0 && counted > limits.MaxEntries {
-					return ErrTooManyEntries
-				}
-				link, readErr := os.Readlink(name)
-				if readErr != nil {
-					if os.IsNotExist(readErr) {
-						return nil
-					}
-					return readErr
-				}
-				if mkErr := mkdirShared(filepath.Dir(target)); mkErr != nil {
-					return mkErr
-				}
-				// The link is stored as written, relative or absolute. Resolving it
-				// here would turn a relative link - which is what a dependency tree
-				// uses, and what survives being restored somewhere else - into one
-				// naming this pod's filesystem.
-				if symErr := os.Symlink(link, target); symErr != nil {
-					return symErr
-				}
-				content++
-				return nil
-
-			case info.Mode().IsRegular():
-				// As above: counted before the work, content only once there is some.
-				// copyOut skips a file that vanished between the walk and the open and
-				// says so, because its error alone cannot distinguish that from having
-				// written one.
-				counted++
-				if limits.MaxEntries > 0 && counted > limits.MaxEntries {
-					return ErrTooManyEntries
-				}
-				n, staged, copyErr := copyOut(name, target, info, remaining(limits.MaxTotalBytes, total))
-				total += n
-				if staged {
-					content++
-				}
-				return copyErr
-
-			default:
-				// See RestoreTree: sockets, devices and pipes carry nothing a restore
-				// could reproduce.
-				return nil
-			}
-		})
-		if err != nil {
-			return total, content, err
+	s := &treeSave{dst: dst, limits: limits, modes: NewRecorder()}
+	for _, src := range coverPaths(paths) {
+		if err := s.declaredPath(src); err != nil {
+			return s.total, s.content, err
 		}
 	}
 
 	// Beside the tree rather than inside it, so that no name a workflow caches can
 	// collide with it. dst is the entry's tree, so its parent is the entry.
-	if !modes.Empty() {
-		if err := WriteModes(filepath.Join(filepath.Dir(dst), ModesName), modes); err != nil {
-			return total, content, err
+	if !s.modes.Empty() {
+		if err := WriteModes(filepath.Join(filepath.Dir(dst), ModesName), s.modes); err != nil {
+			return s.total, s.content, err
 		}
 	}
-	return total, content, nil
+	return s.total, s.content, nil
+}
+
+// treeSave is one save of an entry: where it writes to, and what it has found so far
+// across every declared path.
+type treeSave struct {
+	dst    string
+	limits CopyLimits
+	total  int64
+
+	// counted bounds the work this entry will cost - every inode, directories
+	// included - and is what MaxEntries applies to.
+	counted int
+
+	// content is what the caller means by an empty entry, and counts only files and
+	// links. A tree of nothing but directories restores nothing, so publishing it
+	// under an immutable key would answer every later run with a hit holding no
+	// files at all.
+	content int
+
+	// What the tree itself cannot carry: a file on the volume is read by an
+	// execution that may run as another user, so it is stored readable by anyone
+	// and its own mode no longer says what the source's was. See ModesName.
+	modes *Recorder
+}
+
+// declaredPath copies one declared path into the entry.
+func (s *treeSave) declaredPath(src string) error {
+	base := filepath.Join(s.dst, filepath.FromSlash(strings.TrimPrefix(src, "/")))
+
+	// The prefix above this declared path's own root is created once, by one
+	// MkdirAll, and the walk below never visits it - so its mode is set here rather
+	// than per directory. An unwritable directory anywhere in the chain is one the
+	// agent cannot unlink through when it sweeps.
+	//
+	// Made only once the walk has found something, though, because a declared path
+	// that does not exist has to leave nothing at all behind. Creating it up front
+	// put an empty mirrored tree in the entry for every absent path, and a restore
+	// reads the presence of that directory as the path being carried: it reports an
+	// exact hit, writes nothing, and the save stage then skips replacing an entry
+	// that holds nothing for that path.
+	//
+	// Up to the declared path's parent, not the path itself. A workflow may cache a
+	// single file - validateCache allows it and clearCachePaths handles it - and
+	// making base a directory then meant the copy of that file onto it failed with
+	// EISDIR, so every such cache fell back to the object store. The methods below
+	// create base themselves, as whatever the source actually is.
+	prefix := sync.OnceValue(func() error { return mkdirAllShared(s.dst, filepath.Dir(base)) })
+
+	// filepath.Walk lstats, so a symlink arrives as a symlink rather than as
+	// whatever it points at - which is what lets the entry carry the link itself.
+	return filepath.Walk(filepath.FromSlash(src), func(name string, info os.FileInfo, err error) error {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if err := prefix(); err != nil {
+			return err
+		}
+
+		rel, err := filepath.Rel(filepath.FromSlash(src), name)
+		if err != nil {
+			return err
+		}
+		// Joining "." leaves base itself, which is the declared path's own root.
+		return s.entry(name, filepath.Join(base, rel), info)
+	})
+}
+
+// entry copies one directory, link or file to target inside the entry.
+func (s *treeSave) entry(name, target string, info os.FileInfo) error {
+	isLink := info.Mode()&os.ModeSymlink != 0
+
+	// Keyed by where this lands inside the entry, which is what the restore
+	// walks. A link's own mode means nothing on either side, so only files and
+	// directories are recorded.
+	if !isLink {
+		within, err := filepath.Rel(s.dst, target)
+		if err != nil {
+			return err
+		}
+		s.modes.Record(filepath.ToSlash(within), info.Mode(), info.IsDir())
+	}
+
+	switch {
+	case info.IsDir():
+		// Counted, and before it is made. A directory costs an inode on the
+		// shared volume and a mkdir on every restore, and nothing else here
+		// bounds one: MaxTotalBytes weighs file contents, of which a directory
+		// has none. A step controls what is under its own cached paths, so a
+		// tree of millions of empty directories would otherwise be copied onto
+		// a volume every execution shares, and recreated by every restore.
+		//
+		// The root of a declared path is not skipped here the way it is on the
+		// restore side, because rel == "." is that root and it is one
+		// directory either way.
+		if err := s.limits.count(&s.counted); err != nil {
+			return err
+		}
+		return mkdirShared(target)
+	case isLink:
+		return s.link(name, target)
+	case info.Mode().IsRegular():
+		return s.file(name, target, info)
+	default:
+		// See RestoreTree: sockets, devices and pipes carry nothing a restore could
+		// reproduce.
+		return nil
+	}
+}
+
+// link stores one symlink in the entry.
+func (s *treeSave) link(name, target string) error {
+	// counted bounds the work and so is taken before any is done; an entry
+	// that turns out not to be staged leaves the limit a shade
+	// conservative, which is the harmless direction.
+	//
+	// content is taken after, because it decides whether this entry holds
+	// anything at all. A link that disappears between the walk and the
+	// Readlink below is skipped - the entry is a snapshot, not a
+	// transaction - and counting it would publish an entry of nothing but
+	// directories as though it held content. A restore of that reports an
+	// exact hit having written nothing, under a key no later run can
+	// replace.
+	if err := s.limits.count(&s.counted); err != nil {
+		return err
+	}
+	link, err := os.Readlink(name)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if err := mkdirShared(filepath.Dir(target)); err != nil {
+		return err
+	}
+	// The link is stored as written, relative or absolute. Resolving it
+	// here would turn a relative link - which is what a dependency tree
+	// uses, and what survives being restored somewhere else - into one
+	// naming this pod's filesystem.
+	if err := os.Symlink(link, target); err != nil {
+		return err
+	}
+	s.content++
+	return nil
+}
+
+// file stores one regular file in the entry.
+func (s *treeSave) file(name, target string, info os.FileInfo) error {
+	// As for a link: counted before the work, content only once there is some.
+	// copyOut skips a file that vanished between the walk and the open and
+	// says so, because its error alone cannot distinguish that from having
+	// written one.
+	if err := s.limits.count(&s.counted); err != nil {
+		return err
+	}
+	n, staged, err := copyOut(name, target, info, remaining(s.limits.MaxTotalBytes, s.total))
+	s.total += n
+	if staged {
+		s.content++
+	}
+	return err
 }
 
 // copyIntoRoot writes one regular file out of the entry, through the destination root.
@@ -798,36 +839,36 @@ func escapesRoot(rel string) bool {
 	return rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
-// restoreLink writes a declared path that is itself a symbolic link.
+// declaredLink writes a declared path that is itself a symbolic link.
 //
 // Separate from the walk because fs.WalkDir stats its root through the filesystem and
 // so follows the link, which either fails on a dangling one or walks the wrong tree.
 // The link is recreated as a link, for the reason every other link in an entry is: it
 // may well dangle at restore time, and what it names is restored by its own declared
 // path or not at all.
-func restoreLink(src *os.Root, within, dest string, entries *int, limits CopyLimits) (bool, error) {
-	link, err := src.Readlink(within)
+func (r *treeRestore) declaredLink(within, dest string) error {
+	link, err := r.src.Readlink(within)
 	if err != nil {
-		return false, err
+		return err
 	}
 
-	*entries++
-	if limits.MaxEntries > 0 && *entries > limits.MaxEntries {
-		return false, ErrTooManyEntries
+	if err := r.limits.count(&r.entries); err != nil {
+		return err
 	}
 
 	dst, err := openDeclaredRoot(path.Dir(dest))
 	if err != nil {
-		return false, err
+		return err
 	}
 	defer dst.Close()
 
 	// Reported as written before the removal, not after the creation: what is already
 	// at the path is gone either way, so the caller has to clear up even if the symlink
 	// below fails.
+	r.wrote = true
 	name := path.Base(dest)
 	_ = dst.Remove(name)
-	return true, dst.Symlink(link, name)
+	return dst.Symlink(link, name)
 }
 
 // applyModes sets the permissions the entry's own files could not carry.
