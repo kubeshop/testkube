@@ -10,6 +10,16 @@
 // without signing in until it expires (15 minutes on MinIO, 30 on GCS), so the Control Plane
 // checks access before signing, as it does for read_artifact.
 //
+// # Credential tool
+//
+// list_credentials returns the references a Test Workflow can put in credential("..."), and never
+// a value: the formatter has no field to carry one, so the plain values the Control Plane lists
+// for variable and vault_ref credentials are dropped too. It asks for each scope through the
+// Control Plane route of that scope, so each list passes that route's own role check, and merges
+// them as an execution resolves a name: workflow, resource group, environment, organization. A
+// Resource Group the caller has no role on is left out with a note. Credentials tied to one
+// execution and those Test Authoring keeps for itself are not listed.
+//
 // # Insights board tools
 //
 // The board tools (boards.go) take their rules from the boards package and add how a board

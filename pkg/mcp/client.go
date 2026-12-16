@@ -19,6 +19,7 @@ type Client interface {
 
 	tools.LabelsLister
 	tools.ResourceGroupsLister
+	tools.CredentialLister
 	tools.AgentsLister
 
 	tools.WorkflowLister
