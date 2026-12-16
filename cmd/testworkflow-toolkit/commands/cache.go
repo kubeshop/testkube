@@ -40,20 +40,16 @@ const (
 	// this execution's own doing.
 	cacheMaxUnpackedSize = 10 << 30 // 10 GiB
 
+	// cacheMaxEntries bounds how many files an entry may hold.
+	//
+	// It bounds the restore, and for that reason it also bounds the save: an entry over it
+	// would store happily and then be refused by every restore of it, under a key that is
+	// immutable. One number, read in both places, so the two cannot drift into a cache that
+	// can be written and never read.
+	cacheMaxEntries = 500_000
+
 	cacheTransferTimeout = 30 * time.Minute
 )
-
-// cacheMaxEntries bounds how many files an entry may hold.
-//
-// It bounds the restore, and for that reason it also bounds the save: an entry over it
-// would store happily and then be refused by every restore of it, under a key that is
-// immutable. One number, read in both places, so the two cannot drift into a cache that
-// can be written and never read.
-//
-// A variable rather than a constant only so a test can lower it; nothing else writes to
-// it. Flipping an unexported seam is how stdinIsInteractive is tested too, and the
-// alternative here is a test that creates half a million files.
-var cacheMaxEntries = 500_000
 
 // NewCacheCmd restores and saves a step's dependency cache.
 //
@@ -110,7 +106,8 @@ func newCacheSaveCmd() *cobra.Command {
 			if statePath == "" {
 				statePath = os.Getenv("TK_CACHE_STATE")
 			}
-			if err := runCacheSave(cmd.Context(), encoded, mounts, statePath, maxSize, newCacheRepository(), out); err != nil {
+			limits := volume.CopyLimits{MaxTotalBytes: maxSize, MaxEntries: cacheMaxEntries}
+			if err := runCacheSave(cmd.Context(), encoded, mounts, statePath, limits, newCacheRepository(), out); err != nil {
 				fmt.Fprintf(out, "cache: not saved: %s\n", err.Error())
 			}
 		},
@@ -361,7 +358,7 @@ func runCacheRestore(ctx context.Context, encoded string, repository executionca
 	return nil
 }
 
-func runCacheSave(ctx context.Context, encoded string, mounts []string, statePath string, maxSize int64, repository executioncache.Repository, out io.Writer) error {
+func runCacheSave(ctx context.Context, encoded string, mounts []string, statePath string, limits volume.CopyLimits, repository executioncache.Repository, out io.Writer) error {
 	_, spec, err := resolveCacheSpec(encoded)
 	if err != nil {
 		return err
@@ -371,7 +368,7 @@ func runCacheSave(ctx context.Context, encoded string, mounts []string, statePat
 		key:        spec.Key,
 		scope:      spec.Scope,
 		paths:      spec.Paths,
-		maxSize:    maxSize,
+		limits:     limits,
 		repository: repository,
 		out:        out,
 	}
@@ -420,7 +417,7 @@ func runCacheSave(ctx context.Context, encoded string, mounts []string, statePat
 type cacheSave struct {
 	key, scope string
 	paths      []string
-	maxSize    int64
+	limits     volume.CopyLimits
 	repository executioncache.Repository
 	out        io.Writer
 }
@@ -484,11 +481,11 @@ func (c *cacheSave) toObjectStore(ctx context.Context, mounts []string) error {
 	// number that had little to do with how long the step waited.
 	started := time.Now()
 
-	archive, size, entries, err := packCache(c.paths, mounts, c.maxSize)
+	archive, size, entries, err := packCache(c.paths, mounts, c.limits.MaxTotalBytes)
 	if err != nil {
 		if errors.Is(err, errArchiveTooLarge) {
 			fmt.Fprintf(c.out, "cache: not saving %q: the archive is over the %s limit\n",
-				c.key, humanize.Bytes(uint64(c.maxSize)))
+				c.key, humanize.Bytes(uint64(c.limits.MaxTotalBytes)))
 			return nil
 		}
 		return fmt.Errorf("packing the cache: %w", err)
@@ -515,8 +512,8 @@ func (c *cacheSave) toObjectStore(ctx context.Context, mounts []string) error {
 	// replace it: the step would reinstall on every execution until the entry expired,
 	// with nothing to say why. Refusing to publish it leaves a plain miss instead,
 	// which is the same outcome without the mystery.
-	if entries > cacheMaxEntries {
-		fmt.Fprintf(c.out, "cache: not saving %q: it holds more than %d files\n", c.key, cacheMaxEntries)
+	if entries > c.limits.MaxEntries {
+		fmt.Fprintf(c.out, "cache: not saving %q: it holds more than %d files\n", c.key, c.limits.MaxEntries)
 		return nil
 	}
 
@@ -1064,10 +1061,7 @@ func (c *cacheSave) toVolume(ctx context.Context, inbox *volume.Inbox) (done boo
 		}
 	}()
 
-	size, entries, err := volume.SaveTree(dir, c.paths, volume.CopyLimits{
-		MaxTotalBytes: c.maxSize,
-		MaxEntries:    cacheMaxEntries,
-	})
+	size, entries, err := volume.SaveTree(dir, c.paths, c.limits)
 	if err != nil {
 		// Both limits measure different things on the two backends, so a tree refused
 		// here can still be one the object store would take.

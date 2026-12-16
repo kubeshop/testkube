@@ -311,7 +311,7 @@ func TestRunCacheSave_SkipsOnExactHit(t *testing.T) {
 	require.NoError(t, runCacheSave(context.Background(), encodeCacheArgs(t, executioncache.Args{
 		Key:   "npm-abc",
 		Paths: []string{t.TempDir()},
-	}), nil, statePath, cacheDefaultMaxSize, repository, out))
+	}), nil, statePath, saveLimits(cacheDefaultMaxSize), repository, out))
 
 	assert.Contains(t, out.String(), "nothing to save")
 	assert.Zero(t, repository.saveCalls, "an exact hit must not reach the control plane at all")
@@ -343,7 +343,7 @@ func TestRunCacheSave_UsesTheKeyRestoreResolved(t *testing.T) {
 	require.NoError(t, runCacheSave(context.Background(), encodeCacheArgs(t, executioncache.Args{
 		Key:   "npm-recomputed-differently",
 		Paths: []string{root},
-	}), []string{root}, statePath, cacheDefaultMaxSize, repository, out))
+	}), []string{root}, statePath, saveLimits(cacheDefaultMaxSize), repository, out))
 
 	assert.Equal(t, "npm-resolved-at-restore", repository.savedKey)
 	assert.True(t, uploaded)
@@ -399,7 +399,7 @@ func TestRunCacheSave_DegradesQuietly(t *testing.T) {
 			err := runCacheSave(context.Background(), encodeCacheArgs(t, executioncache.Args{
 				Key:   "npm-abc",
 				Paths: []string{root},
-			}), []string{root}, "", cacheDefaultMaxSize, tc.repository, out)
+			}), []string{root}, "", saveLimits(cacheDefaultMaxSize), tc.repository, out)
 
 			assert.NoError(t, err)
 			assert.Contains(t, out.String(), tc.wantOutput)
@@ -418,7 +418,7 @@ func TestRunCacheSave_RefusesAnOversizedArchive(t *testing.T) {
 	require.NoError(t, runCacheSave(context.Background(), encodeCacheArgs(t, executioncache.Args{
 		Key:   "npm-abc",
 		Paths: []string{root},
-	}), []string{root}, "", 1, repository, out))
+	}), []string{root}, "", saveLimits(1), repository, out))
 
 	assert.Contains(t, out.String(), "over the")
 	assert.Zero(t, repository.saveCalls, "an oversized archive must not be granted an upload")
@@ -443,7 +443,7 @@ func TestRunCacheSave_RefusesAnEmptyArchive(t *testing.T) {
 	require.NoError(t, runCacheSave(context.Background(), encodeCacheArgs(t, executioncache.Args{
 		Key:   "npm-abc",
 		Paths: []string{root},
-	}), []string{root}, "", cacheDefaultMaxSize, repository, out))
+	}), []string{root}, "", saveLimits(cacheDefaultMaxSize), repository, out))
 
 	assert.Contains(t, out.String(), "nothing was found")
 	assert.Zero(t, repository.saveCalls, "an empty archive must not be granted an upload")
@@ -465,7 +465,7 @@ func TestRunCache_RejectsAMalformedPayload(t *testing.T) {
 	out := &bytes.Buffer{}
 	assert.Error(t, runCacheRestore(context.Background(), "not-base64!!", &fakeCacheRepository{}, out))
 	assert.Error(t, runCacheRestore(context.Background(), "", &fakeCacheRepository{}, out))
-	assert.Error(t, runCacheSave(context.Background(), "not-base64!!", nil, "", cacheDefaultMaxSize, &fakeCacheRepository{}, out))
+	assert.Error(t, runCacheSave(context.Background(), "not-base64!!", nil, "", saveLimits(cacheDefaultMaxSize), &fakeCacheRepository{}, out))
 }
 
 // TestUnsupportedRepositoryNeverErrors pins the stand-in's behaviour, since it is what
@@ -761,7 +761,7 @@ func TestRunCacheSave_SendsTheConditionalHeaders(t *testing.T) {
 	require.NoError(t, runCacheSave(context.Background(), encodeCacheArgs(t, executioncache.Args{
 		Key:   "npm-abc",
 		Paths: []string{root},
-	}), []string{root}, "", cacheDefaultMaxSize, &fakeCacheRepository{
+	}), []string{root}, "", saveLimits(cacheDefaultMaxSize), &fakeCacheRepository{
 		save: executioncache.SaveResult{
 			URL:     server.URL,
 			Headers: map[string]string{"If-None-Match": "*"},
@@ -798,7 +798,7 @@ func TestRunCacheSave_ARefusedUploadIsNotAFailure(t *testing.T) {
 			err := runCacheSave(context.Background(), encodeCacheArgs(t, executioncache.Args{
 				Key:   "npm-abc",
 				Paths: []string{root},
-			}), []string{root}, "", cacheDefaultMaxSize, &fakeCacheRepository{
+			}), []string{root}, "", saveLimits(cacheDefaultMaxSize), &fakeCacheRepository{
 				save: executioncache.SaveResult{
 					URL:     server.URL,
 					Headers: map[string]string{"If-None-Match": "*"},
@@ -919,7 +919,7 @@ func TestRunCacheSave_RefusesAKeyWithAnEmptyComponent(t *testing.T) {
 	err := runCacheSave(context.Background(), encodeCacheArgs(t, executioncache.Args{
 		Key:   `npm-v3-{{ hash_files("no-such-lockfile-*.json") }}`,
 		Paths: []string{"/root/.npm"},
-	}), nil, "", cacheDefaultMaxSize, repository, out)
+	}), nil, "", saveLimits(cacheDefaultMaxSize), repository, out)
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "evaluated to nothing")
@@ -1127,7 +1127,7 @@ func TestRunCacheSave_CopiesToTheVolumeAndStoresAPointer(t *testing.T) {
 	err := runCacheSave(context.Background(), encodeCacheArgs(t, executioncache.Args{
 		Key:   "npm-abc",
 		Paths: []string{posix},
-	}), nil, "", 1<<20, repo, out)
+	}), nil, "", saveLimits(1<<20), repo, out)
 
 	require.NoError(t, err)
 	assert.Contains(t, out.String(), "cache: saved")
@@ -1170,7 +1170,7 @@ func TestRunCacheSave_DiscardsTheEntryWhenAnotherExecutionWon(t *testing.T) {
 	err := runCacheSave(context.Background(), encodeCacheArgs(t, executioncache.Args{
 		Key:   "npm-abc",
 		Paths: []string{posix},
-	}), nil, "", 1<<20, &fakeCacheRepository{save: executioncache.SaveResult{URL: server.URL}}, out)
+	}), nil, "", saveLimits(1<<20), &fakeCacheRepository{save: executioncache.SaveResult{URL: server.URL}}, out)
 
 	require.NoError(t, err)
 	assert.Contains(t, out.String(), "stored by another execution first")
@@ -1187,7 +1187,7 @@ func TestRunCacheSave_DiscardsTheEntryWhenTheKeyAlreadyExists(t *testing.T) {
 	err := runCacheSave(context.Background(), encodeCacheArgs(t, executioncache.Args{
 		Key:   "npm-abc",
 		Paths: []string{posix},
-	}), nil, "", 1<<20, &fakeCacheRepository{save: executioncache.SaveResult{AlreadyExists: true}}, out)
+	}), nil, "", saveLimits(1<<20), &fakeCacheRepository{save: executioncache.SaveResult{AlreadyExists: true}}, out)
 
 	require.NoError(t, err)
 	assert.Contains(t, out.String(), "already stored")
@@ -1206,7 +1206,7 @@ func TestRunCacheSave_RefusesToStoreAnEmptyEntry(t *testing.T) {
 	err := runCacheSave(context.Background(), encodeCacheArgs(t, executioncache.Args{
 		Key:   "npm-abc",
 		Paths: []string{posix},
-	}), nil, "", 1<<20, repo, out)
+	}), nil, "", saveLimits(1<<20), repo, out)
 
 	require.NoError(t, err)
 	assert.Contains(t, out.String(), "nothing was found")
@@ -1248,7 +1248,7 @@ func TestRunCacheSave_FallsBackWhenTheVolumeRefusesTheTree(t *testing.T) {
 	err := runCacheSave(context.Background(), encodeCacheArgs(t, executioncache.Args{
 		Key:   "npm-abc",
 		Paths: []string{posix},
-	}), []string{posix}, "", 2048, repo, out)
+	}), []string{posix}, "", saveLimits(2048), repo, out)
 
 	require.NoError(t, err)
 	assert.Contains(t, out.String(), "would not take", "the volume must refuse the tree")
@@ -1269,13 +1269,14 @@ func TestRunCacheSave_FallsBackWhenTheVolumeRefusesTheTree(t *testing.T) {
 	assert.Less(t, len(uploaded), 2048, "the tree compresses to well under the limit the volume refused")
 }
 
-// withEntryLimit lowers the entry bound for one test, because the alternative is
-// creating half a million files.
-func withEntryLimit(t *testing.T, n int) {
-	t.Helper()
-	previous := cacheMaxEntries
-	cacheMaxEntries = n
-	t.Cleanup(func() { cacheMaxEntries = previous })
+// saveLimits are the limits of a save of at most maxSize, with the entry limit of the command.
+func saveLimits(maxSize int64) volume.CopyLimits {
+	return volume.CopyLimits{MaxTotalBytes: maxSize, MaxEntries: cacheMaxEntries}
+}
+
+// twoEntries lowers the entry limit, because the alternative is creating half a million files.
+func twoEntries() volume.CopyLimits {
+	return volume.CopyLimits{MaxTotalBytes: cacheDefaultMaxSize, MaxEntries: 2}
 }
 
 // An entry holding more files than a restore will accept must not reach either backend.
@@ -1289,8 +1290,6 @@ func withEntryLimit(t *testing.T, n int) {
 // path refuses the same count before it gets there, and settles rather than falling
 // back for exactly this reason - the next test pins that.
 func TestRunCacheSave_RefusesATreeWithTooManyFilesToRestore(t *testing.T) {
-	withEntryLimit(t, 2)
-
 	root := t.TempDir()
 	requireContainerPaths(t, root)
 	for i := 0; i < 3; i++ {
@@ -1302,7 +1301,7 @@ func TestRunCacheSave_RefusesATreeWithTooManyFilesToRestore(t *testing.T) {
 	err := runCacheSave(context.Background(), encodeCacheArgs(t, executioncache.Args{
 		Key:   "npm-abc",
 		Paths: []string{root},
-	}), []string{root}, "", cacheDefaultMaxSize, repo, out)
+	}), []string{root}, "", twoEntries(), repo, out)
 
 	require.NoError(t, err, "refusing to publish must never fail the step")
 	assert.Contains(t, out.String(), "more than 2 files")
@@ -1318,8 +1317,6 @@ func TestRunCacheSave_RefusesATreeWithTooManyFilesToRestore(t *testing.T) {
 // for a grant, which is what keeps an entry no restore would accept out of the store.
 // Here that second count refuses it too, so nothing is published either way.
 func TestRunCacheSave_FallsBackWhenTheVolumeRefusesTheEntryCount(t *testing.T) {
-	withEntryLimit(t, 2)
-
 	root := t.TempDir()
 	posix := filepath.ToSlash(root[len(filepath.VolumeName(root)):])
 	for i := 0; i < 3; i++ {
@@ -1332,7 +1329,7 @@ func TestRunCacheSave_FallsBackWhenTheVolumeRefusesTheEntryCount(t *testing.T) {
 	err := runCacheSave(context.Background(), encodeCacheArgs(t, executioncache.Args{
 		Key:   "npm-abc",
 		Paths: []string{posix},
-	}), []string{posix}, "", cacheDefaultMaxSize, repo, out)
+	}), []string{posix}, "", twoEntries(), repo, out)
 
 	require.NoError(t, err)
 	assert.Contains(t, out.String(), "object store instead",
@@ -1377,7 +1374,7 @@ func TestRunCacheSave_KeepsTheEntryWhenTheUploadMayHaveLanded(t *testing.T) {
 	err := runCacheSave(context.Background(), encodeCacheArgs(t, executioncache.Args{
 		Key:   "npm-abc",
 		Paths: []string{posix},
-	}), nil, "", 1<<20, &fakeCacheRepository{save: executioncache.SaveResult{URL: server.URL}}, out)
+	}), nil, "", saveLimits(1<<20), &fakeCacheRepository{save: executioncache.SaveResult{URL: server.URL}}, out)
 
 	require.NoError(t, err)
 	entries, readErr := os.ReadDir(filepath.Join(mount, volume.InboxDir, "exec-1"))
@@ -1442,7 +1439,7 @@ func TestRunCacheSave_PublishesUnderAKeyPartitionedByVolume(t *testing.T) {
 	require.NoError(t, runCacheSave(context.Background(), encodeCacheArgs(t, executioncache.Args{
 		Key:   "npm-abc",
 		Paths: []string{root},
-	}), []string{root}, statePath, cacheDefaultMaxSize, repo, out))
+	}), []string{root}, statePath, saveLimits(cacheDefaultMaxSize), repo, out))
 
 	assert.Equal(t, "vol1234/npm-abc", repo.savedKey,
 		"a save has to publish under the key a restore on this volume will ask for")

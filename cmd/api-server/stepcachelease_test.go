@@ -37,17 +37,13 @@ func TestTheSweepDoesNotStartUntilTheLiveSetIsKnown(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
 
-	assert.False(t, awaitStepCacheLeases(ctx, worker, t.TempDir(), &liveInboxes{}),
+	assert.False(t, awaitStepCacheLeases(ctx, worker, t.TempDir(), &liveInboxes{}, time.Minute),
 		"nothing may be swept while it is unknown which executions are running")
 }
 
 // And it keeps trying rather than giving up, because giving up would leave the shared
 // volume filling with no way back short of restarting the agent.
 func TestTheSweepStartsOnceTheLiveSetCanBeRead(t *testing.T) {
-	previous := stepCacheLeaseStartupRetry
-	stepCacheLeaseStartupRetry = time.Millisecond
-	defer func() { stepCacheLeaseStartupRetry = previous }()
-
 	root := t.TempDir()
 	inbox := volume.InboxFor("exec-1")
 	require.NoError(t, os.MkdirAll(filepath.Join(root, filepath.FromSlash(inbox)), volume.SharedDirMode))
@@ -65,7 +61,7 @@ func TestTheSweepStartsOnceTheLiveSetCanBeRead(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 
-	assert.True(t, awaitStepCacheLeases(ctx, worker, root, &liveInboxes{}),
+	assert.True(t, awaitStepCacheLeases(ctx, worker, root, &liveInboxes{}, time.Millisecond),
 		"a listing that recovers has to let the sweep start")
 }
 

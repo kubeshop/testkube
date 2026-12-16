@@ -60,9 +60,7 @@ const stepCacheLeaseTTL = 30 * time.Minute
 // stepCacheLeaseStartupRetry is how long the sweep waits before trying again to
 // establish which executions are running. Shorter than the renewal interval because
 // nothing is being swept until it succeeds, so there is no reason to be patient.
-//
-// A variable only so that a test can shorten it.
-var stepCacheLeaseStartupRetry = 30 * time.Second
+const stepCacheLeaseStartupRetry = 30 * time.Second
 
 // refreshStepCacheLeases keeps the inbox of every running execution from being swept.
 //
@@ -186,10 +184,11 @@ func refreshStepCacheLeases(ctx context.Context, worker executionworkertypes.Wor
 // and then kept quiet, because the API server being unreachable for an hour should not
 // be a hundred identical lines about the cache.
 //
-// Reports whether the live set was established. False means the context ended first, and
-// the caller must not sweep: an error would be the wrong answer there, because the
-// coordinator cancels this on losing leadership and that is a handover, not a failure.
-func awaitStepCacheLeases(ctx context.Context, worker executionworkertypes.Worker, mountPath string, live *liveInboxes) bool {
+// It tries again every retryDelay, and reports whether the live set was established. False
+// means the context ended first, and the caller must not sweep: an error would be the wrong
+// answer there, because the coordinator cancels this on losing leadership and that is a
+// handover, not a failure.
+func awaitStepCacheLeases(ctx context.Context, worker executionworkertypes.Worker, mountPath string, live *liveInboxes, retryDelay time.Duration) bool {
 	for attempt := 0; ; attempt++ {
 		err := refreshStepCacheLeases(ctx, worker, mountPath, live)
 		if err == nil {
@@ -205,7 +204,7 @@ func awaitStepCacheLeases(ctx context.Context, worker executionworkertypes.Worke
 		select {
 		case <-ctx.Done():
 			return false
-		case <-time.After(stepCacheLeaseStartupRetry):
+		case <-time.After(retryDelay):
 		}
 	}
 }
@@ -330,7 +329,7 @@ func stepCacheSweepTask(cfg *config.Config, worker executionworkertypes.Worker) 
 			// and an agent that has just taken over holds no leases yet - every live
 			// inbox would look abandoned, and be unlinked from under the pod still
 			// writing to it.
-			if !awaitStepCacheLeases(taskCtx, worker, cfg.TestkubeStepCacheVolumeMountPath, live) {
+			if !awaitStepCacheLeases(taskCtx, worker, cfg.TestkubeStepCacheVolumeMountPath, live, stepCacheLeaseStartupRetry) {
 				return nil
 			}
 			go runStepCacheLeaseRenewal(taskCtx, worker, cfg.TestkubeStepCacheVolumeMountPath, live)
