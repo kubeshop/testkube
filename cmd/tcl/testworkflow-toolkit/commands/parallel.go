@@ -380,10 +380,18 @@ func RunParallelWithOptions(ctx context.Context, specContent string, cfg *config
 		return nil
 	}
 
-	result, err := executeWorkersWithStorage(ctx, workers, params, parallelism, parallel.FailFast, cfg, opts.Storage, stateMachine, groups, credentialMachine)
-	if err != nil {
-		return err
+	run := &parallelRun{
+		workers:           workers,
+		params:            params,
+		parallelism:       parallelism,
+		failFast:          parallel.FailFast,
+		cfg:               cfg,
+		storage:           opts.Storage,
+		stateMachine:      stateMachine,
+		credentialMachine: credentialMachine,
+		groups:            groups,
 	}
+	result := run.execute(ctx)
 	// Failed workers are recorded too, so an aggregate can read what each shard got to
 	publishWorkers(cfg, opts.StepId, result.Workers)
 
@@ -1021,109 +1029,144 @@ func finishedStatus(result testkube.TestWorkflowResult) *testkube.TestWorkflowSt
 // Handles abnormal termination by setting ABORTED status.
 // Returns worker success status and any notification errors.
 func (e *WorkerExecutor) processWorkerNotifications(ctx context.Context, notifications executionworkertypes.StatusNotificationsWatcher, worker WorkerSpec, signature []testkube.TestWorkflowSignature, log func(...string), lastResult *testkube.TestWorkflowResult) (bool, error) {
-	prevStatus := testkube.QUEUED_TestWorkflowStatus
-	prevStep := ""
-	scheduled := false
-	ipAssigned := false
-
+	monitor := &workerMonitor{
+		executor:   e,
+		index:      worker.Index,
+		signature:  signature,
+		log:        log,
+		lastResult: lastResult,
+		prevStatus: testkube.QUEUED_TestWorkflowStatus,
+	}
 	for {
 		select {
 		case <-ctx.Done():
 			// Context cancelled (e.g. fail-fast triggered) — mark worker as aborted
 			// so the UI shows the correct status instead of the last intermediate state
-			lastResult.Status = common.Ptr(testkube.ABORTED_TestWorkflowStatus)
-			if lastResult.FinishedAt.IsZero() {
-				lastResult.FinishedAt = time.Now().UTC()
-			}
-			instructions.PrintOutput(e.cfg.Ref(), "parallel", ParallelStatus{Index: int(worker.Index), Status: testkube.ABORTED_TestWorkflowStatus, Result: lastResult})
-			select {
-			case e.updates <- Update{index: worker.Index, result: lastResult.Clone()}:
-			default:
-			}
+			monitor.abort()
 			return false, ctx.Err()
 		case v, ok := <-notifications.Channel():
 			if !ok {
-				// Channel closed — fall through to error/abnormal handling below
-				goto done
+				return false, monitor.interrupted(notifications.Err())
 			}
-			if v.Output != nil {
-				e.outputs.merge(worker.Index, *v.Output)
-				continue
-			}
-			if !scheduled && v.NodeName != "" {
-				scheduled = true
-				log(fmt.Sprintf("assigned to %s node", ui.LightBlue(v.NodeName)))
-			}
-
-			if !ipAssigned && v.PodIp != "" {
-				ipAssigned = true
-				e.registry.SetAddress(worker.Index, v.PodIp)
-			}
-
-			if v.Result != nil {
-				*lastResult = *v.Result
-				status := testkube.QUEUED_TestWorkflowStatus
-				if lastResult.Status != nil {
-					status = *lastResult.Status
-				}
-				// Get current step reference from the workflow signature
-				step := lastResult.Current(signature)
-
-				if status != prevStatus || step != prevStep {
-					if status != prevStatus {
-						log(string(status))
-					}
-					// Try to send update, but don't block if channel is full
-					// This prevents deadlock if orchestrator is slow to process
-					select {
-					case e.updates <- Update{index: worker.Index, result: v.Result}:
-					default:
-						log("warning", "skipping status update due to full channel")
-					}
-					prevStep = step
-					prevStatus = status
-
-					if lastResult.IsFinished() {
-						// If context was cancelled (fail-fast) and the worker hadn't
-						// already finished on its own, override status to aborted.
-						// Workers that genuinely completed (passed/failed) before
-						// cancellation keep their real status.
-						if ctx.Err() != nil && status != testkube.FAILED_TestWorkflowStatus && lastResult.FinishedAt.IsZero() {
-							status = testkube.ABORTED_TestWorkflowStatus
-							lastResult.Status = common.Ptr(status)
-							v.Result = lastResult.Clone()
-						}
-						instructions.PrintOutput(e.cfg.Ref(), "parallel", ParallelStatus{Index: int(worker.Index), Status: status, Result: v.Result})
-						return v.Result.IsPassed(), nil
-					}
-					instructions.PrintOutput(e.cfg.Ref(), "parallel", ParallelStatus{Index: int(worker.Index), Status: status, Current: step})
-				}
+			if finished, passed := monitor.handle(ctx, v); finished {
+				return passed, nil
 			}
 		}
 	}
-done:
+}
 
-	if notifications.Err() != nil {
-		log("error", notifications.Err().Error())
-		return false, notifications.Err()
+// workerMonitor follows the status notifications of one worker.
+type workerMonitor struct {
+	executor  *WorkerExecutor
+	index     int64
+	signature []testkube.TestWorkflowSignature
+	log       func(...string)
+	// lastResult belongs to the caller, which reads it after the monitoring ends.
+	lastResult *testkube.TestWorkflowResult
+
+	prevStatus testkube.TestWorkflowStatus
+	prevStep   string
+	scheduled  bool
+	ipAssigned bool
+}
+
+// handle processes one notification. It reports whether the worker finished, and whether it passed.
+func (m *workerMonitor) handle(ctx context.Context, v executionworkertypes.StatusNotification) (finished, passed bool) {
+	if v.Output != nil {
+		m.executor.outputs.merge(m.index, *v.Output)
+		return false, false
+	}
+	if !m.scheduled && v.NodeName != "" {
+		m.scheduled = true
+		m.log(fmt.Sprintf("assigned to %s node", ui.LightBlue(v.NodeName)))
+	}
+	if !m.ipAssigned && v.PodIp != "" {
+		m.ipAssigned = true
+		m.executor.registry.SetAddress(m.index, v.PodIp)
+	}
+	if v.Result == nil {
+		return false, false
+	}
+	return m.handleResult(ctx, v.Result)
+}
+
+// handleResult reports a change of the status or of the current step. It reports whether the worker
+// finished, and whether it passed.
+func (m *workerMonitor) handleResult(ctx context.Context, result *testkube.TestWorkflowResult) (finished, passed bool) {
+	*m.lastResult = *result
+	status := common.ResolvePtr(result.Status, testkube.QUEUED_TestWorkflowStatus)
+	// Get current step reference from the workflow signature
+	step := m.lastResult.Current(m.signature)
+	if status == m.prevStatus && step == m.prevStep {
+		return false, false
 	}
 
-	// Fallback for abnormal termination
-	log("could not determine status of the worker - aborting")
-	lastResult.Status = common.Ptr(testkube.ABORTED_TestWorkflowStatus)
-	if lastResult.FinishedAt.IsZero() {
+	if status != m.prevStatus {
+		m.log(string(status))
+	}
+	if !m.sendUpdate(result) {
+		m.log("warning", "skipping status update due to full channel")
+	}
+	m.prevStep = step
+	m.prevStatus = status
+
+	if !m.lastResult.IsFinished() {
+		m.print(ParallelStatus{Status: status, Current: step})
+		return false, false
+	}
+
+	// If context was cancelled (fail-fast) and the worker hadn't
+	// already finished on its own, override status to aborted.
+	// Workers that genuinely completed (passed/failed) before
+	// cancellation keep their real status.
+	if ctx.Err() != nil && status != testkube.FAILED_TestWorkflowStatus && m.lastResult.FinishedAt.IsZero() {
+		status = testkube.ABORTED_TestWorkflowStatus
+		m.lastResult.Status = common.Ptr(status)
+		result = m.lastResult.Clone()
+	}
+	m.print(ParallelStatus{Status: status, Result: result})
+	return true, result.IsPassed()
+}
+
+// interrupted handles notifications that ended before the worker finished. It returns the error that
+// ended them. Without an error the worker ended abnormally, so it is marked as aborted.
+func (m *workerMonitor) interrupted(err error) error {
+	if err != nil {
+		m.log("error", err.Error())
+		return err
+	}
+	m.log("could not determine status of the worker - aborting")
+	if !m.abort() {
+		m.log("error", "could not send final abort status")
+	}
+	return nil
+}
+
+// abort marks the worker as aborted. It reports whether the orchestrator got the update.
+func (m *workerMonitor) abort() bool {
+	m.lastResult.Status = common.Ptr(testkube.ABORTED_TestWorkflowStatus)
+	if m.lastResult.FinishedAt.IsZero() {
 		// Set finish time for aborted workers that didn't report completion
-		lastResult.FinishedAt = time.Now().UTC()
+		m.lastResult.FinishedAt = time.Now().UTC()
 	}
-	instructions.PrintOutput(e.cfg.Ref(), "parallel", ParallelStatus{Index: int(worker.Index), Status: testkube.ABORTED_TestWorkflowStatus, Result: lastResult})
-	select {
-	case e.updates <- Update{index: worker.Index, result: lastResult.Clone()}:
-		// Update sent successfully
-	default:
-		log("error", "could not send final abort status")
-	}
+	m.print(ParallelStatus{Status: testkube.ABORTED_TestWorkflowStatus, Result: m.lastResult})
+	return m.sendUpdate(m.lastResult.Clone())
+}
 
-	return false, nil
+// sendUpdate tries to send an update, but doesn't block if the channel is full.
+// This prevents deadlock if the orchestrator is slow to process.
+func (m *workerMonitor) sendUpdate(result *testkube.TestWorkflowResult) bool {
+	select {
+	case m.executor.updates <- Update{index: m.index, result: result}:
+		return true
+	default:
+		return false
+	}
+}
+
+func (m *workerMonitor) print(status ParallelStatus) {
+	status.Index = int(m.index)
+	instructions.PrintOutput(m.executor.cfg.Ref(), "parallel", status)
 }
 
 // handleWorkerCleanup performs cleanup operations for a completed worker.
@@ -1285,101 +1328,114 @@ func (o *ResumeOrchestrator) resumeAllWorkers(ctx context.Context) {
 	}
 }
 
-// executeWorkersWithStorage is like executeWorkers but accepts storage as parameter
-func executeWorkersWithStorage(ctx context.Context, workers []WorkerSpec, params *commontcl.ParamsSpec, parallelism int64, failFast bool, cfg *config.ConfigV2, storage artifacts.InternalArtifactStorage, stateMachine expressions.Machine, groups map[string]paralleldata.Group, credentialMachine expressions.Machine) (*ParallelExecutionResult, error) {
-	for _, worker := range workers {
-		instructions.PrintOutput(cfg.Ref(), "parallel", ParallelStatus{
+// parallelRun holds the workers of a parallel step and what their execution needs.
+type parallelRun struct {
+	workers           []WorkerSpec
+	params            *commontcl.ParamsSpec
+	parallelism       int64
+	failFast          bool
+	cfg               *config.ConfigV2
+	storage           artifacts.InternalArtifactStorage
+	stateMachine      expressions.Machine
+	credentialMachine expressions.Machine
+	// groups are the parallel steps that finished in this pod, which the workers read with parallel().
+	groups map[string]paralleldata.Group
+}
+
+// execute runs the workers with the parallelism limit, and blocks until all of them end.
+func (r *parallelRun) execute(ctx context.Context) *ParallelExecutionResult {
+	// The specs, namespaces and descriptions keep the order of the workers
+	specs := make([]testworkflowsv1.TestWorkflowSpec, len(r.workers))
+	namespaces := make([]string, len(r.workers))
+	descriptions := make([]string, len(r.workers))
+	for i, worker := range r.workers {
+		instructions.PrintOutput(r.cfg.Ref(), "parallel", ParallelStatus{
 			Index:       int(worker.Index),
 			Description: worker.Description,
 		})
+		specs[i] = worker.Spec
+		namespaces[i] = worker.Namespace
+		descriptions[i] = worker.Description
 	}
 
 	execCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
-	updates := make(chan Update, len(workers)*UpdatesPerWorker)
+	updates := make(chan Update, len(r.workers)*UpdatesPerWorker)
 	registry := spawn.NewRegistry()
 
-	namespaces := make([]string, len(workers))
-	descriptions := make([]string, len(workers))
-	for i, worker := range workers {
-		namespaces[i] = worker.Namespace
-		descriptions[i] = worker.Description
-	}
-
-	resumeOrchestrator := NewResumeOrchestrator(registry, updates, namespaces, descriptions, cfg)
+	resumeOrchestrator := NewResumeOrchestrator(registry, updates, namespaces, descriptions, r.cfg)
 	go resumeOrchestrator.Start(execCtx)
 
-	fullBaseMachine := spawn.ParallelCreateBaseMachine(cfg, stateMachine, data.ExecutionDataMachine(), credentialMachine)
-	executor := NewWorkerExecutor(storage, registry, updates, fullBaseMachine, cfg)
-	executor.parallelGroups = groups
+	fullBaseMachine := spawn.ParallelCreateBaseMachine(r.cfg, r.stateMachine, data.ExecutionDataMachine(), r.credentialMachine)
+	executor := NewWorkerExecutor(r.storage, registry, updates, fullBaseMachine, r.cfg)
+	executor.parallelGroups = r.groups
 	executor.outputs = newWorkerOutputs()
 
 	failures := &workerFailures{}
 
-	// ExecuteParallel callback - matches worker by index and namespace
-	// Returns true if worker passed, false if failed
+	// ExecuteParallel callback. Returns true if worker passed, false if failed
 	run := func(index int64, namespace string, spec *testworkflowsv1.TestWorkflowSpec) bool {
-		var worker WorkerSpec
-		for _, w := range workers {
-			if w.Index == index && w.Namespace == namespace {
-				worker = w
-				worker.Spec = *spec
-				break
-			}
-		}
-
-		// The callback runs when the worker ends, before the cleanup of the worker. The shared context is
-		// read before this worker cancels it, so a canceled context means that another worker stopped
-		// this one. A worker that ended with an error before a result calls no callback.
-		reported := false
-		passed, err := executor.ExecuteWorker(execCtx, worker, params, func(workerPassed bool, result *testkube.TestWorkflowResult, workerErr error) {
-			reported = true
-			if workerPassed {
-				return
-			}
-			failures.add(index, result, workerErr, stoppedByFailFast(execCtx.Err() != nil, result))
-			// failFast callback: cancel context immediately when a worker fails,
-			// BEFORE cleanup runs, so other workers see the cancellation promptly
-			if failFast {
-				cancel()
-			}
-		})
-		if err != nil {
-			fmt.Printf("%d: error: %v\n", index, err)
-		}
-		if passed {
-			failures.pass()
-		} else if !reported {
-			stopped := execCtx.Err() != nil
-			failures.add(index, nil, err, stopped)
-			// A worker that fails before it has a result calls no callback, so failFast stops the
-			// other workers here.
-			if failFast && !stopped {
-				cancel()
-			}
-		}
-		return passed
+		worker := r.worker(index, namespace)
+		worker.Spec = *spec
+		return r.executeWorker(execCtx, cancel, executor, worker, failures)
 	}
-
-	// Extract specs and namespaces for ExecuteParallel API
-	// Maintains order correspondence with workers slice
-	specs := make([]testworkflowsv1.TestWorkflowSpec, len(workers))
-	workerNamespaces := make([]string, len(workers))
-	for i, worker := range workers {
-		specs[i] = worker.Spec
-		workerNamespaces[i] = worker.Namespace
-	}
-
-	// Execute workers with parallelism limit - blocks until all complete
-	spawn.ExecuteParallel(execCtx, run, specs, workerNamespaces, parallelism)
+	spawn.ExecuteParallel(execCtx, run, specs, namespaces, r.parallelism)
 
 	// Signal orchestrator to exit by closing updates channel
 	close(updates)
 
-	result := failures.result(params.Count, failFast)
-	result.Workers = executor.outputs.group(params.Count)
-	return result, nil
+	result := failures.result(r.params.Count, r.failFast)
+	result.Workers = executor.outputs.group(r.params.Count)
+	return result
+}
+
+// worker returns the worker with the index and the namespace.
+func (r *parallelRun) worker(index int64, namespace string) WorkerSpec {
+	for _, worker := range r.workers {
+		if worker.Index == index && worker.Namespace == namespace {
+			return worker
+		}
+	}
+	return WorkerSpec{Index: index, Namespace: namespace}
+}
+
+// executeWorker runs one worker, records how it ended in failures, and reports whether it passed.
+// With fail-fast, a worker that fails stops the others through cancel, which ends execCtx.
+func (r *parallelRun) executeWorker(execCtx context.Context, cancel context.CancelFunc, executor *WorkerExecutor, worker WorkerSpec, failures *workerFailures) bool {
+	// The callback runs when the worker ends, before the cleanup of the worker. The shared context is
+	// read before this worker cancels it, so a canceled context means that another worker stopped
+	// this one. A worker that ended with an error before a result calls no callback.
+	reported := false
+	passed, err := executor.ExecuteWorker(execCtx, worker, r.params, func(workerPassed bool, result *testkube.TestWorkflowResult, workerErr error) {
+		reported = true
+		if workerPassed {
+			return
+		}
+		failures.add(worker.Index, result, workerErr, stoppedByFailFast(execCtx.Err() != nil, result))
+		// failFast callback: cancel context immediately when a worker fails,
+		// BEFORE cleanup runs, so other workers see the cancellation promptly
+		if r.failFast {
+			cancel()
+		}
+	})
+	if err != nil {
+		fmt.Printf("%d: error: %v\n", worker.Index, err)
+	}
+	if passed {
+		failures.pass()
+		return true
+	}
+	if !reported {
+		stopped := execCtx.Err() != nil
+		failures.add(worker.Index, nil, err, stopped)
+		// A worker that fails before it has a result calls no callback, so failFast stops the
+		// other workers here.
+		if r.failFast && !stopped {
+			cancel()
+		}
+	}
+	return false
 }
 
 // result counts the workers that failed on their own apart from the workers that fail-fast stopped

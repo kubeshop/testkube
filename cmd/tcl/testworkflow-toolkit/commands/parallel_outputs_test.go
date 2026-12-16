@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	testworkflowsv1 "github.com/kubeshop/testkube/api/testworkflows/v1"
+	"github.com/kubeshop/testkube/cmd/tcl/testworkflow-toolkit/spawn"
 	"github.com/kubeshop/testkube/cmd/testworkflow-toolkit/env/config"
 	"github.com/kubeshop/testkube/internal/common"
 	"github.com/kubeshop/testkube/pkg/api/v1/testkube"
@@ -236,4 +237,98 @@ func TestResolveWorkerSpecSharesTheNamespaceOfANestedWorker(t *testing.T) {
 	groups := map[string]paralleldata.Group{"shards_1": {Count: 1, Workers: []paralleldata.Worker{{Index: 0, Outputs: map[string]string{"value": "from-parent"}}}}}
 	require.NoError(t, resolveWorkerSpec(spec, groups, false))
 	assert.Contains(t, spec.Steps[0].Parallel.Steps[1].Shell, `parallel("shards_1",0)`)
+}
+
+func runningResult(step string) *testkube.TestWorkflowResult {
+	return &testkube.TestWorkflowResult{
+		Status:         common.Ptr(testkube.RUNNING_TestWorkflowStatus),
+		Initialization: &testkube.TestWorkflowStepResult{FinishedAt: time.Now()},
+		Steps:          map[string]testkube.TestWorkflowStepResult{step: {QueuedAt: time.Now()}},
+	}
+}
+
+func TestProcessWorkerNotificationsUpdates(t *testing.T) {
+	cfg := config.NewConfigV2ForTest(testworkflowconfig.InternalConfig{
+		Resource: testworkflowconfig.ResourceConfig{Id: "test", RootId: "/tmp", FsPrefix: "test"},
+	})
+	signature := []testkube.TestWorkflowSignature{{Ref: "one"}, {Ref: "two"}}
+	failed := &testkube.TestWorkflowResult{Status: common.Ptr(testkube.FAILED_TestWorkflowStatus), FinishedAt: time.Now()}
+	one, two := runningResult("one"), runningResult("two")
+
+	t.Run("sends an update for each change of the status or the step, and stops at the end", func(t *testing.T) {
+		registry := spawn.NewRegistry()
+		updates := make(chan Update, 10)
+		executor := NewWorkerExecutor(nil, registry, updates, nil, cfg)
+		watcher := executionworkertypes.NewStatusNotificationsWatcher()
+		go func() {
+			watcher.Send(executionworkertypes.StatusNotification{NodeName: "node-1"})
+			watcher.Send(executionworkertypes.StatusNotification{NodeName: "node-2", PodIp: "10.0.0.1"})
+			watcher.Send(executionworkertypes.StatusNotification{PodIp: "10.0.0.2"})
+			for _, result := range []*testkube.TestWorkflowResult{one, one, two, failed} {
+				watcher.Send(executionworkertypes.StatusNotification{Result: result})
+			}
+		}()
+
+		var logs []string
+		var lastResult testkube.TestWorkflowResult
+		passed, err := executor.processWorkerNotifications(context.Background(), watcher, WorkerSpec{Index: 3}, signature,
+			func(args ...string) { logs = append(logs, args...) }, &lastResult)
+		require.NoError(t, err)
+		assert.False(t, passed)
+		assert.Equal(t, *failed, lastResult)
+		assert.Equal(t, "10.0.0.1", registry.GetAddress(3), "only the first address is used")
+
+		close(updates)
+		var results []*testkube.TestWorkflowResult
+		for update := range updates {
+			assert.Equal(t, int64(3), update.index)
+			results = append(results, update.result)
+		}
+		assert.Equal(t, []*testkube.TestWorkflowResult{one, two, failed}, results)
+		require.Len(t, logs, 3)
+		assert.Contains(t, logs[0], "node-1")
+		assert.Equal(t, []string{"running", "failed"}, logs[1:])
+	})
+
+	t.Run("does not block on a full channel", func(t *testing.T) {
+		executor := NewWorkerExecutor(nil, spawn.NewRegistry(), make(chan Update), nil, cfg)
+		watcher := executionworkertypes.NewStatusNotificationsWatcher()
+		go func() {
+			watcher.Send(executionworkertypes.StatusNotification{Result: one})
+			watcher.Close(nil)
+		}()
+
+		var logs []string
+		var lastResult testkube.TestWorkflowResult
+		passed, err := executor.processWorkerNotifications(context.Background(), watcher, WorkerSpec{}, signature,
+			func(args ...string) { logs = append(logs, args...) }, &lastResult)
+		require.NoError(t, err)
+		assert.False(t, passed)
+		assert.Equal(t, testkube.ABORTED_TestWorkflowStatus, *lastResult.Status, "a watch that ends with no final status aborts the worker")
+		assert.False(t, lastResult.FinishedAt.IsZero())
+		assert.Equal(t, []string{
+			"running",
+			"warning", "skipping status update due to full channel",
+			"could not determine status of the worker - aborting",
+			"error", "could not send final abort status",
+		}, logs)
+	})
+
+	t.Run("a canceled context aborts the worker", func(t *testing.T) {
+		updates := make(chan Update, 1)
+		executor := NewWorkerExecutor(nil, spawn.NewRegistry(), updates, nil, cfg)
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+
+		var logs []string
+		var lastResult testkube.TestWorkflowResult
+		passed, err := executor.processWorkerNotifications(ctx, executionworkertypes.NewStatusNotificationsWatcher(), WorkerSpec{Index: 1}, signature,
+			func(args ...string) { logs = append(logs, args...) }, &lastResult)
+		require.ErrorIs(t, err, context.Canceled)
+		assert.False(t, passed)
+		assert.Empty(t, logs)
+		update := <-updates
+		assert.Equal(t, testkube.ABORTED_TestWorkflowStatus, *update.result.Status)
+		assert.False(t, update.result.FinishedAt.IsZero())
+	})
 }

@@ -26,7 +26,6 @@ import (
 	"github.com/kubeshop/testkube/cmd/testworkflow-init/instructions"
 	"github.com/kubeshop/testkube/internal/common"
 	"github.com/kubeshop/testkube/pkg/api/v1/testkube"
-	"github.com/kubeshop/testkube/pkg/executiondata"
 	"github.com/kubeshop/testkube/pkg/log"
 	"github.com/kubeshop/testkube/pkg/mapper/testworkflows"
 	"github.com/kubeshop/testkube/pkg/testworkflows/executionworker/controller"
@@ -393,101 +392,36 @@ func (w *worker) StatusNotifications(ctx context.Context, id string, opts execut
 	watchCtx, watchCtxCancel := context.WithCancel(ctx)
 	sig := stage.MapSignatureListToInternal(ctrl.Signature())
 	ch := ctrl.Watch(watchCtx, opts.NoFollow, w.config.LogAbortedDetails)
+	reader := newStatusReader(ctrl, sig, opts.Outputs)
 	go func() {
 		defer func() {
 			watchCtxCancel()
 			recycle()
 		}()
-		prevNodeName := ""
-		prevStep := ""
-		prevIp := ""
-		prevStatus := testkube.QUEUED_TestWorkflowStatus
-		prevStepStatus := testkube.QUEUED_TestWorkflowStepStatus
-		prevReady := false
-		// The reader may stop reading once it is done (e.g. fail-fast stopped the parallel step),
-		// so every send must give up on cancellation for the deferred cleanup to run.
-		send := func(notification executionworkertypes.StatusNotification) bool {
-			if watcher.SendWithContext(watchCtx, notification) {
-				return true
-			}
-			watcher.Close(watchCtx.Err())
-			return false
-		}
-		for n := range ch {
-			if n.Error == nil && n.Value.AbortReason != "" {
-				w.abortRequested(id, opts.Hints.Namespace, n.Value.AbortReason)
-				continue
-			}
-			if n.Error != nil {
-				watcher.Close(n.Error)
-				return
-			}
-
-			// Forward the outputs of the steps, so a parallel step can read what its workers published
-			if opts.Outputs && n.Value.Output != nil && n.Value.Output.Name == executiondata.OutputsInstructionName {
-				if !send(executionworkertypes.StatusNotification{Output: controller.InstructionToInternal(n.Value.Output)}) {
-					return
-				}
-				continue
-			}
-
-			// Check the readiness
-
-			nodeName, _ := ctrl.NodeName()
-			podIp, _ := ctrl.PodIP()
-			ready, _ := ctrl.ContainersReady()
-			current := prevStep
-			status := prevStatus
-			stepStatus := prevStepStatus
-			if n.Value.Result != nil {
-				if n.Value.Result.Status != nil {
-					status = *n.Value.Result.Status
-				} else {
-					status = testkube.QUEUED_TestWorkflowStatus
-				}
-				current = n.Value.Result.Current(sig)
-				if current == "" {
-					stepStatus = common.ResolvePtr(n.Value.Result.Initialization.Status, testkube.QUEUED_TestWorkflowStepStatus)
-				} else {
-					stepStatus = common.ResolvePtr(n.Value.Result.Steps[current].Status, testkube.QUEUED_TestWorkflowStepStatus)
-				}
-			}
-			if current != prevStep || status != prevStatus || stepStatus != prevStepStatus {
-				prevNodeName = nodeName
-				prevIp = podIp
-				prevReady = ready
-				prevStatus = status
-				prevStepStatus = stepStatus
-				prevStep = current
-				if !send(executionworkertypes.StatusNotification{
-					Ref:      current,
-					NodeName: nodeName,
-					PodIp:    podIp,
-					Ready:    ready,
-					Result:   n.Value.Result,
-				}) {
-					return
-				}
-			} else if nodeName != prevNodeName || podIp != prevIp || ready != prevReady {
-				prevNodeName = nodeName
-				prevIp = podIp
-				prevReady = ready
-				prevStatus = status
-				prevStepStatus = stepStatus
-				prevStep = current
-				if !send(executionworkertypes.StatusNotification{
-					Ref:      current,
-					NodeName: nodeName,
-					PodIp:    podIp,
-					Ready:    ready,
-				}) {
-					return
-				}
-			}
-		}
-		watcher.Close(nil)
+		watcher.Close(w.forwardStatus(watchCtx, id, opts.Hints.Namespace, ch, reader, watcher))
 	}()
 	return watcher
+}
+
+// forwardStatus sends the status notifications of a watch to the watcher until the watch ends, and
+// returns the error that ended it.
+func (w *worker) forwardStatus(ctx context.Context, id, namespace string, ch <-chan controller.ChannelMessage[controller.Notification], reader *statusReader, watcher executionworkertypes.WritableStatusNotificationsWatcher) error {
+	for n := range ch {
+		if n.Error != nil {
+			return n.Error
+		}
+		if n.Value.AbortReason != "" {
+			w.abortRequested(id, namespace, n.Value.AbortReason)
+			continue
+		}
+		// The reader may stop reading once it is done (e.g. fail-fast stopped the parallel step),
+		// so the send must give up on cancellation for the deferred cleanup to run.
+		notification := reader.next(n.Value)
+		if notification != nil && !watcher.SendWithContext(ctx, *notification) {
+			return ctx.Err()
+		}
+	}
+	return nil
 }
 
 // TODO: Optimize?
