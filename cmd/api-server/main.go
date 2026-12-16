@@ -98,13 +98,14 @@ import (
 )
 
 func main() {
+	startTime := time.Now()
+
 	// Parsed here rather than from an init, which ran before testing registered its own
 	// flags and so made the whole package refuse to be tested: every `go test` of it
 	// died on "flag provided but not defined: -test.testlogfile". Nothing between init
 	// and here reads a flag, so the binary behaves as it always did.
 	flag.Parse()
 
-	startTime := time.Now()
 	log.DefaultLogger.Info("starting Testkube API Server")
 	log.DefaultLogger.Infow("version info", "version", version.Version, "commit", version.Commit)
 
@@ -1156,22 +1157,7 @@ func main() {
 		log.DefaultLogger.Infow("Not configured to handle cronjobs")
 	}
 
-	// The shared step-cache volume needs its own expiry. The object store expires the
-	// pointers through the bucket lifecycle rule the cache prefix already carries, but
-	// a volume has no lifecycle rules and, unlike a bucket, a fixed capacity - so
-	// without this it fills once and then every save fails forever.
-	//
-	// Leader-gated because one agent sweeping is enough and the work is idempotent, and
-	// run here rather than in the control plane because the control plane is not
-	// necessarily in this cluster and so cannot reach the volume at all.
-	//
-	// It runs wherever the volume is mounted, in every mode: the disk is written to in
-	// every mode, so it has to be bounded in every mode. What differs by mode is whether
-	// the objects pointing at these entries are known to expire too, which
-	// StepCacheVolumeEnabled warns about rather than gates on.
-	if commons.StepCacheVolumeEnabled(cfg) {
-		leaderTasks = append(leaderTasks, stepCacheSweepTask(cfg, executionWorker))
-	}
+	leaderTasks = append(leaderTasks, stepCacheLeaderTasks(cfg, executionWorker)...)
 
 	// Release the port before the real server binds it.
 	stopStartupHealth()

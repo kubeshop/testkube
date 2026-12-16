@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/kubeshop/testkube/cmd/api-server/commons"
 	"github.com/kubeshop/testkube/internal/common"
 	"github.com/kubeshop/testkube/internal/config"
 	"github.com/kubeshop/testkube/pkg/coordination/leader"
@@ -302,6 +303,29 @@ func stepCacheRetention(cfg *config.Config) time.Duration {
 	// naming an entry that is gone is a key that misses until the object expires,
 	// which nothing can shorten because the object is immutable.
 	return retention + stepCachePublicationGrace
+}
+
+// stepCacheLeaderTasks are the leader tasks of the shared step-cache volume, none when there
+// is no volume.
+//
+// The shared step-cache volume needs its own expiry. The object store expires the
+// pointers through the bucket lifecycle rule the cache prefix already carries, but
+// a volume has no lifecycle rules and, unlike a bucket, a fixed capacity - so
+// without this it fills once and then every save fails forever.
+//
+// Leader-gated because one agent sweeping is enough and the work is idempotent, and
+// run here rather than in the control plane because the control plane is not
+// necessarily in this cluster and so cannot reach the volume at all.
+//
+// It runs wherever the volume is mounted, in every mode: the disk is written to in
+// every mode, so it has to be bounded in every mode. What differs by mode is whether
+// the objects pointing at these entries are known to expire too, which
+// StepCacheVolumeEnabled warns about rather than gates on.
+func stepCacheLeaderTasks(cfg *config.Config, worker executionworkertypes.Worker) []leader.Task {
+	if !commons.StepCacheVolumeEnabled(cfg) {
+		return nil
+	}
+	return []leader.Task{stepCacheSweepTask(cfg, worker)}
 }
 
 // stepCacheSweepTask is the leader task that expires the shared step-cache volume.

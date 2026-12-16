@@ -639,7 +639,8 @@ func (w *worker) listNamespace(ctx context.Context, namespace string, listOption
 	// while its pod is still writing to it.
 	var list []executionworkertypes.ListResultItem
 	for {
-		// TODO: retry?
+		// A failure is returned rather than retried: each caller retries the whole listing on
+		// its own schedule.
 		jobs, err := w.clientSet.BatchV1().Jobs(namespace).List(ctx, listOptions)
 		if err != nil {
 			return nil, err

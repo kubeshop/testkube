@@ -122,6 +122,16 @@ func runningExecution(id, rootID string) executionworkertypes.ListResultItem {
 	}
 }
 
+func TestStepCacheLeaderTasks(t *testing.T) {
+	cfg := &config.Config{}
+	assert.Empty(t, stepCacheLeaderTasks(cfg, nil), "there is nothing to sweep without a volume")
+
+	cfg.TestkubeStepCacheVolumeClaim = "shared-cache"
+	tasks := stepCacheLeaderTasks(cfg, nil)
+	require.Len(t, tasks, 1)
+	assert.Equal(t, "step-cache-volume-sweeper", tasks[0].Name)
+}
+
 func TestStepCacheSweepTaskKeepsRunningExecutionsAndRemovesExpiredOnes(t *testing.T) {
 	root := t.TempDir()
 	longAgo := time.Now().Add(-365 * 24 * time.Hour)
