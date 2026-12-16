@@ -34,20 +34,30 @@ func TestFormatListCredentials_NeverReturnsAValue(t *testing.T) {
 	]}`, out)
 }
 
-// The list must match what an execution resolves: the narrowest scope wins for a name.
-func TestFormatListCredentials_NarrowestScopeWins(t *testing.T) {
+// Each expression names a reference, so a name used at two scopes is listed at both, each with
+// the expression that selects it, and a reference is listed once.
+func TestFormatListCredentials_ListsEachReferenceOnce(t *testing.T) {
 	result := listedCredentials(t, CredentialLists{
-		Workflow:      `{"elements":[{"name":"API_KEY","reference":"API_KEY","type":"secret","environmentId":"env-1","workflowName":"checkout"}]}`,
-		ResourceGroup: `{"elements":[{"name":"API_KEY","reference":"API_KEY","type":"secret","resourceGroupId":"grp-1"},{"name":"stripe-key","reference":"stripe-key","type":"vault","resourceGroupId":"grp-1"}]}`,
-		Environment:   `{"elements":[{"name":"stripe-key","reference":"stripe-key","type":"vault","environmentId":"env-1"},{"name":"npm-token","reference":"npm-token","type":"secret"}]}`,
+		Workflow:      `{"elements":[{"name":"API_KEY","reference":"tw-api-key","type":"secret","environmentId":"env-1","workflowName":"checkout"}]}`,
+		ResourceGroup: `{"elements":[{"name":"stripe-key","reference":"org-rg-stripe","type":"vault","resourceGroupId":"grp-1"}]}`,
+		Environment: `{"elements":[
+			{"name":"API_KEY","reference":"org-env-api-key","type":"secret","environmentId":"env-1"},
+			{"name":"stripe-key","reference":"org-rg-stripe","type":"vault","resourceGroupId":"grp-1"},
+			{"name":"npm-token","reference":"org-npm","type":"secret"}
+		]}`,
 	})
 
-	scopes := map[string]string{}
+	got := map[string]string{}
 	for _, cred := range result.Credentials {
-		scopes[cred.Name] = cred.Scope
+		got[cred.Expression] = cred.Name + " in " + cred.Scope
 	}
-	assert.Equal(t, map[string]string{"API_KEY": "workflow", "stripe-key": "resourceGroup", "npm-token": "organization"}, scopes)
-	assert.Len(t, result.Credentials, 3)
+	assert.Equal(t, map[string]string{
+		`{{credential("tw-api-key")}}`:      "API_KEY in workflow",
+		`{{credential("org-env-api-key")}}`: "API_KEY in environment",
+		`{{credential("org-rg-stripe")}}`:   "stripe-key in resourceGroup",
+		`{{credential("org-npm")}}`:         "npm-token in organization",
+	}, got)
+	assert.Len(t, result.Credentials, 4)
 }
 
 func TestFormatListCredentials_LeavesOutWhatAWorkflowCannotName(t *testing.T) {
@@ -69,14 +79,6 @@ func TestFormatListCredentials_LeavesOutWhatAWorkflowCannotName(t *testing.T) {
 			assert.Equal(t, tt.want, len(result.Credentials) == 1, "got %v", result.Credentials)
 		})
 	}
-
-	t.Run("a hidden narrower credential still hides the wider one", func(t *testing.T) {
-		result := listedCredentials(t, CredentialLists{
-			Workflow:    `{"elements":[{"name":"token","reference":"token","executionId":"e1","workflowName":"checkout"}]}`,
-			Environment: `{"elements":[{"name":"token","reference":"token","environmentId":"env-1"}]}`,
-		})
-		assert.Empty(t, result.Credentials)
-	})
 }
 
 func TestFormatListCredentials_UsesTheReferenceAndNamesTheTestBundle(t *testing.T) {

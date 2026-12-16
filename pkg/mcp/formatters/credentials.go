@@ -55,8 +55,8 @@ type formattedCredentials struct {
 	Note        string                `json:"note,omitempty"`
 }
 
-// FormatListCredentials merges the lists as an execution resolves them (workflow, then resource
-// group, then environment and organization) and returns the usable references, never a value.
+// FormatListCredentials lists the usable references of every scope, narrowest first (workflow,
+// resource group, then environment and organization), each once and never with a value.
 func FormatListCredentials(lists CredentialLists) (string, error) {
 	result := formattedCredentials{Credentials: []formattedCredential{}, Note: lists.Note}
 	seen := make(map[string]bool)
@@ -67,14 +67,11 @@ func FormatListCredentials(lists CredentialLists) (string, error) {
 			return "", err
 		}
 		for _, cred := range list.Elements {
-			// A narrower credential hides a wider one of the same name, even when it is not listed itself.
-			if seen[cred.Name] {
+			// The expression names the reference, which selects one credential whatever its name.
+			if !usableCredential(cred) || seen[cred.Reference] {
 				continue
 			}
-			seen[cred.Name] = true
-			if !usableCredential(cred) {
-				continue
-			}
+			seen[cred.Reference] = true
 			formatted := formattedCredential{
 				Name:       cred.Name,
 				Type:       cred.Type,

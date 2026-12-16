@@ -15,8 +15,9 @@
 // list_credentials returns the references a Test Workflow can put in credential("..."), and never
 // a value: the formatter has no field to carry one, so the plain values the Control Plane lists
 // for variable and vault_ref credentials are dropped too. It asks for each scope through the
-// Control Plane route of that scope, so each list passes that route's own role check, and merges
-// them as an execution resolves a name: workflow, resource group, environment, organization. A
+// Control Plane route of that scope, so each list passes that route's own role check, and lists
+// every reference once, narrowest scope first. An expression names the reference, which selects
+// that one credential whatever its name, so a name used at two scopes is listed at both. A
 // Resource Group the caller has no role on is left out with a note. Credentials tied to one
 // execution and those Test Authoring keeps for itself are not listed.
 //
