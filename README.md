@@ -10,8 +10,8 @@
 
 Testkube gives teams and AI agents one place to create, orchestrate, execute and analyze any test in their existing infrastructure.
 
-<a href="#open-source-agent---this-repo">
-<img src="https://img.shields.io/badge/Testkube%20OSS%20Agent-Get%20Started-lightgrey?style=for-the-badge" alt="Testkube Open Source - Get Started" /></a>
+<a href="#open-source-runner---this-repo">
+<img src="https://img.shields.io/badge/Testkube%20OSS%20Runner-Get%20Started-lightgrey?style=for-the-badge" alt="Testkube Open Source - Get Started" /></a>
  
 <a href="https://testkube.io/get-started?utm_campaign=40056390-2026%20-%20Thematic%20-%20Open%20Source&utm_source=Github&utm_medium=readme&utm_content=trynow-link">
 <img src="https://img.shields.io/badge/Testkube%20Enterprise-Try%20Now-brightgreen?style=for-the-badge&logo=data:image/svg%2bxml;base64,PD94bWwgdmVyc2lvbj0iMS4wIiBlbmNvZGluZz0iVVRGLTgiPz4KPHN2ZyBpZD0iX9Ch0LvQvtC5XzEiIGRhdGEtbmFtZT0i0KHQu9C+0LkgMSIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIiB2aWV3Qm94PSIwIDAgMTQ4LjUxIDE4Mi42MSI+CiAgPGRlZnM+CiAgICA8c3R5bGU+CiAgICAgIC5jbHMtMSB7CiAgICAgICAgZmlsbDogI2ZmZjsKICAgICAgfQogICAgPC9zdHlsZT4KICA8L2RlZnM+CiAgPHBhdGggY2xhc3M9ImNscy0xIiBkPSJNMTQ1Ljk1LDY4LjA5TDgwLjQyLDIuNTVjLTMuNC0zLjQtOC45Mi0zLjQtMTIuMzMsMEwyLjU1LDY4LjA5Yy0xLjYzLDEuNjMtMi41NSwzLjg1LTIuNTUsNi4xNnYzNC4xYzAsMi4zMSwuOTIsNC41MywyLjU1LDYuMTZsNjUuNTQsNjUuNTRjMy40LDMuNCw4LjkyLDMuNCwxMi4zMywwbDY1LjU0LTY1LjU0YzEuNjMtMS42MywyLjU1LTMuODUsMi41NS02LjE2di0zNC4xYzAtMi4zMS0uOTItNC41My0yLjU1LTYuMTZabS01LjQ1LDM1Ljg3bC0xMi42NS0xMi42NSwxMi42NS0xMi42NXYyNS4zMVptLTE4LjEyLTE4LjEybC00NC4yNi00NC4yNlYxMS4xOWw1OS40NSw1OS40NS0xNS4xOSwxNS4xOVptLTkwLjc4LDUuNDdsNDIuNjYtNDIuNjYsNDIuNjYsNDIuNjYtNDIuNjYsNDIuNjZMMzEuNTksOTEuM1pNNzAuMzksMTEuMTl2MzAuMzlMMjYuMTMsODUuODRsLTE1LjE5LTE1LjE5TDcwLjM5LDExLjE5Wm0zLjg3LDE2NC4wOXYtMzAuMzlsNDguMTMtNDguMTMsMTUuMTksMTUuMTktNjMuMzIsNjMuMzJaIi8+Cjwvc3ZnPg==" /></a>
@@ -41,11 +41,11 @@ Testkube gives teams and AI agents one place to create, orchestrate, execute and
 
 ## Two ways to run Testkube 
 
-### Open Source Agent - this repo.
+### Open Source Runner - this repo.
 
-MIT-licensed, runs standalone in your Kubernetes cluster, no control plane required. Great for single-cluster setups, self-managed environments, and evaluating Testkube.
+Open source (MIT, with some features under the [Testkube Community License](LICENSE)), runs standalone in your Kubernetes cluster, no control plane required. Great for single-cluster setups, self-managed environments, and evaluating Testkube.
 
-- The [Helm or CLI Installation](https://docs.testkube.io/articles/install/standalone-agent?utm_campaign=40056390-2026%20-%20Thematic%20-%20Open%20Source&utm_source=Github&utm_medium=readme&utm_content=docs-click#installing-the-standalone-agent) will make it easy to deploy the agent into your target cluster.
+- The [Helm or CLI Installation](https://docs.testkube.io/articles/install/standalone-agent?utm_campaign=40056390-2026%20-%20Thematic%20-%20Open%20Source&utm_source=Github&utm_medium=readme&utm_content=docs-click#installing-the-standalone-agent) will make it easy to deploy the runner into your target cluster.
 - The [Quickstart](https://docs.testkube.io/articles/getting-started-with-open-source?utm_campaign=40056390-2026%20-%20Thematic%20-%20Open%20Source&utm_source=Github&utm_medium=readme&utm_content=docs-click) is the easiest way to set up
   Testkube and run your first tests.
 
@@ -53,7 +53,7 @@ Check out the [Testkube Open Source Overview](https://docs.testkube.io/articles/
 
 ### Commercial Control Plane
 
-The control plane connects every Testkube agent across clusters, teams, and environments into a single dashboard:
+The control plane connects every Testkube runner across clusters, teams, and environments into a single dashboard:
 
 - **One control plane, unlimited clusters** - orchestrate and analyze tests across clusters and regions
 - **Testkube AI** - workflow generation, failure investigation, remediation PRs
@@ -73,25 +73,43 @@ Extensive documentation is available at [docs.testkube.io](https://docs.testkube
 
 ### Contributing
 
-Check out our [Contributors Guide](CONTRIBUTING.md) and the [Agent Architecture](ARCHITECTURE.md) to find your way around our codebase and process.
-
 If you want to contribute code, this reading order works well:
 
 1. [CONTRIBUTING.md](CONTRIBUTING.md) - contribution workflow, coding standards, and PR process
 2. [DEVELOPMENT.md](DEVELOPMENT.md) - local setup with Tilt and day-to-day development loop
 3. [ARCHITECTURE.md](ARCHITECTURE.md) - high-level system design and key code paths
+4. [AGENTS.md](AGENTS.md) - the working rules reviewers enforce; point your AI coding tools at it
 
 Shout-out to our contributors 🎉 - you're great!
 
-- ⭐️ [@lreimer](https://github.com/lreimer) - [K6 executor](https://github.com/kubeshop/testkube-executor-k6) [Gradle executor](https://github.com/kubeshop/testkube-executor-gradle) [Maven executor](https://github.com/kubeshop/testkube-executor-maven)
-- ⭐️ [@jdborneman-terminus](https://github.com/jdborneman-terminus) - [Ginkgo executor](https://github.com/kubeshop/testkube-executor-ginkgo)
+- ⭐️ [@lreimer](https://github.com/lreimer)
+- ⭐️ [@jdborneman-terminus](https://github.com/jdborneman-terminus)
 - ️⭐️ [@abhishek9686](https://github.com/abhishek9686)
 - ⭐️ [@ancosma](https://github.com/ancosma)
 - ⭐️ [@Stupremee](https://github.com/Stupremee)
 - ⭐️ [@artem-zherdiev-ingio](https://github.com/artem-zherdiev-ingio)
-- ⭐️ [@chooco13](https://github.com/chooco13) - [Playwright executor](https://github.com/kubeshop/testkube-executor-playwright)
-
-Go to [contribution document](CONTRIBUTING.md) to read more how can you help us 🔥
+- ⭐️ [@chooco13](https://github.com/chooco13)
+- ⭐️ [@cvas22](https://github.com/cvas22)
+- ⭐️ [@UditDewan](https://github.com/UditDewan)
+- ⭐️ [@Tyagiquamar](https://github.com/Tyagiquamar)
+- ⭐️ [@shlok007](https://github.com/shlok007)
+- ⭐️ [@saviourmk](https://github.com/saviourmk)
+- ⭐️ [@gangadhar-res](https://github.com/gangadhar-res)
+- ⭐️ [@SAY-5](https://github.com/SAY-5)
+- ⭐️ [@itsdpraven](https://github.com/itsdpraven)
+- ⭐️ [@afterlook](https://github.com/afterlook)
+- ⭐️ [@marianbendik](https://github.com/marianbendik)
+- ⭐️ [@mzihlmann](https://github.com/mzihlmann)
+- ⭐️ [@sebglon](https://github.com/sebglon)
+- ⭐️ [@Aaditya1273](https://github.com/Aaditya1273)
+- ⭐️ [@toyeshhm](https://github.com/toyeshhm)
+- ⭐️ [@Moglum](https://github.com/Moglum)
+- ⭐️ [@MsfPablo](https://github.com/MsfPablo)
+- ⭐️ [@mvanhorn](https://github.com/mvanhorn)
+- ⭐️ [@immanuwell](https://github.com/immanuwell)
+- ⭐️ [@timohermans](https://github.com/timohermans)
+- ⭐️ [@majiayu000](https://github.com/majiayu000)
+- ⭐️ [@theMagicalKarp](https://github.com/theMagicalKarp)
 
 ### Feedback
 

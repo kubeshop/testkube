@@ -12,6 +12,7 @@ import (
 	aiv1 "github.com/kubeshop/testkube/api/ai/v1alpha1"
 	commonv1 "github.com/kubeshop/testkube/api/common/v1"
 	insightsv1 "github.com/kubeshop/testkube/api/insights/v1alpha1"
+	qualitygatesv1 "github.com/kubeshop/testkube/api/qualitygates/v1alpha1"
 )
 
 // Object is a Control Plane resource.
@@ -111,6 +112,14 @@ var kinds = []Kind{
 		Scope:        ScopeEnvironment,
 		newObject:    func() Object { return &aiv1.AIAgent{} },
 	},
+	{
+		GroupVersion: qualitygatesv1.GroupVersion,
+		Kind:         qualitygatesv1.QualityGateKind,
+		Resource:     qualitygatesv1.QualityGateResource,
+		Names:        []string{"qualitygate", "qualitygates"},
+		Scope:        ScopeEnvironment,
+		newObject:    func() Object { return &qualitygatesv1.QualityGate{} },
+	},
 }
 
 // SortForApply orders objects so each comes after the kinds it refers to,
@@ -134,20 +143,32 @@ func Kinds() []Kind {
 
 // LookupKind returns the kind an object declares with apiVersion and kind.
 func LookupKind(apiVersion, kind string) (Kind, error) {
-	known := false
+	knownAPIVersion := false
 	for _, k := range kinds {
 		if k.GroupVersion.String() != apiVersion {
 			continue
 		}
-		known = true
+		knownAPIVersion = true
 		if k.Kind == kind {
 			return k, nil
 		}
 	}
-	if !known {
-		return Kind{}, fmt.Errorf("apiVersion %q is not a Control Plane resource (supported: %s)", apiVersion, strings.Join(supported(), ", "))
+	return Kind{}, &UnsupportedKindError{APIVersion: apiVersion, Kind: kind, knownAPIVersion: knownAPIVersion}
+}
+
+// UnsupportedKindError is the error for an object whose apiVersion and kind are not a Control
+// Plane resource, so a caller can tell the person where that kind is managed instead.
+type UnsupportedKindError struct {
+	APIVersion      string
+	Kind            string
+	knownAPIVersion bool
+}
+
+func (e *UnsupportedKindError) Error() string {
+	if !e.knownAPIVersion {
+		return fmt.Sprintf("apiVersion %q is not a Control Plane resource (supported: %s)", e.APIVersion, strings.Join(supported(), ", "))
 	}
-	return Kind{}, fmt.Errorf("unknown kind %q for %s (supported: %s)", kind, apiVersion, strings.Join(supported(), ", "))
+	return fmt.Sprintf("unknown kind %q for %s (supported: %s)", e.Kind, e.APIVersion, strings.Join(supported(), ", "))
 }
 
 // LookupName returns the kind a CLI name refers to, case-insensitively.
@@ -192,6 +213,8 @@ func StatusOf(obj Object) commonv1.ControlPlaneResourceStatus {
 	case *aiv1.LLMProvider:
 		return o.Status
 	case *aiv1.Skill:
+		return o.Status
+	case *qualitygatesv1.QualityGate:
 		return o.Status
 	}
 	return commonv1.ControlPlaneResourceStatus{}

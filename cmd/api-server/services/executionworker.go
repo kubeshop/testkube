@@ -1,7 +1,11 @@
 package services
 
 import (
+	"bufio"
 	"fmt"
+	"io"
+	"os"
+	"strings"
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/client-go/kubernetes"
@@ -76,6 +80,10 @@ func CreateExecutionWorker(
 		StepCacheVolume:          stepCacheVolumeConfig(cfg),
 		StepCacheVolumeLocalPath: cfg.TestkubeStepCacheVolumeMountPath,
 		DefaultImagePullPolicy:   cfg.TestkubeDefaultImagePullPolicy,
+		ExecuteInSourceNamespace: cfg.GitOpsExecuteInSourceNamespace,
+		AgentNamespace:           cfg.TestkubeNamespace,
+		// An absolute name, so that no Service in the execution namespace can shadow the agent Service.
+		CrossNamespaceLocalApiUrl: fmt.Sprintf("http://%s.%s.svc.%s.:%d", cfg.APIServerFullname, cfg.TestkubeNamespace, clusterDomain(cfg.TestkubeNamespace), cfg.APIServerPort),
 		DefaultRunnerResources: testworkflowconfig.ContainerResourceConfig{
 			Requests: testworkflowconfig.ContainerResources{
 				CPU:    cfg.TestkubeDefaultRunnerCPURequest,
@@ -134,4 +142,37 @@ func stepCacheVolumeConfig(cfg *config.Config) *testworkflowconfig.StepCacheVolu
 		ClaimName: cfg.TestkubeStepCacheVolumeClaim,
 		ID:        id,
 	}
+}
+
+const (
+	resolvConfPath       = "/etc/resolv.conf"
+	defaultClusterDomain = "cluster.local"
+)
+
+// clusterDomain reads the cluster domain from the DNS search list of the agent pod.
+func clusterDomain(namespace string) string {
+	f, err := os.Open(resolvConfPath)
+	if err != nil {
+		return defaultClusterDomain
+	}
+	defer f.Close()
+	return clusterDomainFromResolvConf(f, namespace)
+}
+
+// clusterDomainFromResolvConf finds the search domain <namespace>.svc.<domain> and returns <domain>.
+func clusterDomainFromResolvConf(r io.Reader, namespace string) string {
+	prefix := namespace + ".svc."
+	scanner := bufio.NewScanner(r)
+	for scanner.Scan() {
+		fields := strings.Fields(scanner.Text())
+		if len(fields) == 0 || fields[0] != "search" {
+			continue
+		}
+		for _, domain := range fields[1:] {
+			if rest, ok := strings.CutPrefix(strings.TrimSuffix(domain, "."), prefix); ok && rest != "" {
+				return rest
+			}
+		}
+	}
+	return defaultClusterDomain
 }

@@ -17,6 +17,7 @@ import (
 	aiv1 "github.com/kubeshop/testkube/api/ai/v1alpha1"
 	commonv1 "github.com/kubeshop/testkube/api/common/v1"
 	insightsv1 "github.com/kubeshop/testkube/api/insights/v1alpha1"
+	qualitygatesv1 "github.com/kubeshop/testkube/api/qualitygates/v1alpha1"
 	"github.com/kubeshop/testkube/pkg/mcp/boards"
 )
 
@@ -38,6 +39,8 @@ func Normalize(obj Object) error {
 		return normalizeLLMProvider(o).ToAggregate()
 	case *aiv1.Skill:
 		return normalizeSkill(o).ToAggregate()
+	case *qualitygatesv1.QualityGate:
+		return normalizeQualityGate(o).ToAggregate()
 	}
 	return unsupportedType(obj)
 }

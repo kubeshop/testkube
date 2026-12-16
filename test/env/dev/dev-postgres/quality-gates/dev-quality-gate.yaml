@@ -1,0 +1,47 @@
+apiVersion: qualitygates.testkube.io/v1alpha1
+kind: QualityGate
+metadata:
+  name: dev-quality-gate
+spec:
+  description: .dev Quality Gate (continuous)
+  checks:
+  - name: cloud-ui-e2e
+    required: true
+    workflowRef:
+      name: cloud-ui-e2e
+  - name: cloud-api-perf-smoke
+    required: true
+    workflowRef:
+      name: cloud-api-perf-smoke
+  - name: tw-suite-full-smoke
+    required: true
+    workflowRef:
+      name: tw-suite-full-smoke
+  - name: edge-cases-special-cases-suite
+    required: true
+    workflowRef:
+      name: edge-cases-special-cases-suite
+  - name: edge-cases-expected-failure-suite
+    required: true
+    workflowRef:
+      name: edge-cases-expected-failure-suite
+  - name: cloud-quality-loop-suite
+    required: true
+    workflowRef:
+      name: cloud-quality-loop-suite
+  - name: oss-quality-loop-suite
+    required: true
+    workflowRef:
+      name: oss-quality-loop-suite
+  - name: testkube-multiagent-targets-workflow-suite
+    required: true
+    workflowRef:
+      name: testkube-multiagent-targets-workflow-suite
+  - name: testkube-oss-workflow-suite
+    required: true
+    workflowRef:
+      name: testkube-oss-workflow-suite
+  - name: wizard-examples-suite
+    required: true
+    workflowRef:
+      name: wizard-examples-suite

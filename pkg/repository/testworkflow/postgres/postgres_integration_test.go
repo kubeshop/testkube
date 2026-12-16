@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -994,4 +995,93 @@ func TestPostgresRepositorySignature_Integration(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.Equal(t, signature, got.Signature)
+}
+
+func TestPostgresRepository_PrefersIDMatch_Integration(t *testing.T) {
+	test.IntegrationTest(t)
+	testDB, cleanup := testpostgres.PreparePostgresTestDatabase(t, "repo_get_prefers_id")
+	t.Cleanup(cleanup)
+
+	ctx := context.Background()
+	orgID := "id-first-org"
+	envID := "id-first-env"
+	repo := NewPostgresRepository(testDB.Pool, WithOrganizationID(orgID), WithEnvironmentID(envID))
+
+	const (
+		workflow = "wf-id-first"
+		runner   = "runner-id-first"
+		targetID = "exec-target"
+		otherID  = "exec-other"
+	)
+	insertExec := func(t *testing.T, id, name string) {
+		t.Helper()
+		_, err := testDB.Pool.Exec(ctx, `
+			INSERT INTO test_workflow_executions
+			(id, organization_id, environment_id, name, namespace, number, runner_id, scheduled_at, created_at, updated_at)
+			VALUES ($1, $2, $3, $4, 'default', 1, $5, NOW(), NOW(), NOW())
+		`, id, orgID, envID, name, runner)
+		require.NoError(t, err)
+
+		_, err = testDB.Pool.Exec(ctx, `
+			INSERT INTO test_workflows (execution_id, workflow_type, name, namespace, created, updated)
+			VALUES ($1, 'workflow', $2, 'default', NOW(), NOW())
+		`, id, workflow)
+		require.NoError(t, err)
+	}
+
+	// The execution whose name is equal to the target ID goes in first, so a scan without an order returns it first.
+	insertExec(t, otherID, targetID)
+	insertExec(t, targetID, "target-name")
+
+	read := func(get func() (testkube.TestWorkflowExecution, error)) func() ([]string, error) {
+		return func() ([]string, error) {
+			got, err := get()
+			return []string{got.Id}, err
+		}
+	}
+	// update sets tags that only this case uses and returns the IDs of the executions that got them.
+	update := func(key, value string) func() ([]string, error) {
+		return func() ([]string, error) {
+			tags := map[string]string{"by": value}
+			if err := repo.UpdateTags(ctx, key, tags); err != nil {
+				return nil, err
+			}
+			rows, err := testDB.Pool.Query(ctx, `SELECT id FROM test_workflow_executions WHERE tags = $1`, tags)
+			if err != nil {
+				return nil, err
+			}
+			return pgx.CollectRows(rows, pgx.RowTo[string])
+		}
+	}
+	tests := map[string]struct {
+		call func() ([]string, error)
+	}{
+		"Get returns the execution with the ID when a different execution has that ID as its name": {
+			call: read(func() (testkube.TestWorkflowExecution, error) { return repo.Get(ctx, targetID) }),
+		},
+		"GetByNameAndTestWorkflow returns the execution with the ID when a different execution has that ID as its name": {
+			call: read(func() (testkube.TestWorkflowExecution, error) {
+				return repo.GetByNameAndTestWorkflow(ctx, targetID, workflow)
+			}),
+		},
+		"GetWithRunner returns the execution with the ID when a different execution has that ID as its name": {
+			call: read(func() (testkube.TestWorkflowExecution, error) { return repo.GetWithRunner(ctx, targetID, runner) }),
+		},
+		"Get returns the execution by name when no execution has that ID": {
+			call: read(func() (testkube.TestWorkflowExecution, error) { return repo.Get(ctx, "target-name") }),
+		},
+		"UpdateTags by ID changes only the execution with the ID when a different execution has that ID as its name": {
+			call: update(targetID, "id"),
+		},
+		"UpdateTags by name changes the execution with that name when no execution has that ID": {
+			call: update("target-name", "name"),
+		},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			got, err := tt.call()
+			require.NoError(t, err)
+			assert.Equal(t, []string{targetID}, got)
+		})
+	}
 }

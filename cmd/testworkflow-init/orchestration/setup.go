@@ -1,6 +1,7 @@
 package orchestration
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io/fs"
@@ -64,6 +65,10 @@ type setup struct {
 	envCurrentGroup        int
 	envSelectedGroup       string
 	minSensitiveWordLength int
+
+	// identityTokens mints the tokens of identity_token() calls. It is nil in production,
+	// where the Control Plane client in data mints them; tests put a fake in its place.
+	identityTokens credentials.IdentityTokenRepository
 }
 
 func newSetup() *setup {
@@ -133,6 +138,21 @@ func (c *setup) AddSensitiveWords(words ...string) {
 	}
 }
 
+// AddRuntimeSensitiveWords marks the values credential() and identity_token() resolved as sensitive, here and in the
+// state, so the containers after this one mask them too, for example when a step output carries one of them.
+// It also updates the masking of the log stream.
+func (c *setup) AddRuntimeSensitiveWords(words ...string) {
+	c.AddSensitiveWords(words...)
+	data.GetState().AddSensitiveValues(words...)
+	output.Std.SetSensitiveWords(c.GetSensitiveWords())
+}
+
+// RestoreRuntimeSensitiveWords marks the values that earlier containers resolved at runtime as sensitive again.
+// Call it once the state is loaded, before any expression resolves or any output is written.
+func (c *setup) RestoreRuntimeSensitiveWords() {
+	c.AddSensitiveWords(data.GetState().GetSensitiveValues()...)
+}
+
 // GetSensitiveWords returns the values to mask in the log stream.
 //
 // Values shorter than the configured minimum are left out on purpose: masking two
@@ -155,8 +175,8 @@ func (c *setup) GetSensitiveValues() []string {
 }
 
 // sensitiveValues collects the values marked sensitive, skipping the ones shorter than
-// minLength. Words handed over at runtime - the values resolved credential() calls
-// produced - are never skipped, whatever minLength says.
+// minLength. Words handed over at runtime - the values resolved credential() and
+// identity_token() calls produced - are never skipped, whatever minLength says.
 func (c *setup) sensitiveValues(minLength int) []string {
 	words := make([]string, 0, len(c.envAdditionalSensitive))
 	for value := range c.envAdditionalSensitive {
@@ -234,7 +254,7 @@ func (c *setup) GetContainerResources() (config testworkflowconfig.ContainerReso
 	return config
 }
 
-func (c *setup) UseEnv(group string) error {
+func (c *setup) UseEnv(ctx context.Context, group string) error {
 	c.UseBaseEnv()
 	c.envSelectedGroup = group
 
@@ -277,11 +297,15 @@ func (c *setup) UseEnv(group string) error {
 	}
 
 	// Compute dynamic environment variables
-	addonMachine := expressions.CombinedMachines(data.RefSuccessMachine, data.AliasMachine, data.StateMachine, libs.NewFsMachine(os.DirFS("/"), cwd),
+	// StepMachine gives the outputs and the status of earlier steps. An environment variable is
+	// the safe way to give an untrusted output to a shell, because the shell does not parse it.
+	addonMachine := expressions.CombinedMachines(data.RefSuccessMachine, data.AliasMachine, data.StateMachine, data.StepMachine, libs.NewFsMachine(os.DirFS("/"), cwd),
 		data.ExecutionDataMachine(),
 		credentials.NewCredentialMachine(data.Credentials(), func(_ string, value string) {
-			c.AddSensitiveWords(value)
-			output.Std.SetSensitiveWords(c.GetSensitiveWords())
+			c.AddRuntimeSensitiveWords(value)
+		}),
+		credentials.NewIdentityTokenMachine(ctx, c.identityTokenRepository(), func(_ string, token string) {
+			c.AddRuntimeSensitiveWords(token)
 		}))
 	localEnvMachine := expressions.NewMachine().
 		RegisterAccessorExt(func(accessorName string) (interface{}, bool, error) {
@@ -314,6 +338,13 @@ func (c *setup) UseEnv(group string) error {
 	return nil
 }
 
+func (c *setup) identityTokenRepository() credentials.IdentityTokenRepository {
+	if c.identityTokens != nil {
+		return c.identityTokens
+	}
+	return data.IdentityTokens()
+}
+
 // checkWithheldEnv refuses to install a variable holding a withheld marker.
 //
 // An output another workflow withheld resolves to a marker instead of the value it was
@@ -329,13 +360,13 @@ func checkWithheldEnv(name, value string) error {
 	return executiondata.WithheldError(fmt.Sprintf("the %q environment variable", name), executiondata.WithheldMarkersIn(value))
 }
 
-func (c *setup) UseCurrentEnv() error {
-	return c.UseEnv(fmt.Sprintf("%d", c.envCurrentGroup))
+func (c *setup) UseCurrentEnv(ctx context.Context) error {
+	return c.UseEnv(ctx, fmt.Sprintf("%d", c.envCurrentGroup))
 }
 
-func (c *setup) AdvanceEnv() error {
+func (c *setup) AdvanceEnv(ctx context.Context) error {
 	c.envCurrentGroup++
-	return c.UseCurrentEnv()
+	return c.UseCurrentEnv(ctx)
 }
 
 func (c *setup) SetWorkingDir(workingDir string) {

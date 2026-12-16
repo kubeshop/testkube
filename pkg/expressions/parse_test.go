@@ -28,6 +28,38 @@ func TestCompileTernary(t *testing.T) {
 	assert.Equal(t, 5.78, must(MustCompile(`false ? 3 : (true ? 5.78 : 2)`).Static().FloatValue()))
 }
 
+func TestCompileChainedTernary(t *testing.T) {
+	tests := []struct {
+		expr string
+		env  string
+		want string
+	}{
+		{expr: `true ? "a" : false ? "b" : "c"`, want: `"a"`},
+		{expr: `false ? "a" : true ? "b" : "c"`, want: `"b"`},
+		{expr: `false ? "a" : false ? "b" : "c"`, want: `"c"`},
+		{expr: `true ? false ? "a" : "b" : "c"`, want: `"b"`},
+		{expr: `true ? 1 || 0 : 2`, want: `1`},
+		{expr: `env == "prod" ? 3 : env == "staging" ? 2 : 1`, env: "prod", want: `3`},
+		{expr: `env == "prod" ? 3 : env == "staging" ? 2 : 1`, env: "staging", want: `2`},
+		{expr: `env == "prod" ? 3 : env == "staging" ? 2 : 1`, env: "dev", want: `1`},
+		{expr: `(env == "prod" ? false : true) ? "a" : "b"`, env: "prod", want: `"b"`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.expr+" "+tt.env, func(t *testing.T) {
+			vm := NewMachine().Register("env", tt.env)
+			result, err := CompileAndResolve(tt.expr, vm)
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, result.String())
+
+			// The unresolved expression has to compile back from its string form.
+			str := MustCompile(tt.expr).String()
+			result, err = CompileAndResolve(str, vm)
+			require.NoError(t, err, str)
+			assert.Equal(t, tt.want, result.String(), str)
+		})
+	}
+}
+
 func TestCompileMath(t *testing.T) {
 	assert.Equal(t, 5.0, must(MustCompile(`2 + 3`).Static().FloatValue()))
 	assert.Equal(t, 0.6, must(MustCompile(`3 / 5`).Static().FloatValue()))
@@ -82,6 +114,10 @@ func TestCompileMathOperationsPrecedence(t *testing.T) {
 	assert.Equal(t, int64(0), must(MustCompile(`1 && 0 && 2`).Static().IntValue()))
 	assert.Equal(t, int64(2), must(MustCompile(`1 && 0 || 2`).Static().IntValue()))
 	assert.Equal(t, int64(1), must(MustCompile(`1 || 0 || 2`).Static().IntValue()))
+	// && binds tighter than ||, so these group as a || (b && c), not (a || b) && c.
+	assert.Equal(t, true, must(MustCompile(`true || false && false`).Static().BoolValue()))
+	assert.Equal(t, true, must(MustCompile(`true || true && false`).Static().BoolValue()))
+	assert.Equal(t, true, must(MustCompile(`false || true || false && false`).Static().BoolValue()))
 
 	assert.Equal(t, true, must(MustCompile(`10 > 2 && 5 <= 5`).Static().BoolValue()))
 	assert.Equal(t, false, must(MustCompile(`10 > 2 && 5 < 5`).Static().BoolValue()))
@@ -95,6 +131,61 @@ func TestCompileMathOperationsPrecedence(t *testing.T) {
 	assert.Equal(t, false, must(MustCompile(`!5 && 500`).Static().BoolValue()))
 
 	assert.Equal(t, "(A+B*(C+D)/E*F)+G<>H**I*J**K", MustCompile(`A + B * (C + D) / E * F + G <> H ** I * J ** K`).String())
+}
+
+func TestCompileMathKeepsGroupingOnTheRight(t *testing.T) {
+	tests := []struct {
+		expr string
+		want string
+	}{
+		{expr: `a - (b - c)`, want: `a-(b-c)`},
+		{expr: `a / (b / c)`, want: `a/(b/c)`},
+		{expr: `a % (b % c)`, want: `a%(b%c)`},
+		{expr: `a ** (b ** c)`, want: `a**(b**c)`},
+		{expr: `a * (b / c)`, want: `a*(b/c)`},
+		{expr: `a == (b == c)`, want: `a==(b==c)`},
+		{expr: `a && (b || c)`, want: `a&&(b||c)`},
+		{expr: `a || (b && c)`, want: `a||b&&c`},
+		{expr: `(a || b) && c`, want: `(a||b)&&c`},
+		{expr: `(a - b) - c`, want: `a-b-c`},
+		{expr: `a * (b * c)`, want: `a*b*c`},
+		{expr: `a && (b && c)`, want: `a&&b&&c`},
+		{expr: `a + (b + c)`, want: `a+(b+c)`},
+		{expr: `"x" + (a + 1)`, want: `"x"+(a+1)`},
+		{expr: `"x" + (float(a) + 1)`, want: `"x"+(float(a)+1)`},
+		{expr: `float(a) + (float(b) + 1)`, want: `float(a)+float(b)+1`},
+		{expr: `string(a) + (string(b) + "c")`, want: `string(a)+string(b)+"c"`},
+		{expr: `1 + (2 + (a + b))`, want: `1+(2+(a+b))`},
+		{expr: `float(a) + ((float(b) + 1) + float(c))`, want: `float(a)+float(b)+1+float(c)`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.expr, func(t *testing.T) {
+			str := MustCompile(tt.expr).String()
+			assert.Equal(t, tt.want, str)
+
+			// Compiling the string form again has to give the same result.
+			vm := NewMachine().Register("a", 2).Register("b", 3).Register("c", 4)
+			want := must(MustCompile(tt.expr).Resolve(vm)).String()
+			assert.Equal(t, want, must(MustCompile(str).Resolve(vm)).String())
+		})
+	}
+}
+
+func TestCompileMapKeepsGroupingOnTheRight(t *testing.T) {
+	// map() and filter() compile the inner expression to a string and back for every item.
+	assert.Equal(t, `[10,9,8]`, MustCompile(`map([1,2,3], "10 - (_.value - 1)")`).String())
+	assert.Equal(t, `[3]`, MustCompile(`filter([1,2,3], "10 - (_.value - 1) < 9")`).String())
+	// + also joins strings, so a sum next to a string keeps its parentheses.
+	assert.Equal(t, `["x3"]`, MustCompile(`map([2], "'x' + (float(_.value) + 1)")`).String())
+}
+
+func TestCompileNestedSumWithStringKeepsGrouping(t *testing.T) {
+	// a + b reports a number type for operands of unknown type, but joins strings at runtime.
+	const expr = `1 + (2 + (a + b))`
+	str := MustCompile(expr).String()
+	vm := NewMachine().Register("a", 1).Register("b", "p")
+	assert.Equal(t, `"121p"`, must(MustCompile(expr).Resolve(vm)).String())
+	assert.Equal(t, `"121p"`, must(MustCompile(str).Resolve(vm)).String())
 }
 
 func TestBuildTemplate(t *testing.T) {
@@ -290,6 +381,35 @@ func TestMinusNumber(t *testing.T) {
 	assert.Equal(t, -4.0, must(MustCompile("-4").Static().FloatValue()))
 }
 
+func TestCompileMinusPrecedence(t *testing.T) {
+	vm := NewMachine().Register("a", 2)
+	tests := []struct {
+		expr string
+		want float64
+	}{
+		{expr: `-2 + 3`, want: 1},
+		{expr: `-2 - 3`, want: -5},
+		{expr: `-2 * 3 + 10`, want: 4},
+		{expr: `-(2 + 3)`, want: -5},
+		{expr: `5 - -3 * 2`, want: 11},
+		{expr: `-a + 3`, want: 1},
+		{expr: `-a * a + 10`, want: 6},
+	}
+	for _, tt := range tests {
+		t.Run(tt.expr, func(t *testing.T) {
+			result, err := CompileAndResolve(tt.expr, vm)
+			require.NoError(t, err)
+			require.NotNil(t, result.Static())
+			assert.Equal(t, tt.want, must(result.Static().FloatValue()))
+		})
+	}
+
+	// A comparison with a negative number on the left used to negate the whole comparison.
+	result, err := Compile(`-1 < 0`)
+	require.NoError(t, err)
+	assert.Equal(t, true, must(result.Static().BoolValue()))
+}
+
 func TestCompileMultilineString(t *testing.T) {
 	assert.Equal(t, `"\nabc\ndef\n"`, MustCompile(`"
 abc
@@ -312,9 +432,24 @@ func TestCompileStandardLib(t *testing.T) {
 	assert.Equal(t, `500`, MustCompile(`int(500)`).String())
 	assert.Equal(t, `500`, MustCompile(`int(500.888)`).String())
 	assert.Equal(t, `500`, MustCompile(`int("500")`).String())
+	// Integers above 2^53 keep every digit instead of rounding through a float.
+	assert.Equal(t, `9007199254740993`, MustCompile(`int("9007199254740993")`).String())
+	assert.Equal(t, `-1700000000123456789`, MustCompile(`int("-1700000000123456789")`).String())
+	assert.Equal(t, `"1700000000123456789"`, MustCompile(`string(int("1700000000123456789"))`).String())
+	assert.Equal(t, `500`, MustCompile(`int("500.888")`).String())
 	assert.Equal(t, `500.44`, MustCompile(`float("500.44")`).String())
 	assert.Equal(t, `500`, MustCompile(`json("500")`).String())
 	assert.Equal(t, `{"a":500}`, MustCompile(`json("{\"a\": 500}")`).String())
+	// Integers above 2^53 keep every digit instead of rounding through a float.
+	assert.Equal(t, `{"id":9007199254740993}`, MustCompile(`json("{\"id\": 9007199254740993}")`).String())
+	assert.Equal(t, `"1700000000123456789"`, MustCompile(`string(at(json("[1700000000123456789]"), 0))`).String())
+	assert.Equal(t, `"{\"a\":[1,2.5,1e+30]}"`, MustCompile(`tojson(json("{\"a\": [1, 2.5, 1e30]}"))`).String())
+	assert.Error(t, errOnly(Compile(`json("1 2")`)))
+	assert.Error(t, errOnly(Compile(`json("1]")`)))
+	assert.Error(t, errOnly(Compile(`json("{} }")`)))
+	assert.Error(t, errOnly(Compile(`json("{\"id\": 1, \"value\": 1e400}")`)))
+	assert.Equal(t, `{"a":1}`, MustCompile(`json(" {\"a\": 1} 
+")`).String())
 	assert.Equal(t, `"{\"a\":500}"`, MustCompile(`tojson({"a": 500})`).String())
 	assert.Equal(t, `"500.8"`, MustCompile(`tojson(500.8)`).String())
 	assert.Equal(t, `"\"500.8\""`, MustCompile(`tojson("500.8")`).String())
@@ -343,6 +478,14 @@ a:
 - b
 - v
 ")`).String())
+	// YAML allows keys that are not strings, like status codes. They come out as
+	// strings, so the value can still be printed, read and passed to tojson.
+	assert.Equal(t, `{"200":"ok","404":"missing"}`, MustCompile(`yaml("200: ok\n404: missing")`).String())
+	assert.Equal(t, `{"codes":[{"1.5":"x","true":"y"}]}`, MustCompile(`yaml("codes:\n- 1.5: x\n  true: y")`).String())
+	assert.Equal(t, `"ok"`, MustCompile(`at(yaml("200: ok"), "200")`).String())
+	assert.Equal(t, `"{\"200\":\"ok\"}"`, MustCompile(`tojson(yaml("200: ok"))`).String())
+	// Keys that end up the same as strings are rejected rather than one silently overwriting the other.
+	assert.ErrorContains(t, errOnly(Compile(`yaml("1: integer\n1.0: float")`)), "duplicate key")
 	assert.Equal(t, `["a",10,["a",4]]`, MustCompile(`list("a", 10, ["a", 4])`).String())
 	assert.Equal(t, `"a,10,a,4"`, MustCompile(`join(["a",10,["a",4]])`).String())
 	assert.Equal(t, `"a---10---a,4"`, MustCompile(`join(["a",10,["a",4]], "---")`).String())
@@ -350,6 +493,10 @@ a:
 	assert.Equal(t, `["a","b","c"]`, MustCompile(`split("a,b,c")`).String())
 	assert.Equal(t, `["a","b","c"]`, MustCompile(`split("a---b---c", "---")`).String())
 	assert.Equal(t, `5`, MustCompile(`len("abcde")`).String())
+	// Multibyte characters count once, so the last index is len() - 1 like for at().
+	assert.Equal(t, `5`, MustCompile(`len("héllo")`).String())
+	assert.Equal(t, `3`, MustCompile(`len("日本語")`).String())
+	assert.Equal(t, `"語"`, MustCompile(`at("日本語", len("日本語") - 1)`).String())
 	assert.Equal(t, `2`, MustCompile(`len(["a", "b"])`).String())
 	assert.Equal(t, `2`, MustCompile(`len({"a": "b", "b": "c"})`).String())
 	assert.Equal(t, `2`, MustCompile(`floor(2.6)`).String())
@@ -357,16 +504,35 @@ a:
 	assert.Equal(t, `2`, MustCompile(`round(1.6)`).String())
 	assert.Equal(t, `2`, MustCompile(`round(1.5)`).String())
 	assert.Equal(t, `1`, MustCompile(`round(1.4)`).String())
+	// Integers come back as they are instead of rounding through a float.
+	assert.Equal(t, `9007199254740993`, MustCompile(`floor(int("9007199254740993"))`).String())
+	// Integer literals above 2^53 keep every digit, smaller ones and decimals are float64 as before.
+	assert.Equal(t, `9007199254740993`, MustCompile(`9007199254740993`).String())
+	assert.Equal(t, `9007199254740993`, MustCompile(`int(9007199254740993)`).String())
+	assert.Equal(t, `"x1700000000123456789"`, MustCompile(`"x" + 1700000000123456789`).String())
+	assert.Equal(t, `false`, MustCompile(`1700000000123456789 == 1700000000123456788`).String())
+	assert.Equal(t, `"[9007199254740993,1.5,2]"`, MustCompile(`tojson([9007199254740993, 1.5, 2])`).String())
+	assert.Equal(t, `"{\"a\":-9007199254740993}"`, MustCompile(`tojson({"a": -9007199254740993})`).String())
+	assert.Equal(t, []interface{}{9007199254740992.0, 1.5, 2.0}, must(MustCompile(`[9007199254740992, 1.5, 2]`).Static().SliceValue()))
+	assert.Equal(t, `9007199254740993`, MustCompile(`ceil(int("9007199254740993"))`).String())
+	assert.Equal(t, `-1700000000123456789`, MustCompile(`round(int("-1700000000123456789"))`).String())
 	assert.Equal(t, `[[1,2],[3,4],[5]]`, MustCompile(`chunk([1,2,3,4,5], 2)`).String())
 	assert.Equal(t, `[2,4,6,8,10]`, MustCompile(`map([1,2,3,4,5], "_.value * 2")`).String())
 	assert.Equal(t, `[0,2,4,6,8]`, MustCompile(`map([10,20,30,40,50], "_.index * 2")`).String())
 	assert.Equal(t, `[2,4,6,8,10]`, MustCompile(`map([1,2,3,4,5], "_.value * 2")`).String())
 	assert.Equal(t, `[0,2,4,6,8]`, MustCompile(`map([10,20,30,40,50], "_.index * 2")`).String())
-	assert.ElementsMatch(t, []interface{}{MapEntry{Key: "A", Value: "B"}, MapEntry{Key: "C", Value: 5.0}}, must(MustCompile(`entries({"A": "B", "C": 5})`).Static().SliceValue()))
+	assert.Equal(t, []interface{}{MapEntry{Key: "A", Value: "B"}, MapEntry{Key: "C", Value: 5.0}}, must(MustCompile(`entries({"A": "B", "C": 5})`).Static().SliceValue()))
+	// The entries come sorted by key, so the order doesn't change between runs.
+	for i := 0; i < 20; i++ {
+		assert.Equal(t, `"a,b,c,d,e,f,g,h,i,j"`, MustCompile(`join(map(entries({"j":1,"i":1,"h":1,"g":1,"f":1,"e":1,"d":1,"c":1,"b":1,"a":1}), "_.value.key"))`).String())
+	}
 	assert.Equal(t, `[3,4,5]`, MustCompile(`filter([1,2,3,4,5], "_.value > 2")`).String())
 	assert.Equal(t, `[5]`, MustCompile(`jq([1,2,3,4,5], ". | max")`).String())
 	assert.Equal(t, `[{"b":{"v":2}}]`, MustCompile(`jq([{"a":{"v": 1}},{"b":{"v": 2}}], ". | max_by(.v)")`).String())
 	assert.Equal(t, `[[3,4,5]]`, MustCompile(`jq([1,2,3,4,5], "map(select(. > 2))")`).String())
+	// A failing query names itself in the error instead of a literal "%v".
+	_, err := Compile(`jq([1], "error(\"boom\")")`)
+	assert.EqualError(t, err, `error while calling jq([1],"error(\"boom\")"): "jq" error: executing: error("boom"): error: boom`)
 	assert.Equal(t, `5`, MustCompile(`at([1,2,3,4,5], 4)`).String())
 	assert.Equal(t, `"value"`, MustCompile(`at({"x": "value"}, "x")`).String())
 	assert.Equal(t, `null`, MustCompile(`at({"x": "value"}, "unknown-key")`).String())

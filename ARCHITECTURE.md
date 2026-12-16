@@ -1,18 +1,19 @@
-# Testkube Agent Architecture 
+# Testkube Runner Architecture 
 
-The Testkube Agent is 100% Open Source and can be run in two modes:
+The Testkube Runner is 100% Open Source and can be run in two modes:
 
-- In **Standalone Mode** (free), the Agent manages results/artifact storage, scheduling, triggering, etc. 
-- In **Connected Mode** (commercial), core functionality is delegated to the Testkube Control Plane and the Agent primarily runs Workflows scheduled by the Control Plane and reports results back to it.
+- In **Standalone Mode** (free), the Runner manages results/artifact storage, scheduling, triggering, etc. 
+- In **Connected Mode** (commercial), core functionality is delegated to the Testkube Control Plane and the Runner primarily runs Workflows scheduled by the Control Plane and reports results back to it.
 
 You can read more about the differences between the two deployment modes in the [Testkube Documentation](https://docs.testkube.io/articles/install/feature-comparison)
 
-> **This document describes the high-level architecture of the Testkube Agent when run in Standalone Mode**
+> **This document describes the high-level architecture of the Testkube Runner when run in Standalone Mode**
 
 ## Table of Contents
 
 - [Core Components](#core-components)
   - [1. API Server](#1-api-server)
+    - [Control Plane Connection](#control-plane-connection)
   - [2. Kubernetes Controllers](#2-kubernetes-controllers)
   - [3. TestWorkflow Execution Runtime](#3-testworkflow-execution-runtime)
   - [4. Execution Lineage and Reruns](#4-execution-lineage-and-reruns)
@@ -21,6 +22,7 @@ You can read more about the differences between the two deployment modes in the 
   - [7. REST API](#7-rest-api)
   - [8. Prometheus Metrics Endpoint](#8-prometheus-metrics-endpoint)
   - [9. Health and Readiness Endpoints](#9-health-and-readiness-endpoints)
+    - [Maintenance Mode](#maintenance-mode)
   - [10. Logging and Telemetry](#10-logging-and-telemetry)
   - [11. Kubernetes Custom Resource Definitions (CRDs)](#11-kubernetes-custom-resource-definitions-crds)
 - [Kubernetes Deployment](#kubernetes-deployment)
@@ -37,7 +39,7 @@ The API server is the main service that:
 
 - Exposes REST (HTTP) and gRPC APIs for managing tests, workflows, and executions
 - Handles TestWorkflow execution requests
-- Manages storage connections (MongoDB/PostgreSQL, MinIO, NATS)
+- Manages storage connections (PostgreSQL or the deprecated MongoDB, MinIO, NATS)
 - Runs Kubernetes controllers for watching CRDs
 - Processes events and webhooks
 
@@ -46,6 +48,18 @@ The API server is the main service that:
 - [`internal/app/api/v1/`](internal/app/api/v1/) - HTTP/gRPC API handlers
 - [`internal/config/`](internal/config/) - Configuration and environment variables
 - [`pkg/server/`](pkg/server/) - HTTP/gRPC server setup
+
+#### Control Plane Connection
+
+**Location**: [`pkg/agent/client/`](pkg/agent/client/)
+
+When running against a Control Plane, the agent opens a single long-lived gRPC connection and multiplexes every stream over it (notifications, service, parallel step, runner requests). Because HTTP/2 multiplexes onto one TCP connection, and kube-proxy or an Ingress only chooses a backend when a new connection is made, that connection determines which Control Plane replica the agent talks to for its whole lifetime.
+
+The Control Plane recycles those connections with `GRPC_MAX_CONNECTION_AGE` (GOAWAY, default 30m, zero disables) so the load balancer can pick a different replica. The agent reconnects on any stream error; live notification streams resume from a `seqNo` replay buffer tied to the agent context, not the stream. An Ingress may reset the streams instead of forwarding the GOAWAY (Traefik does this), which costs the grace period but is otherwise handled.
+
+[`client.go`](pkg/agent/client/client.go) owns credential selection (plaintext, verified TLS, loopback-local, `InsecureSkipVerify`), where only the verified-TLS mode is attempted unconditionally; the insecure modes require their respective env toggles.
+
+Startup tolerates an unreachable Control Plane: the dial and the `ReadProContext` call retry instead of exiting, and `internal/startuphealth` answers the startup probe while they wait so Kubernetes does not restart the container mid-wait.
 
 ### 2. Kubernetes Controllers
 
@@ -57,7 +71,7 @@ Controllers watch Kubernetes Custom Resource Definitions (CRDs) and trigger acti
 
 Controllers are enabled via `ENABLE_K8S_CONTROLLERS=true` and use [controller-runtime](https://github.com/kubernetes-sigs/controller-runtime).
 
-**GitOps sync controllers** (Connected Mode only): [`internal/sync/controller/`](internal/sync/controller/) holds a second set of reconcilers — one each for `TestWorkflow`, `TestWorkflowTemplate`, `TestTrigger`, `WorkflowTrigger`, `Webhook`, and `WebhookTemplate`, plus one generic reconciler for the Control Plane resource CRDs (`Board`, `MCPServer`, `LLMProvider`, `Skill` and `AIAgent`, [`controlplaneresource.go`](internal/sync/controller/controlplaneresource.go)) — that push Kubernetes resources into the Control Plane over the gRPC `SyncService` ([`internal/sync/grpc/`](internal/sync/grpc/)). They are registered separately in `cmd/api-server/main.go` behind `GITOPS_KUBERNETES_TO_CLOUD_ENABLED`, and the Control Plane resource reconciler also behind `GITOPS_CONTROLPLANE_RESOURCES_ENABLED` (default `false`). It syncs a kind only when the Control Plane advertises its family's capability: `controlplane-resources` for `Board`, `controlplane-resources-ai` for `MCPServer`, `LLMProvider` and `AIAgent`, and `controlplane-resources-skills` for `Skill` (see [`internal/sync/doc.go`](internal/sync/doc.go)). It reads the `SKILL.md` a `Skill` or an agent's own Skill selects with `skillFrom.configMapKeyRef` from its namespace, then checks each object with the shared `Normalize` before sending it through one generic `ControlPlaneResource` arm, and skips, with a warning, a kind whose CRD is not installed or that the runner may not read. Because the Control Plane grants exclusive ownership of a synced resource to a single GitOps runner, a sync it rejects as an ownership conflict is returned as a `reconcile.TerminalError` instead of being retried, so one runner cannot overwrite another's resources and cannot spin on a conflict it has no way to resolve. See [`AGENTS.md`](AGENTS.md) for the full ownership contract.
+**GitOps sync controllers** (Connected Mode only): [`internal/sync/controller/`](internal/sync/controller/) holds a second set of reconcilers — one each for `TestWorkflow`, `TestWorkflowTemplate`, `TestTrigger`, `WorkflowTrigger`, `Webhook`, and `WebhookTemplate`, plus one generic reconciler for the Control Plane resource CRDs (`Board`, `MCPServer`, `LLMProvider`, `Skill`, `AIAgent` and `QualityGate`, [`controlplaneresource.go`](internal/sync/controller/controlplaneresource.go)) — that push Kubernetes resources into the Control Plane over the gRPC `SyncService` ([`internal/sync/grpc/`](internal/sync/grpc/)). They are registered separately in `cmd/api-server/main.go` behind `GITOPS_KUBERNETES_TO_CLOUD_ENABLED`, and the Control Plane resource reconciler also behind `GITOPS_CONTROLPLANE_RESOURCES_ENABLED` (default `false`). It syncs a kind only when the Control Plane advertises its family's capability: `controlplane-resources` for `Board`, `controlplane-resources-ai` for `MCPServer`, `LLMProvider` and `AIAgent`, `controlplane-resources-skills` for `Skill`, and `controlplane-resources-qualitygates` for `QualityGate` (see [`internal/sync/doc.go`](internal/sync/doc.go)). It reads the `SKILL.md` a `Skill` or an agent's own Skill selects with `skillFrom.configMapKeyRef` from its namespace, then checks each object with the shared `Normalize` before sending it through one generic `ControlPlaneResource` arm, and skips, with a warning, a kind whose CRD is not installed or that the runner may not read. The manager watches the namespaces of `GITOPS_NAMESPACES`, each mapped to an Environment. The runner sends the namespace of each resource and, once the Control Plane advertises `sync-multi-namespace`, the `environment-id` header on every call. The owner of a synced resource is the pair of runner and namespace. A name is unique within an Environment (a `Board` within the Organization), so a second resource of the same kind and name from another watched namespace is refused as a terminal error, and it takes the record over when the first one is deleted. Because the Control Plane grants exclusive ownership of a synced resource to a single GitOps runner, a sync it rejects as an ownership conflict is returned as a `reconcile.TerminalError` instead of being retried, so one runner cannot overwrite another's resources and cannot spin on a conflict it has no way to resolve. See [`internal/sync/doc.go`](internal/sync/doc.go) for the contract.
 
 ### 3. TestWorkflow Execution Runtime
 
@@ -112,19 +126,23 @@ The same path exists in the connected-mode scheduler in `testkube-cloud-api`, wh
 
 ### 5. Storage Layer
 
-**PostgreSQL** (Future Primary Database, currently in Preview)
+**PostgreSQL** (Primary Database)
 
-- Stores TestWorkflow definitions, executions, webhooks, and metadata
+- Stores TestWorkflow executions, results, and metadata. Use it for every new installation, and build new storage features against it first.
+- Selected by setting `API_POSTGRES_DSN`
 - Repository layer: [`pkg/repository/testworkflow/postgres/`](pkg/repository/testworkflow/postgres/), [`pkg/repository/leasebackend/postgres/`](pkg/repository/leasebackend/postgres/), [`pkg/repository/sequence/postgres/`](pkg/repository/sequence/postgres/)
 - Factory: [`pkg/repository/postgres_factory.go`](pkg/repository/postgres_factory.go)
-- Migration: [`pkg/dbmigrator/`](pkg/dbmigrator/)
+- Queries: generated with sqlc into [`pkg/database/postgres/sqlc/`](pkg/database/postgres/sqlc/) (`make generate-sqlc`)
+- Migrations: SQL files in [`pkg/database/postgres/migrations/`](pkg/database/postgres/migrations/), applied with [goose](https://github.com/pressly/goose) at startup unless `DISABLE_POSTGRES_MIGRATIONS` is set
 
-**MongoDB** (Current Primary Database)
+**MongoDB** (Deprecated)
 
-- Alternative to PostgreSQL for storing TestWorkflow definitions, executions, webhooks, and metadata
+- The original database, kept so existing installations keep working. Do not build new features on it; move installations to PostgreSQL with the conversion tool below.
+- Selected by setting `API_MONGO_DSN`
 - Repository layer: [`pkg/repository/testworkflow/mongo/`](pkg/repository/testworkflow/mongo/)
 - Lease backend: [`pkg/repository/leasebackend/mongo/`](pkg/repository/leasebackend/mongo/)
 - Factory: [`pkg/repository/mongo_factory.go`](pkg/repository/mongo_factory.go)
+- Migrations: [`pkg/dbmigrator/`](pkg/dbmigrator/)
 
 **MongoDB to PostgreSQL conversion**
 
@@ -210,6 +228,12 @@ The API server exposes Prometheus metrics at `/metrics` for monitoring and obser
 
 **Probes**: the `testkube-api` and `testkube-runner` charts point their readiness probes at `/ready`. Liveness stays on `/health` deliberately — a stalled poll loop usually means the control plane is unreachable, and restarting every runner in the fleet over that is worse than the stall.
 
+### Maintenance Mode
+
+**Location**: [`pkg/maintenance/`](pkg/maintenance/)
+
+The Control Plane has a maintenance mode for the whole install, and one for each runner: `none`, `cordon` (no new executions, crons, triggers or webhooks; running executions finish and keep reporting) or `read-only` (cordon, and the agent writes nothing to the Control Plane on its own account). Both arrive in `GetProContext` (`ProContextResponse.maintenance_mode`, `ProContextAgent.maintenance_mode`). The agent obeys the stricter of the two and re-reads them every `MAINTENANCE_POLL_INTERVAL` (default 15s) through `maintenance.Watcher`. The Control Plane holds back new starts: it dispatches no execution to a runner whose effective mode is `cordon` or `read-only`, so the runner runs every start it receives. A start can arrive while the runner still has the previous mode, until its next poll; the runner then only logs it. The watcher is handed to every other place that starts new work or writes: the cron job, the trigger service, the webhook listener, the workflow executor behind the API and the TestWorkflowExecution controller (503 from the API), the GitOps sync store, the inventory push and the startup capability refresh (held back while read-only and sent once writes are allowed), and a middleware on the agent API that refuses changes when read-only. The Control Plane enforces the same modes on its side, because older agents ignore the fields. The CLI switches them: `testkube set maintenance-mode <mode>` (the whole Control Plane, `PUT /maintenance`, super admin) and `testkube update runner <name> --maintenance-mode <mode>`; `testkube get maintenance-mode` shows both.
+
 ### 10. Logging and Telemetry
 
 #### Logging
@@ -222,7 +246,8 @@ The API server exposes Prometheus metrics at `/metrics` for monitoring and obser
 
 - **Log Level**: Controlled via `DEBUG` environment variable
   - Default: `InfoLevel`
-  - Set `DEBUG=true` for `DebugLevel`
+  - Set `LOG_LEVEL` to a zap level name (`debug`, `info`, `warn`, `error`) to change it
+  - Set `DEBUG=true` for `DebugLevel`, whatever `LOG_LEVEL` says
 - **Output Format**: Controlled via `LOGGER_JSON` environment variable
   - Default: Production format (JSON)
   - Set `LOGGER_JSON=true` for Development format (human-readable)
@@ -258,8 +283,8 @@ All sends are skipped when `DO_NOT_TRACK` is set.
 **Heartbeat**: [`cmd/api-server/services/telemetry.go`](cmd/api-server/services/telemetry.go)
 
 - Sends a `testkube_api_start` event on startup and a `testkube_api_heartbeat` event every hour
-- Both events include the detected cluster type and agent capabilities
-- Capability tags come from [`cmd/api-server/services/capabilities.go`](cmd/api-server/services/capabilities.go) and cover the agent persona, connection mode, enabled features, and whether this is a Testkube-provisioned hosted runner (`hosted-runner`) rather than a user-deployed one
+- Both events include the detected cluster type and runner capabilities
+- Capability tags come from [`cmd/api-server/services/capabilities.go`](cmd/api-server/services/capabilities.go) and cover the runner's persona, connection mode, enabled features, and whether this is a Testkube-provisioned hosted runner (`hosted-runner`) rather than a user-deployed one
 
 ### 11. Kubernetes Custom Resource Definitions (CRDs)
 
@@ -296,12 +321,12 @@ Testkube extends Kubernetes with Custom Resource Definitions to enable declarati
 - **`Webhook`** (`executor.testkube.io/v1`)
   - **Definition**: [`api/executor/v1/webhook_types.go`](api/executor/v1/webhook_types.go)
   - **Purpose**: Defines webhooks triggered by TestWorkflow execution events
-  - **Targeting**: Supports a `target` field (`commonv1.Target`) to control which agents execute the webhook
+  - **Targeting**: Supports a `target` field (`commonv1.Target`) to control which runners execute the webhook
 
 - **`WebhookTemplate`** (`executor.testkube.io/v1`)
   - **Definition**: [`api/executor/v1/webhook_types.go`](api/executor/v1/webhook_types.go)
   - **Purpose**: Reusable webhook templates with configurable payloads
-  - **Targeting**: Supports a `target` field (`commonv1.Target`) for agent-level targeting
+  - **Targeting**: Supports a `target` field (`commonv1.Target`) for runner-level targeting
 
 #### Other CRDs
 
@@ -313,16 +338,24 @@ Testkube extends Kubernetes with Custom Resource Definitions to enable declarati
   - **Leader behavior**: Git informer reconciliation is registered as a leader-coordinated task in `cmd/api-server/main.go`, so only the elected leader performs git polling/pulls
   - **HTTP content triggers**: the `trigger-http-watcher` leader task (`pkg/triggers/http_trigger.go`) polls the endpoint of each TestTrigger with `contentSelector.http` and fires its `http-changed` event when the selected value (a JSON field, a response header, or the body digest) changes
 
+- **`WorkflowTrigger`** (`testworkflows.testkube.io/v1`)
+  - **Definition**: [`api/workflowtriggers/v1/workflowtrigger_types.go`](api/workflowtriggers/v1/workflowtrigger_types.go)
+  - **Purpose**: Runs a TestWorkflow when a watched Kubernetes resource is created, modified or deleted
+  - **Features**: Watches any resource kind (including custom resources) by group/version/kind, with name, namespace and label selectors; `match` conditions on fields of the object; `wait` gates that must pass before the run starts
+
 #### Control Plane resource CRDs
 
 - **`Board`** (`insights.testkube.io/v1alpha1`)
   - **Definition**: [`api/insights/v1alpha1/board_types.go`](api/insights/v1alpha1/board_types.go)
   - **Purpose**: An Insights board, an entity that lives only in the Control Plane, declared in YAML so it can be kept in Git. `metadata.name` is the board's slug, and boards are organization-scoped in the Control Plane.
-  - **Status**: [`api/common/v1/controlplane.go`](api/common/v1/controlplane.go) (`ControlPlaneResourceStatus`) is the Control Plane's view: its id, the owning GitOps agent and the creation/modification sources. It is filled in on export and never taken from a request.
+  - **Status**: [`api/common/v1/controlplane.go`](api/common/v1/controlplane.go) (`ControlPlaneResourceStatus`) is the Control Plane's view: its id, the owning GitOps runner and the creation/modification sources. It is filled in on export and never taken from a request.
 - **`AIAgent`, `MCPServer`, `LLMProvider`, `Skill`** (`ai.testkube.io/v1alpha1`)
   - **Definition**: [`api/ai/v1alpha1/`](api/ai/v1alpha1/)
   - **Purpose**: an AI Agent, the MCP servers it links to (by name, with the built-in Testkube server as `testkube`) and the LLM providers that serve its models, all environment-scoped. `metadata.name` is a DNS-1123 label the Control Plane keeps as the entity's slug. A key is read from an Environment Credential as `{{ credential("name") }}` (an LLM provider's `apiKey`, an agent's shared-key `headers`); a provider's extra headers and query parameters are taken as written, as in the dashboard, and exports redact their values. An agent's own Skills are declared with it and replaced as a whole on apply. A `Skill` is a Skill of the environment's library, following the Agent Skills `SKILL.md` frontmatter key for key, written inline or read from a ConfigMap by a GitOps runner (`skillFrom`); agents refer to it, or to an organization Skill, with `skillRefs`.
-- Each Control Plane entity family gets an API group of its own. The CLI applies these objects (see [Control Plane Resources](#control-plane-resources)), and a GitOps runner with `GITOPS_CONTROLPLANE_RESOURCES_ENABLED` syncs all of these custom resources from its cluster, each kind once the Control Plane advertises its family's capability (see the GitOps sync controllers above). A resource a runner owns is read-only everywhere else in the Control Plane: for an `AIAgent` that includes its roles, resource groups and own Skills.
+- **`QualityGate`** (`qualitygates.testkube.io/v1alpha1`)
+  - **Definition**: [`api/qualitygates/v1alpha1/qualitygate_types.go`](api/qualitygates/v1alpha1/qualitygate_types.go)
+  - **Purpose**: a Quality Gate, a policy that judges existing Test Workflow Executions and gives one verdict per subject (Execution tag keys such as `release`). Environment-scoped; `metadata.name` is the gate's name. Its checks are decided by Test Workflows (`workflowRef`, optionally with a `pass` expression) or by a person (`manual`), and `decisions` lists who may waive or hold a verdict. The subject cannot change once the gate exists. The Control Plane serves gates only on PostgreSQL with Quality Gates turned on.
+- Each Control Plane entity family gets an API group of its own. The CLI applies these objects (see [Control Plane Resources](#control-plane-resources)), and a GitOps runner with `GITOPS_CONTROLPLANE_RESOURCES_ENABLED` syncs these custom resources from its cluster, each kind once the Control Plane advertises its family's capability (see the GitOps sync controllers above). A resource a runner owns is read-only everywhere else in the Control Plane: for an `AIAgent` that includes its roles, resource groups and own Skills.
 
 #### Deprecated CRDs
 
@@ -352,7 +385,7 @@ Testkube extends Kubernetes with Custom Resource Definitions to enable declarati
 The Helm chart deploys:
 
 - API server deployment
-- MongoDB or PostgreSQL (via subchart) - MongoDB is default but will be deprecated.
+- PostgreSQL or MongoDB (via subchart). PostgreSQL is the primary database: enable it with `postgresql.enabled=true` and `testkube-api.postgresql.enabled=true`, and turn off `mongodb.enabled` and `testkube-api.mongodb.enabled`. MongoDB is deprecated, but the chart still enables it by default so that existing installations keep working on upgrade.
 - MinIO (via subchart)
 - NATS (via subchart)
 - Kubernetes RBAC and service accounts
@@ -368,7 +401,7 @@ The Testkube CLI (`kubectl-testkube`, typically invoked as `testkube`) is a kube
 
 ### Architecture
 
-**Completion Command**: [`cmd/kubectl-testkube/commands/completion.go`] (custom implementation that generates zsh completion under the actual binary name `kubectl-testkube` instead of `testkube` to ensure proper shell integration)
+**Completion Command**: [`cmd/kubectl-testkube/commands/completion.go`](cmd/kubectl-testkube/commands/completion.go) (custom implementation that generates zsh completion under the actual binary name `kubectl-testkube` instead of `testkube` to ensure proper shell integration)
 
 
 **Command Structure**: [`cmd/kubectl-testkube/commands/`](cmd/kubectl-testkube/commands/)
@@ -377,15 +410,15 @@ The Testkube CLI (`kubectl-testkube`, typically invoked as `testkube`) is a kube
 - Common utilities: [`cmd/kubectl-testkube/commands/common/`](cmd/kubectl-testkube/commands/common/)
 - Client abstraction: Works with both standalone API and control plane APIs
 
-**Context Resolution**: Commands that act on a Control Plane environment resolve their target through [`cmd/kubectl-testkube/commands/common/orgenv.go`](cmd/kubectl-testkube/commands/common/orgenv.go). The precedence is an explicit `--org-id`/`--env-id`, then `--org-name`/`--env-name` resolved against the Control Plane's organization and environment listings, then an interactive selector when the terminal allows one. Name matching is exact, with a slug fallback for environments, and an ambiguous name is an error rather than an arbitrary pick. The resolved ids are persisted to `~/.testkube/config.json`, which is the context every later command reads.
+**Context Resolution**: Commands that act on a Control Plane environment resolve their target through [`organizations.go`](cmd/kubectl-testkube/commands/common/organizations.go) and [`environments.go`](cmd/kubectl-testkube/commands/common/environments.go) in `cmd/kubectl-testkube/commands/common/`. The precedence is an explicit `--org-id`/`--env-id`, then `--org-name`/`--env-name` resolved against the Control Plane's organization and environment listings, then an interactive selector when the terminal allows one. Name matching is exact, with a slug fallback for environments, and an ambiguous name is an error rather than an arbitrary pick. The resolved ids are persisted to `~/.testkube/config.json`, which is the context every later command reads.
 
 **Prompts**: Interactive prompts live in [`pkg/ui`](pkg/ui/) and all pass through the terminal check in [`pkg/ui/interactive.go`](pkg/ui/interactive.go). When stdin is not a terminal the prompt is refused with an actionable message instead of being drawn, which keeps unattended runs (CI, coding agents, containers without a TTY) from blocking on input nobody can supply. `ui.StdinIsInteractive()` exposes the same check so a command can choose a non-interactive path; `GetClient` uses it to refuse an automatic login when a token refresh fails without a terminal.
 
-**Diagnostics**: `testkube diagnostics` ([`cmd/kubectl-testkube/commands/diagnostics/`](cmd/kubectl-testkube/commands/diagnostics/)) runs groups of validators from [`pkg/diagnostics`](pkg/diagnostics/): `install` (kubectl, Helm and Kubernetes versions), `agent` (the agent pods in `--namespace` are ready, whether installed by the `testkube`, `testkube-api` or `testkube-runner` chart) and `license`. Each group is also a subcommand, and `--output json` swaps the CLI renderer for one JSON result per line on stdout and moves every other line of the command to stderr.
+**Diagnostics**: `testkube diagnostics` ([`cmd/kubectl-testkube/commands/diagnostics/`](cmd/kubectl-testkube/commands/diagnostics/)) runs groups of validators from [`pkg/diagnostics`](pkg/diagnostics/): `install` (kubectl, Helm and Kubernetes versions), `agent` (the runner pods in `--namespace` are ready, whether installed by the `testkube`, `testkube-api` or `testkube-runner` chart) and `license`. Each group is also a subcommand, and `--output json` swaps the CLI renderer for one JSON result per line on stdout and moves every other line of the command to stderr.
 
 **Client Layer**:
 
-- [`pkg/newclients/`](pkg/newclients/) - API clients for tests, testworkflows, webhooks
+- [`pkg/newclients/`](pkg/newclients/) - API clients for TestWorkflows, TestWorkflowTemplates, TestTriggers, WorkflowTriggers and Webhooks
 - [`pkg/controlplaneclient/`](pkg/controlplaneclient/) - Control plane client
 - [`cmd/kubectl-testkube/config/`](cmd/kubectl-testkube/config/) - Configuration management (API server URIs, contexts)
 

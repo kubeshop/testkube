@@ -20,14 +20,35 @@ import (
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	utilnet "k8s.io/apimachinery/pkg/util/net"
+
+	"github.com/kubeshop/testkube/pkg/retry"
 )
 
 const cleanupRetryCount = 5
 
-// cleanupRetryDelay is a var so tests can shorten it, matching pkg/runner's overridable delay.
-var cleanupRetryDelay = 500 * time.Millisecond
+const cleanupRetryDelay = 500 * time.Millisecond
 
-// cleanupRetryBudget is the wall time one retryTransient call can spend sleeping.
+// retryClock gives the waits between two attempts and the deadline of the health phase. Both come
+// from one clock, so a test can replace it and get the same order of waits and deadline on each run.
+type retryClock interface {
+	// wait returns nil after d, or the cause of ctx when ctx ends first.
+	wait(ctx context.Context, d time.Duration) error
+	// withTimeout returns a context that ends with context.DeadlineExceeded after d.
+	withTimeout(ctx context.Context, d time.Duration) (context.Context, context.CancelFunc)
+}
+
+// systemClock is the retryClock of the command: it uses the real time.
+type systemClock struct{}
+
+func (systemClock) wait(ctx context.Context, d time.Duration) error {
+	return retry.Sleep(ctx, d)
+}
+
+func (systemClock) withTimeout(ctx context.Context, d time.Duration) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(ctx, d)
+}
+
+// cleanupRetryBudget is the longest time that one call under cleanupPolicy waits between attempts.
 func cleanupRetryBudget() time.Duration {
 	var total time.Duration
 	for attempt := 0; attempt < cleanupRetryCount-1; attempt++ {
@@ -174,39 +195,8 @@ func isFullyTransientCleanupError(err error) bool {
 	return total > 0 && transient == total
 }
 
-// retryTransient calls fn until it succeeds, until no attempt could help, or until the attempts
-// run out. A cancelled context stops the loop and joins its cause onto the last error, so the
-// caller still sees what actually failed.
-func retryTransient(ctx context.Context, count int, delayBase time.Duration, fn func() error) error {
-	if count < 1 {
-		count = 1
-	}
-
-	var err error
-	for attempt := 0; attempt < count; attempt++ {
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			if err == nil {
-				return ctxErr
-			}
-			return errors.Join(err, ctxErr)
-		}
-
-		err = fn()
-		if err == nil {
-			return nil
-		}
-		if !shouldRetryCleanupError(err) {
-			return err
-		}
-		if attempt == count-1 {
-			break
-		}
-
-		select {
-		case <-ctx.Done():
-			return errors.Join(err, ctx.Err())
-		case <-time.After(time.Duration(attempt+1) * delayBase):
-		}
-	}
-	return err
+// cleanupPolicy retries a call of the services cleanup while another attempt could help. It waits
+// on clock, so a test can run the retries on a fake clock.
+func cleanupPolicy(clock retryClock) retry.Policy {
+	return retry.Policy{Attempts: cleanupRetryCount, Delay: cleanupRetryDelay, RetryIf: shouldRetryCleanupError, Wait: clock.wait}
 }

@@ -1,0 +1,31 @@
+apiVersion: qualitygates.testkube.io/v1alpha1
+kind: QualityGate
+metadata:
+  name: Release
+spec:
+  subject: [release, release]
+  where:
+    tags:
+      release: "2.1"
+      branch: main,dev
+  checks:
+    - name: e2e
+      workflowRef:
+        name: cloud-ui-e2e
+    - name: e2e
+      workflowRef:
+        name: api-e2e
+      manual:
+        prompt: Also asks a person.
+    - name: selector-without-labels
+      workflowRef:
+        selector:
+          matchLabels: {}
+    - name: nothing-to-judge
+  decisions:
+    waive:
+      - kind: team
+        email: qa@example.com
+    hold:
+      - kind: user
+        email: penn

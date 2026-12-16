@@ -18,6 +18,15 @@ type OSSControlPlaneConfig struct {
 	// Server
 	GRPCServerPort int `envconfig:"GRPCSERVER_PORT" default:"8089"`
 
+	// GRPCMaxConnectionAge recycles long-lived agent streams with GOAWAY so the
+	// load balancer can pick a different replica. Agent connections are HTTP/2, so
+	// kube-proxy and Ingress only choose a backend when a new TCP connection is made;
+	// without this, agents stay pinned to whichever replica they first reached.
+	// Recycling breaks live notification streams, which then resume from the agent's
+	// seqNo replay buffer, so keep this long. Zero disables it.
+	GRPCMaxConnectionAge      time.Duration `envconfig:"GRPC_MAX_CONNECTION_AGE" default:"30m"`
+	GRPCMaxConnectionAgeGrace time.Duration `envconfig:"GRPC_MAX_CONNECTION_AGE_GRACE" default:"30s"`
+
 	// Mongo
 	APIMongoDSN               string `envconfig:"API_MONGO_DSN" default:""`
 	APIMongoAllowTLS          bool   `envconfig:"API_MONGO_ALLOW_TLS" default:"false"`
@@ -220,13 +229,23 @@ type RunnerConfig struct {
 	// readiness check reports the runner as not ready. It must exceed
 	// RunnerCallTimeout + RunnerPollMaxBackoff so one slow poll cannot flap it.
 	RunnerPollStaleAfter time.Duration `envconfig:"RUNNER_POLL_STALE_AFTER" default:"2m"`
+	// MaintenancePollInterval is how often the agent asks the Control Plane for the
+	// maintenance mode of the Control Plane and of this runner. See pkg/maintenance.
+	MaintenancePollInterval time.Duration `envconfig:"MAINTENANCE_POLL_INTERVAL" default:"15s"`
 }
 
 type GitOpsSyncConfig struct {
 	GitOpsSyncKubernetesToCloudEnabled bool `envconfig:"GITOPS_KUBERNETES_TO_CLOUD_ENABLED" default:"false"`
+	// GitOpsNamespaces lists the namespaces the controller manager watches, comma separated.
+	// An entry is ns, ns=<envId> (sync ns into that Environment) or * (every namespace).
+	// Empty means TESTKUBE_NAMESPACE. See ParseGitOpsNamespaces.
+	GitOpsNamespaces string `envconfig:"GITOPS_NAMESPACES" default:""`
 	// GitOpsSyncControlPlaneResourcesEnabled also syncs the Control Plane resources (Insights
-	// Boards, the AI kinds and Test Bundles), which a GitOps runner syncs only when it is set.
+	// Boards, the AI kinds and Quality Gates), which a GitOps runner syncs only when it is set.
 	GitOpsSyncControlPlaneResourcesEnabled bool `envconfig:"GITOPS_CONTROLPLANE_RESOURCES_ENABLED" default:"false"`
+	// GitOpsExecuteInSourceNamespace makes a GitOps-synced workflow run in the namespace of its CR,
+	// when the runner allows that namespace.
+	GitOpsExecuteInSourceNamespace bool `envconfig:"GITOPS_EXECUTE_IN_SOURCE_NAMESPACE" default:"false"`
 }
 
 type CronJobConfig struct {

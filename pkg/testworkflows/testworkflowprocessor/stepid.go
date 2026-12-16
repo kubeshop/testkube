@@ -111,19 +111,27 @@ func validateExplicitStepId(step *testworkflowsv1.Step, seen map[string]bool) er
 // ResolveAndValidateStepIds walks all steps in a workflow, auto-derives IDs
 // from names where not explicitly set, and validates all IDs (format and uniqueness).
 // Auto-derived IDs that conflict get an index suffix (e.g., build, build_1, build_2).
+// Explicit IDs are collected first, so an auto-derived ID never takes an ID that a
+// later step sets explicitly.
 func ResolveAndValidateStepIds(spec *testworkflowsv1.TestWorkflowSpec) error {
 	seen := make(map[string]bool)
-	for _, steps := range [][]testworkflowsv1.Step{spec.Setup, spec.Steps, spec.After} {
+	groups := [][]testworkflowsv1.Step{spec.Setup, spec.Steps, spec.After}
+	for _, steps := range groups {
 		for i := range steps {
-			if err := resolveAndValidateStep(&steps[i], seen); err != nil {
+			if err := collectExplicitStepIds(&steps[i], seen); err != nil {
 				return err
 			}
+		}
+	}
+	for _, steps := range groups {
+		for i := range steps {
+			deriveStepIds(&steps[i], seen)
 		}
 	}
 	return nil
 }
 
-func resolveAndValidateStep(step *testworkflowsv1.Step, seen map[string]bool) error {
+func collectExplicitStepIds(step *testworkflowsv1.Step, seen map[string]bool) error {
 	if step.Id != "" {
 		// Explicit ID: strict validation
 		if err := ValidateStepId(step.Id); err != nil {
@@ -133,7 +141,21 @@ func resolveAndValidateStep(step *testworkflowsv1.Step, seen map[string]bool) er
 			return fmt.Errorf("duplicate step id %q", step.Id)
 		}
 		seen[step.Id] = true
-	} else if step.Name != "" {
+	}
+
+	// Recurse into nested steps
+	for _, steps := range [][]testworkflowsv1.Step{step.Setup, step.Steps} {
+		for i := range steps {
+			if err := collectExplicitStepIds(&steps[i], seen); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func deriveStepIds(step *testworkflowsv1.Step, seen map[string]bool) {
+	if step.Id == "" && step.Name != "" {
 		// Auto-derive from name, appending _1, _2, etc. on conflict
 		derived := DeriveStepId(step.Name)
 		if derived != "" && ValidateStepId(derived) == nil {
@@ -149,12 +171,9 @@ func resolveAndValidateStep(step *testworkflowsv1.Step, seen map[string]bool) er
 	// Recurse into nested steps
 	for _, steps := range [][]testworkflowsv1.Step{step.Setup, step.Steps} {
 		for i := range steps {
-			if err := resolveAndValidateStep(&steps[i], seen); err != nil {
-				return err
-			}
+			deriveStepIds(&steps[i], seen)
 		}
 	}
-	return nil
 }
 
 // AssignStageIds gives an id to each stage that has none, so every step of an execution has a stable

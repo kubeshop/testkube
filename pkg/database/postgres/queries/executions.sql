@@ -58,7 +58,10 @@ LEFT JOIN test_workflow_results r ON e.id = r.execution_id
 LEFT JOIN test_workflows w ON e.id = w.execution_id AND w.workflow_type = 'workflow'
 LEFT JOIN test_workflows rw ON e.id = rw.execution_id AND rw.workflow_type = 'resolved_workflow'
 LEFT JOIN test_workflow_resource_aggregations ra ON e.id = ra.execution_id
-WHERE (e.id = @id OR e.name = @id) AND (e.organization_id = @organization_id AND e.environment_id = @environment_id);
+WHERE (e.id = @id OR e.name = @id) AND (e.organization_id = @organization_id AND e.environment_id = @environment_id)
+-- A name can be equal to the ID of a different execution, so the ID match comes first.
+ORDER BY (e.id = @id) DESC
+LIMIT 1;
 
 -- name: GetTestWorkflowExecutionByNameAndTestWorkflow :one
 SELECT
@@ -120,7 +123,10 @@ LEFT JOIN test_workflow_results r ON e.id = r.execution_id
 LEFT JOIN test_workflows w ON e.id = w.execution_id AND w.workflow_type = 'workflow'
 LEFT JOIN test_workflows rw ON e.id = rw.execution_id AND rw.workflow_type = 'resolved_workflow'
 LEFT JOIN test_workflow_resource_aggregations ra ON e.id = ra.execution_id
-WHERE (e.id = @name OR e.name = @name) AND e.workflow_name = @workflow_name::text AND (e.organization_id = @organization_id AND e.environment_id = @environment_id);
+WHERE (e.id = @name OR e.name = @name) AND e.workflow_name = @workflow_name::text AND (e.organization_id = @organization_id AND e.environment_id = @environment_id)
+-- A name can be equal to the ID of a different execution, so the ID match comes first.
+ORDER BY (e.id = @name) DESC
+LIMIT 1;
 
 -- name: GetLatestTestWorkflowExecutionByTestWorkflow :one
 WITH latest AS (
@@ -954,7 +960,13 @@ DELETE FROM test_workflows WHERE execution_id = @execution_id AND workflow_type 
 -- name: UpdateTestWorkflowExecutionTags :execrows
 UPDATE test_workflow_executions
 SET tags = @tags
-WHERE (id = @execution_id OR name = @execution_id) AND (organization_id = @organization_id AND environment_id = @environment_id);
+-- A name can be equal to the ID of a different execution, so update only the row that the read by ID picks.
+WHERE id = (
+    SELECT e.id FROM test_workflow_executions e
+    WHERE (e.id = @execution_id OR e.name = @execution_id) AND (e.organization_id = @organization_id AND e.environment_id = @environment_id)
+    ORDER BY (e.id = @execution_id) DESC
+    LIMIT 1
+);
 
 -- name: DeleteTestWorkflowExecutionsByTestWorkflow :exec
 DELETE FROM test_workflow_executions
@@ -1546,7 +1558,10 @@ LEFT JOIN test_workflow_results r ON e.id = r.execution_id
 LEFT JOIN test_workflows w ON e.id = w.execution_id AND w.workflow_type = 'workflow'
 LEFT JOIN test_workflows rw ON e.id = rw.execution_id AND rw.workflow_type = 'resolved_workflow'
 LEFT JOIN test_workflow_resource_aggregations ra ON e.id = ra.execution_id
-WHERE (e.id = @id OR e.name = @id) AND e.runner_id = @runner_id AND (e.organization_id = @organization_id AND e.environment_id = @environment_id);
+WHERE (e.id = @id OR e.name = @id) AND e.runner_id = @runner_id AND (e.organization_id = @organization_id AND e.environment_id = @environment_id)
+-- A name can be equal to the ID of a different execution, so the ID match comes first.
+ORDER BY (e.id = @id) DESC
+LIMIT 1;
 
 -- name: UpdateTestWorkflowExecutionResultStrict :one
 UPDATE test_workflow_results
