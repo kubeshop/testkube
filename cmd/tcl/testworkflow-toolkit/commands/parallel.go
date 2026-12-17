@@ -1093,6 +1093,11 @@ func (e *WorkerExecutor) processWorkerNotifications(ctx context.Context, notific
 			return false, ctx.Err()
 		case v, ok := <-notifications.Channel():
 			if !ok {
+				// The canceled context closes the watch too, and select may see that first
+				if ctx.Err() != nil {
+					monitor.abort()
+					return false, ctx.Err()
+				}
 				return false, monitor.interrupted(notifications.Err())
 			}
 			if finished, passed := monitor.handle(ctx, v); finished {

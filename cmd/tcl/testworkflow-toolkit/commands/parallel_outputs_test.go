@@ -333,6 +333,26 @@ func TestProcessWorkerNotificationsUpdates(t *testing.T) {
 		assert.Equal(t, testkube.ABORTED_TestWorkflowStatus, *update.result.Status)
 		assert.False(t, update.result.FinishedAt.IsZero())
 	})
+
+	t.Run("a watch that the canceled context closed aborts the worker", func(t *testing.T) {
+		// The context and the closed watch are ready together, and select picks one at random
+		const attempts = 50
+		for range attempts {
+			updates := make(chan Update, 1)
+			executor := NewWorkerExecutor(nil, spawn.NewRegistry(), updates, nil, cfg)
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+			watcher := executionworkertypes.NewStatusNotificationsWatcher()
+			watcher.Close(ctx.Err())
+
+			lastResult := *runningResult("one")
+			passed, err := executor.processWorkerNotifications(ctx, watcher, WorkerSpec{Index: 1}, signature, func(...string) {}, &lastResult)
+			require.ErrorIs(t, err, context.Canceled)
+			assert.False(t, passed)
+			require.Equal(t, testkube.ABORTED_TestWorkflowStatus, *lastResult.Status)
+			require.Len(t, updates, 1, "the orchestrator gets the aborted status")
+		}
+	})
 }
 
 func TestPublishWorkers(t *testing.T) {
