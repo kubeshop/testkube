@@ -255,6 +255,7 @@ The outcome is updated when an execution in the subject finishes and when an att
 	QualityGateNameDescription = "Name of the gate, unique in the environment. Lowercase letters, numbers and dashes (e.g., 'release')."
 
 	QualityGatePageSizeDescription = "Number of items per page (default: 25, max: 100)"
+	QualityGateSearchDescription   = "Keep only the gates whose name or description contains this text, ignoring case"
 
 	QualityGateSubjectDescription = `A string value for every subject key of the gate, and no other keys, e.g. {"release": "2.1"}. Values are up to 128 characters, without commas or equals signs. Omit for a gate without subject keys. get_quality_gate shows the keys.`
 
