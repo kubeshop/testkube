@@ -48,16 +48,16 @@ or an RFC 3339 timestamp (e.g., '2024-01-31T16:00:00Z'). Combine with startDate 
 	GetWorkflowMetricsDescription          = "Get execution metrics for a workflow: execution statistics, health scores, pass rates, and performance data. Use to analyze workflow reliability over time."
 	GetWorkflowExecutionMetricsDescription = "Get raw resource metrics (CPU, memory, disk, network) for a single workflow execution as time-series data. Use for deep-dive debugging of a specific run. Requires workflowName and executionId."
 	GetWorkflowResourceHistoryDescription  = "Analyze resource consumption patterns (CPU, memory, disk, network) across recent executions of a workflow. Computes cross-execution statistics (mean, min, max, stdDev), detects trends, and identifies outliers. Use to investigate growing resource usage or find abnormal runs. Requires workflowName."
-	RunWorkflowDescription                 = "Run a TestWorkflow with optional configuration parameters and agent targeting. Use get_workflow_definition first to discover available config parameters. Use list_agents to discover available target agents."
+	RunWorkflowDescription                 = "Run a TestWorkflow with optional configuration parameters and agent targeting. Use get_workflow_definition first to discover available config parameters. Use list_agents to discover available target agents. Set silent to true for debugging or validation runs that should not trigger webhooks or count in Insights and workflow health."
 	UpdateWorkflowDescription              = "Update an existing TestWorkflow with a new YAML definition. The workflow is updated immediately and available for execution with the new configuration."
 
 	// Execution tool descriptions
 	FetchExecutionLogsDescription           = "Retrieve logs from a test workflow execution. Default returns last 100 lines. Use grep to search the full log in any case; over 100 matches, you get the last 100. Always paginate in 100-line chunks. For a failed execution, start with step set to the statusDetails.step that get_execution_info returns. Line numbers in results count from the top of the whole log, also when a step is set. For parallel workflows with workers, call get_execution_info first to get valid worker refs (do not use step refs)."
 	ListExecutionsDescription               = "List test workflow executions with filtering by workflow, status, date range, labels, tags, or text search. Returns execution summaries including status, duration, and metadata. Use to discover recent runs or find specific executions."
-	GetExecutionInfoDescription             = "Get detailed information about a specific workflow execution: status, timing, results, configuration, and worker instances. An execution that did not pass also carries statusDetails, which names the layer that failed, a reason code for the cause, and the step that holds it. Requires executionId. workflowName is optional for disambiguation."
+	GetExecutionInfoDescription             = "Get detailed information about a specific workflow execution: status, timing, results, configuration, worker instances, and outputs (the values its steps published by writing to /testkube/outputs/<key>). An execution that did not pass also carries statusDetails, which names the layer that failed, a reason code for the cause, and the step that holds it. Requires executionId. workflowName is optional for disambiguation."
 	GetExecutionInfoWorkflowNameDescription = "Optional workflow name for scoping an execution name lookup. Safe to omit when you have an execution ID."
 	LookupExecutionIdDescription            = "Resolve an execution name (e.g., 'my-workflow-123') to its execution ID. Use when you have an execution name but need the ID for other tools."
-	WaitForExecutionsDescription            = "Wait for a list of workflow executions to complete. Returns the final status of all executions. Use for synchronizing dependent workflows."
+	WaitForExecutionsDescription            = "Wait for a list of workflow executions to complete. Returns the final status of all executions, with the outputs each one published (the values its steps wrote to /testkube/outputs/<key>). Use for synchronizing dependent workflows."
 	AbortWorkflowExecutionDescription       = "Abort a running workflow execution. Stops the execution and marks it as aborted. Use for cancelling long-running or stuck executions."
 	UpdateExecutionTagsDescription          = "Update tags on a workflow execution. Uses replace semantics: provided tags completely replace existing tags. Send empty map {} to clear all tags. Tags are key-value pairs for categorization and filtering."
 
@@ -66,8 +66,9 @@ or an RFC 3339 timestamp (e.g., '2024-01-31T16:00:00Z'). Combine with startDate 
 	TimeoutMinutesDescription = "Maximum time to wait in minutes before timing out (default: 30). Set to 0 for no timeout."
 
 	// Artifact tool descriptions
-	ListArtifactsDescription = "List all artifacts (files, reports, logs) generated by a workflow execution. Returns artifact names, sizes, and status. Use to discover available outputs before reading specific artifacts."
-	ReadArtifactDescription  = "Read content from an artifact file produced by a workflow execution. Default returns first 100 lines (max 200 per request). Always paginate in 100-200 line chunks. For binary artifacts, returns a summary instead of content."
+	ListArtifactsDescription  = "List all artifacts (files, reports, logs) generated by a workflow execution. Returns artifact names, sizes, and status. Use to discover available outputs before reading specific artifacts."
+	ReadArtifactDescription   = "Read content from an artifact file produced by a workflow execution. Default returns first 100 lines (max 200 per request). Always paginate in 100-200 line chunks. For a binary file, such as an image, a video or an archive, it returns a short note instead; use get_artifact_url to download it."
+	GetArtifactURLDescription = "Get a signed URL to download one artifact file of an Execution. Use it for binary files such as screenshots, videos, traces and zip archives, which read_artifact can't show, or to download a large file in one request. Anyone with the URL can download the file without signing in until it expires after 15 to 30 minutes, so download it right away, call this tool again for a new URL, and share it only with the user."
 
 	// Other tool descriptions
 	BuildDashboardUrlDescription  = "Build dashboard URLs for Testkube workflows and executions. Supports deep linking to a specific step in the execution log view via stepRef."
@@ -82,7 +83,8 @@ Use to find workflows by configuration patterns, image references, or step struc
 
 	QueryExecutionsDescription = `Query execution records across multiple workflows using JSONPath.
 Fetches execution data and extracts fields matching the expression.
-Use for cross-workflow analysis: find all failed executions, compare durations, or extract specific fields in bulk.`
+Use for cross-workflow analysis: find all failed executions, compare durations, or extract specific fields in bulk.
+Queries execution summaries, which carry no signature, output or resolvedWorkflow. To read the values an execution published, call get_execution_info and read outputs.`
 
 	// WorkflowTemplate tool descriptions
 	TemplateNameDescription = `The name of the workflow template. Template names are lowercase alphanumeric with dashes 
@@ -184,6 +186,7 @@ Per kind:
   or a granular metric key from list_insight_metric_keys;
   aggregate - one the measure offers, defaulting to the first: 'sum' only for counts (execution-count, case-count, '-total', count metrics),
   'max'/'min' first for '-max'/'-min' measures, 'avg' only for '-avg', 'max' first for latency, duration and rate metrics, otherwise 'sum', 'avg', 'min' or 'max';
+  aggregationPeriod ('day', 'week', 'month', 'quarter' or 'year'; calendar buckets in UTC, default derived from the date range);
   segment (break down by 'status', 'statusDetailsType', 'statusDetailsReason', 'workflow', a label key, 'tag:<key>' or an identity field; default 'status', '' for none);
   chartType 'bar' (default), 'bar-grouped', 'bar-normalized', 'line-stacked', 'line', 'area-normalized', 'heatmap' or 'horizon'; overlaySuccessRate (boolean).
 Example: {"measure": "execution-duration", "aggregate": "avg", "segment": "workflow", "duration": "month", "chartType": "line"}`
@@ -202,4 +205,69 @@ Every report on the board must appear exactly once. Get the current layout and r
 
 	BoardRenderScopeDescription = `'board' (default) renders what the dashboard shows: each report's own environment filter, or every environment when it has none.
 'environment' limits every report to the current environment instead.`
+)
+
+// Quality Gate tool descriptions
+const (
+	qualityGateScopeNote = ` Quality Gates belong to the current environment.`
+
+	ListQualityGatesDescription = `List the Quality Gates of the environment: their IDs, names, subject keys, check names and the outcome of each gate's newest evaluation (its subject, verdict and blocking checks), missing when the gate has none.
+A Quality Gate is a policy that judges existing workflow executions and gives one verdict per subject, such as a release. Use list_quality_gate_evaluations and get_quality_gate_evaluation for the verdict of another subject.` + qualityGateScopeNote
+
+	GetQualityGateDescription = `Get a Quality Gate with its full spec (subject keys, execution filter, checks with their pass expressions, and who may waive or hold) and its newest evaluation as latestEvaluation, missing when it has none.` + qualityGateScopeNote
+
+	CreateQualityGateDescription = `Create a Quality Gate. Its subject keys cannot be changed later.` + qualityGateScopeNote
+
+	UpdateQualityGateDescription = `Replace a Quality Gate's spec, and optionally rename it. The spec you pass replaces the whole current spec: read it with get_quality_gate first and send it back changed. The subject keys cannot be changed. Existing evaluations keep their outcome and show stale: true until they are recomputed with recompute_quality_gate_evaluation or an execution in their subject finishes.` + qualityGateScopeNote
+
+	DeleteQualityGateDescription = `Permanently delete a Quality Gate with all its evaluations and attestations. This cannot be undone. Only call it when the user asked to delete this gate.` + qualityGateScopeNote
+
+	ListQualityGateEvaluationsDescription = `List the evaluations of a Quality Gate: one per subject, with its ID and subject values. Use get_quality_gate_evaluation for an evaluation's verdict.`
+
+	CreateQualityGateEvaluationDescription = `Start evaluating a Quality Gate for a subject and return its first verdict: passed, blocked, pending or held, with the result of each check, the workflows and latest executions behind it, and the required checks that block it.
+Each subject has at most one evaluation. If the subject already has one, this fails with a conflict: find it in list_quality_gate_evaluations and read it with get_quality_gate_evaluation.` + qualityGateOutcomeNote
+
+	GetQualityGateEvaluationDescription = `Get an evaluation of a Quality Gate by ID with its latest outcome: the verdict, the result of each check, the workflows and latest executions behind it, and the required checks that block it.
+Find the evaluation ID of a subject with list_quality_gate_evaluations.` + qualityGateOutcomeNote
+
+	RecomputeQualityGateEvaluationDescription = `Decide a Quality Gate evaluation's outcome again from the gate as it is now and the latest finished executions in its subject, and return it. Use it when the evaluation is stale, or after the gate was changed or executions were retagged or deleted, which do not update evaluations on their own. Each change of outcome is kept in the evaluation's history.`
+
+	ListQualityGateEvaluationHistoryDescription = `List the outcomes a Quality Gate evaluation has had, newest first, one per change: the verdict, the computed result, whether it was waived, the blocking checks, the status of each check and when it was reached. Use it to see when and why a verdict changed.`
+
+	DeleteQualityGateEvaluationDescription = `Permanently delete an evaluation of a Quality Gate with its attestations (approvals, waivers and holds). This cannot be undone. Only call it when the user asked to delete this evaluation.`
+
+	ListQualityGateAttestationsDescription = `List the attestations of a Quality Gate evaluation: the approvals, rejections, waivers, holds and releases people made, with who made them, when and why.`
+
+	CreateQualityGateAttestationDescription = `Record a decision on a Quality Gate evaluation, in the signed-in user's name, and return the evaluation's new verdict. Attestations cannot be changed or deleted; a later one overrides an earlier one.
+approve and reject decide a manual check. waive makes a failed or pending evaluation pass, hold blocks it, and release ends a hold. The gate's spec says who may do each.
+This changes whether the subject passes the gate. Only call it when the user asked for this decision. Requires a signed-in user session: API tokens cannot make attestations.`
+
+	// qualityGateOutcomeNote explains that an evaluation's outcome is stored,
+	// not computed on every read.
+	qualityGateOutcomeNote = `
+The outcome is updated when an execution in the subject finishes and when an attestation is made. evaluatedAt says when it was reached. When stale is true, the gate or the attestations changed since: call recompute_quality_gate_evaluation for an up-to-date verdict.`
+
+	// Quality Gate parameter descriptions
+	QualityGateIdDescription = "The Quality Gate's ID (from list_quality_gates)."
+
+	QualityGateEvaluationIdDescription = "The evaluation's ID (from list_quality_gate_evaluations or create_quality_gate_evaluation)."
+
+	QualityGateNameDescription = "Name of the gate, unique in the environment. Lowercase letters, numbers and dashes (e.g., 'release')."
+
+	QualityGatePageSizeDescription = "Number of items per page (default: 25, max: 100)"
+	QualityGateSearchDescription   = "Keep only the gates whose name or description contains this text, ignoring case"
+
+	QualityGateSubjectDescription = `A string value for every subject key of the gate, and no other keys, e.g. {"release": "2.1"}. Values are up to 128 characters, without commas or equals signs. Omit for a gate without subject keys. get_quality_gate shows the keys.`
+
+	QualityGateAttestationKindDescription = "'approve' or 'reject' a manual check; 'waive', 'hold' or 'release' the whole evaluation."
+
+	QualityGateSpecDescription = `The gate's policy, as a JSON object:
+- checks (required, at least one): each {"name", "required", and exactly one of "workflowRef" or "manual"}. name is unique in the gate. required (default true); false makes the check advisory, shown but never blocking.
+  workflowRef judges workflows' latest executions in the subject: {"name": "api-smoke"} or {"selector": {"matchLabels": {"gate-group": "e2e"}}}.
+  pass (workflowRef checks only, up to 1000 characters) decides the check by an expression instead of the executions' statuses, written without {{ }}: true passes, false fails once every workflow has a finished execution. It reads executions (one entry per workflow) and, only when workflowRef has a name, execution. Each has id, name, workflow, status, outputs, errorMessage and statusReason. E.g. "execution.outputs.coverage >= 80".
+  manual is decided by a person's approve or reject: {"prompt": "Release owner sign-off", "inputs": {"changelogUrl": {"type": "string", "description": "..."}}, "approvers": [{"kind": "user", "email": "penn@example.com"}]}. Inputs take type (string, integer, number, boolean), enum, default, pattern, minLength, maxLength, minimum, maximum. No approvers means anyone with write access to the environment.
+- subject: execution tag keys that identify what is judged, e.g. ["release"] or ["repo", "pr"]. Omit for one ongoing evaluation. At most 10.
+- where: {"tags": {"branch": "main"}} counts only executions with these tags.
+- decisions: {"waive": [collaborators], "hold": [collaborators]}: who may waive or hold an evaluation, as {"kind": "user", "email": "..."}. Empty means nobody.
+- description: free text.`
 )

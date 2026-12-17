@@ -191,3 +191,90 @@ func TestExtractErrorDetail(t *testing.T) {
 		assert.Equal(t, "", extractErrorDetail(nil))
 	})
 }
+
+// The Control Plane reads this header to tell an AI Agent's writes from a person's, so an
+// unidentified bridge makes its audit log attribute agent actions to the dashboard.
+func TestAPIClient_SendsTheSourceAsItsUserAgent(t *testing.T) {
+	for name, tc := range map[string]struct {
+		source string
+		want   string
+	}{
+		"an AI Agent's bridge":   {"ai-agent", "Testkube-MCP/ai-agent"},
+		"a person's CLI":         {"cli-direct", "Testkube-MCP/cli-direct"},
+		"a caller that set none": {"", "Testkube-MCP/unknown"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var got string
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				got = r.Header.Get("User-Agent")
+				_, _ = io.WriteString(w, "log content")
+			}))
+			defer server.Close()
+
+			client := NewAPIClient(&MCPServerConfig{
+				ControlPlaneUrl: server.URL,
+				AccessToken:     "tok",
+				OrgId:           "org-1",
+				EnvId:           "env-1",
+				Source:          tc.source,
+			}, server.Client())
+
+			_, err := client.GetExecutionLogs(context.Background(), "exec-1", tools.ExecutionLogParams{})
+			require.NoError(t, err)
+
+			assert.Equal(t, tc.want, got)
+		})
+	}
+}
+
+// run_workflow with silent sends what the CLI's --silent sends; without it the request is unchanged.
+func TestAPIClient_RunWorkflow_SilentSendsFullSilentMode(t *testing.T) {
+	const (
+		orgID = "org-123"
+		envID = "env-456"
+	)
+
+	tests := map[string]struct {
+		silent bool
+	}{
+		"silent":     {silent: true},
+		"not silent": {silent: false},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			var body map[string]any
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				assert.Equal(t, http.MethodPost, r.Method)
+				assert.Equal(t, "/organizations/"+orgID+"/environments/"+envID+"/agent/test-workflows/checkout-smoke/executions", r.URL.Path)
+				assert.NoError(t, json.NewDecoder(r.Body).Decode(&body))
+				_, err := io.WriteString(w, `{"id":"exec-1"}`)
+				assert.NoError(t, err)
+			}))
+			t.Cleanup(server.Close)
+
+			client := NewAPIClient(&MCPServerConfig{
+				ControlPlaneUrl: server.URL,
+				AccessToken:     "test-token",
+				OrgId:           orgID,
+				EnvId:           envID,
+			}, server.Client())
+
+			_, err := client.RunWorkflow(context.Background(), tools.RunWorkflowParams{
+				WorkflowName: "checkout-smoke",
+				Silent:       tt.silent,
+			})
+			require.NoError(t, err)
+
+			if !tt.silent {
+				assert.NotContains(t, body, "silentMode")
+				assert.NotContains(t, body, "disableWebhooks")
+				return
+			}
+			assert.Equal(t, map[string]any{
+				"webhooks": true, "insights": true, "health": true, "metrics": true, "cdevents": true,
+			}, body["silentMode"])
+			assert.Equal(t, true, body["disableWebhooks"])
+		})
+	}
+}

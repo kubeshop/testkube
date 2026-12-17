@@ -1,0 +1,39 @@
+kind: TestWorkflow
+apiVersion: testworkflows.testkube.io/v1
+metadata:
+  name: release-suite
+  labels:
+    core-tests: workflows-suite
+    type: suite
+description: "Runs release tests against the target release environment"
+spec:
+  config:
+    releaseEnv:
+      type: string
+      description: Release environment suffix, for example 2-16.
+      pattern: '^[0-9]+-[0-9]+$'
+  execution:
+    tags:
+      releaseEnv: '{{ config.releaseEnv }}'
+  container:
+    resources:
+      requests:
+        cpu: 32m
+        memory: 32Mi
+  steps:
+  - name: Run release workflows
+    execute:
+      parallelism: 4
+      workflows:
+      - name: release-cloud-ui-e2e
+        config:
+          releaseEnv: '{{ config.releaseEnv }}'
+      - name: release-tw-suite-full-smoke
+        config:
+          releaseEnv: '{{ config.releaseEnv }}'
+      - name: release-edge-cases-special-cases-suite
+        config:
+          releaseEnv: '{{ config.releaseEnv }}'
+      - name: release-edge-cases-expected-failure-suite
+        config:
+          releaseEnv: '{{ config.releaseEnv }}'

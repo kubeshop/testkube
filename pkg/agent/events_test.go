@@ -70,3 +70,34 @@ func TestEventLoop_SendsHealthChecksWithoutEvents(t *testing.T) {
 		t.Fatal("health check loop did not stop on cancellation")
 	}
 }
+
+// cancelOnSendClient cancels the context of the loop inside Send, so the cancel always comes while
+// a health check is in flight, the case that the timing of a busy machine only hits sometimes.
+type cancelOnSendClient struct {
+	cloud.TestKubeCloudAPIClient
+	cancel context.CancelFunc
+}
+
+func (c *cancelOnSendClient) Send(_ context.Context, _ ...grpc.CallOption) (cloud.TestKubeCloudAPI_SendClient, error) {
+	return &cancelOnSendStream{cancel: c.cancel}, nil
+}
+
+type cancelOnSendStream struct {
+	cloud.TestKubeCloudAPI_SendClient
+	cancel context.CancelFunc
+}
+
+func (s *cancelOnSendStream) Send(_ *cloud.WebsocketData) error {
+	s.cancel()
+	return context.Canceled
+}
+
+func TestEventLoop_StopsWithoutErrorWhenCancelledDuringSend(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	ag, err := NewAgent(zap.NewNop().Sugar(), nil, &cancelOnSendClient{cancel: cancel}, "cluster", "cluster", &config.ProContext{}, "", nil)
+	require.NoError(t, err)
+	ag.healthInterval = time.Millisecond
+
+	assert.NoError(t, ag.runEventLoop(ctx))
+}

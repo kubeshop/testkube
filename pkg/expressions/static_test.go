@@ -246,3 +246,11 @@ func TestStaticNone(t *testing.T) {
 	assert.Equal(t, map[string]interface{}(nil), must(None.MapValue()))
 	assert.Equal(t, []interface{}(nil), must(None.SliceValue()))
 }
+
+func TestCastToFloatKeepsFraction(t *testing.T) {
+	v, err := CastToFloat(MustCompile(`"1.5"`)).Resolve()
+	assert.NoError(t, err)
+	assert.Equal(t, 1.5, v.Static().Value())
+
+	assert.Equal(t, `float(env.X)`, CastToFloat(MustCompile(`env.X`)).String())
+}

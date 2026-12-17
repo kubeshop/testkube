@@ -6,6 +6,8 @@ metadata:
     dev-quality-gate: "true"
     core-tests: workflows-suite
     type: suite
+  annotations:
+    testkube.io/description: "Groups every testkube-cloud-api quality-loop check, to run all of them in one execution."
 spec:
   container:
     resources:
@@ -19,6 +21,7 @@ spec:
       - name: cloud-web-unit
       - name: cloud-backoffice-unit
       - name: cloud-runspace-controller-unit
+      - name: cloud-ai-service
       - name: cloud-lint-go
       - name: cloud-lint-js
       - name: cloud-lint-helm

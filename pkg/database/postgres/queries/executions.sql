@@ -18,6 +18,7 @@ SELECT
             json_build_object(
                 'id', s.id,
                 'ref', s.ref,
+                'step_id', s.step_id,
                 'name', s.name,
                 'category', s.category,
                 'optional', s.optional,
@@ -57,7 +58,10 @@ LEFT JOIN test_workflow_results r ON e.id = r.execution_id
 LEFT JOIN test_workflows w ON e.id = w.execution_id AND w.workflow_type = 'workflow'
 LEFT JOIN test_workflows rw ON e.id = rw.execution_id AND rw.workflow_type = 'resolved_workflow'
 LEFT JOIN test_workflow_resource_aggregations ra ON e.id = ra.execution_id
-WHERE (e.id = @id OR e.name = @id) AND (e.organization_id = @organization_id AND e.environment_id = @environment_id);
+WHERE (e.id = @id OR e.name = @id) AND (e.organization_id = @organization_id AND e.environment_id = @environment_id)
+-- A name can be equal to the ID of a different execution, so the ID match comes first.
+ORDER BY (e.id = @id) DESC
+LIMIT 1;
 
 -- name: GetTestWorkflowExecutionByNameAndTestWorkflow :one
 SELECT
@@ -79,6 +83,7 @@ SELECT
             json_build_object(
                 'id', s.id,
                 'ref', s.ref,
+                'step_id', s.step_id,
                 'name', s.name,
                 'category', s.category,
                 'optional', s.optional,
@@ -118,7 +123,10 @@ LEFT JOIN test_workflow_results r ON e.id = r.execution_id
 LEFT JOIN test_workflows w ON e.id = w.execution_id AND w.workflow_type = 'workflow'
 LEFT JOIN test_workflows rw ON e.id = rw.execution_id AND rw.workflow_type = 'resolved_workflow'
 LEFT JOIN test_workflow_resource_aggregations ra ON e.id = ra.execution_id
-WHERE (e.id = @name OR e.name = @name) AND e.workflow_name = @workflow_name::text AND (e.organization_id = @organization_id AND e.environment_id = @environment_id);
+WHERE (e.id = @name OR e.name = @name) AND e.workflow_name = @workflow_name::text AND (e.organization_id = @organization_id AND e.environment_id = @environment_id)
+-- A name can be equal to the ID of a different execution, so the ID match comes first.
+ORDER BY (e.id = @name) DESC
+LIMIT 1;
 
 -- name: GetLatestTestWorkflowExecutionByTestWorkflow :one
 WITH latest AS (
@@ -170,6 +178,7 @@ SELECT
             json_build_object(
                 'id', s.id,
                 'ref', s.ref,
+                'step_id', s.step_id,
                 'name', s.name,
                 'category', s.category,
                 'optional', s.optional,
@@ -231,6 +240,7 @@ SELECT DISTINCT ON (e.workflow_name)
             json_build_object(
                 'id', s.id,
                 'ref', s.ref,
+                'step_id', s.step_id,
                 'name', s.name,
                 'category', s.category,
                 'optional', s.optional,
@@ -293,6 +303,7 @@ SELECT
             json_build_object(
                 'id', s.id,
                 'ref', s.ref,
+                'step_id', s.step_id,
                 'name', s.name,
                 'category', s.category,
                 'optional', s.optional,
@@ -355,6 +366,7 @@ SELECT
             json_build_object(
                 'id', s.id,
                 'ref', s.ref,
+                'step_id', s.step_id,
                 'name', s.name,
                 'category', s.category,
                 'optional', s.optional,
@@ -410,6 +422,8 @@ WHERE e.status IN ('passed', 'failed', 'aborted') AND (e.organization_id = @orga
          (@assigned::boolean = false AND (e.runner_id IS NULL OR e.runner_id = '')))
     AND (COALESCE(@actor_name::text, '') = '' OR e.running_context->'actor'->>'name' = @actor_name::text)
     AND (COALESCE(@actor_type::text, '') = '' OR e.running_context->'actor'->>'type' = @actor_type::text)
+    AND (COALESCE(@min_duration_ms::bigint, 0) = 0 OR r.duration_ms >= @min_duration_ms::bigint)
+    AND (COALESCE(@max_duration_ms::bigint, 0) = 0 OR r.duration_ms <= @max_duration_ms::bigint)
     AND (COALESCE(@group_id::text, '') = '' OR e.id = @group_id::text OR e.group_id = @group_id::text)
     AND (COALESCE(@initialized, NULL) IS NULL OR
          (@initialized::boolean = true AND (e.status != 'queued' OR r.steps IS NOT NULL)) OR
@@ -435,10 +449,11 @@ WHERE e.status IN ('passed', 'failed', 'aborted') AND (e.organization_id = @orga
             ) = array_length(@tag_keys::text[], 1)
         )
         AND
+        -- every tag key must match; a key with several values matches any of them, as the Mongo repository does
         (COALESCE(@tag_conditions::text[], ARRAY[]::text[]) = ARRAY[]::text[] OR
-            (SELECT COUNT(*) FROM unnest(@tag_conditions::text[]) AS cond
+            (SELECT COUNT(DISTINCT split_part(cond, '=', 1)) FROM unnest(@tag_conditions::text[]) AS cond
                 WHERE e.tags->>split_part(cond, '=', 1) = split_part(cond, '=', 2)
-            ) > 0
+            ) = (SELECT COUNT(DISTINCT split_part(cond, '=', 1)) FROM unnest(@tag_conditions::text[]) AS cond)
         )
     )
     AND (
@@ -508,6 +523,7 @@ SELECT
             json_build_object(
                 'id', s.id,
                 'ref', s.ref,
+                'step_id', s.step_id,
                 'name', s.name,
                 'category', s.category,
                 'optional', s.optional,
@@ -578,6 +594,8 @@ WHERE (e.organization_id = @organization_id AND e.environment_id = @environment_
          (@assigned::boolean = false AND (e.runner_id IS NULL OR e.runner_id = '')))
     AND (COALESCE(@actor_name::text, '') = '' OR e.running_context->'actor'->>'name' = @actor_name::text)
     AND (COALESCE(@actor_type::text, '') = '' OR e.running_context->'actor'->>'type' = @actor_type::text)
+    AND (COALESCE(@min_duration_ms::bigint, 0) = 0 OR r.duration_ms >= @min_duration_ms::bigint)
+    AND (COALESCE(@max_duration_ms::bigint, 0) = 0 OR r.duration_ms <= @max_duration_ms::bigint)
     AND (COALESCE(@group_id::text, '') = '' OR e.id = @group_id::text OR e.group_id = @group_id::text)
     AND (COALESCE(@initialized, NULL) IS NULL OR
          (@initialized::boolean = true AND (e.status != 'queued' OR r.steps IS NOT NULL)) OR
@@ -604,9 +622,9 @@ WHERE (e.organization_id = @organization_id AND e.environment_id = @environment_
         )
         AND
         (COALESCE(@tag_conditions::text[], ARRAY[]::text[]) = ARRAY[]::text[] OR
-            (SELECT COUNT(*) FROM unnest(@tag_conditions::text[]) AS cond
+            (SELECT COUNT(DISTINCT split_part(cond, '=', 1)) FROM unnest(@tag_conditions::text[]) AS cond
                 WHERE e.tags->>split_part(cond, '=', 1) = split_part(cond, '=', 2)
-            ) > 0
+            ) = (SELECT COUNT(DISTINCT split_part(cond, '=', 1)) FROM unnest(@tag_conditions::text[]) AS cond)
         )
     )
     AND (
@@ -679,6 +697,7 @@ SELECT
             json_build_object(
                 'id', s.id,
                 'ref', s.ref,
+                'step_id', s.step_id,
                 'name', s.name,
                 'category', s.category,
                 'optional', s.optional,
@@ -733,6 +752,8 @@ WHERE (e.organization_id = @organization_id AND e.environment_id = @environment_
          (@assigned::boolean = false AND (e.runner_id IS NULL OR e.runner_id = '')))
     AND (COALESCE(@actor_name::text, '') = '' OR e.running_context->'actor'->>'name' = @actor_name::text)
     AND (COALESCE(@actor_type::text, '') = '' OR e.running_context->'actor'->>'type' = @actor_type::text)
+    AND (COALESCE(@min_duration_ms::bigint, 0) = 0 OR r.duration_ms >= @min_duration_ms::bigint)
+    AND (COALESCE(@max_duration_ms::bigint, 0) = 0 OR r.duration_ms <= @max_duration_ms::bigint)
     AND (COALESCE(@group_id::text, '') = '' OR e.id = @group_id::text OR e.group_id = @group_id::text)
     AND (COALESCE(@initialized, NULL) IS NULL OR
          (@initialized::boolean = true AND (e.status != 'queued' OR r.steps IS NOT NULL)) OR
@@ -759,9 +780,9 @@ WHERE (e.organization_id = @organization_id AND e.environment_id = @environment_
         )
         AND
         (COALESCE(@tag_conditions::text[], ARRAY[]::text[]) = ARRAY[]::text[] OR
-            (SELECT COUNT(*) FROM unnest(@tag_conditions::text[]) AS cond
+            (SELECT COUNT(DISTINCT split_part(cond, '=', 1)) FROM unnest(@tag_conditions::text[]) AS cond
                 WHERE e.tags->>split_part(cond, '=', 1) = split_part(cond, '=', 2)
-            ) > 0
+            ) = (SELECT COUNT(DISTINCT split_part(cond, '=', 1)) FROM unnest(@tag_conditions::text[]) AS cond)
         )
     )
     AND (
@@ -818,9 +839,9 @@ INSERT INTO test_workflow_executions (
 
 -- name: InsertTestWorkflowSignature :one
 INSERT INTO test_workflow_signatures (
-    execution_id, ref, name, category, optional, negative, parent_id, sig_order
+    execution_id, ref, step_id, name, category, optional, negative, parent_id, sig_order
 ) VALUES (
-    @execution_id, @ref, @name, @category, @optional, @negative, @parent_id, @sig_order
+    @execution_id, @ref, @step_id, @name, @category, @optional, @negative, @parent_id, @sig_order
 )
 RETURNING test_workflow_signatures.id;
 
@@ -939,7 +960,13 @@ DELETE FROM test_workflows WHERE execution_id = @execution_id AND workflow_type 
 -- name: UpdateTestWorkflowExecutionTags :execrows
 UPDATE test_workflow_executions
 SET tags = @tags
-WHERE (id = @execution_id OR name = @execution_id) AND (organization_id = @organization_id AND environment_id = @environment_id);
+-- A name can be equal to the ID of a different execution, so update only the row that the read by ID picks.
+WHERE id = (
+    SELECT e.id FROM test_workflow_executions e
+    WHERE (e.id = @execution_id OR e.name = @execution_id) AND (e.organization_id = @organization_id AND e.environment_id = @environment_id)
+    ORDER BY (e.id = @execution_id) DESC
+    LIMIT 1
+);
 
 -- name: DeleteTestWorkflowExecutionsByTestWorkflow :exec
 DELETE FROM test_workflow_executions
@@ -1052,6 +1079,7 @@ SELECT
             json_build_object(
                 'id', s.id,
                 'ref', s.ref,
+                'step_id', s.step_id,
                 'name', s.name,
                 'category', s.category,
                 'optional', s.optional,
@@ -1170,6 +1198,7 @@ SELECT
             json_build_object(
                 'id', s.id,
                 'ref', s.ref,
+                'step_id', s.step_id,
                 'name', s.name,
                 'category', s.category,
                 'optional', s.optional,
@@ -1224,6 +1253,8 @@ FROM (
              (@assigned::boolean = false AND (e.runner_id IS NULL OR e.runner_id = '')))
         AND (COALESCE(@actor_name::text, '') = '' OR e.running_context->'actor'->>'name' = @actor_name::text)
         AND (COALESCE(@actor_type::text, '') = '' OR e.running_context->'actor'->>'type' = @actor_type::text)
+        AND (COALESCE(@min_duration_ms::bigint, 0) = 0 OR r.duration_ms >= @min_duration_ms::bigint)
+        AND (COALESCE(@max_duration_ms::bigint, 0) = 0 OR r.duration_ms <= @max_duration_ms::bigint)
         AND (COALESCE(@group_id::text, '') = '' OR e.id = @group_id::text OR e.group_id = @group_id::text)
         AND (COALESCE(@initialized, NULL) IS NULL OR
              (@initialized::boolean = true AND (e.status != 'queued' OR r.steps IS NOT NULL)) OR
@@ -1250,9 +1281,9 @@ FROM (
             )
             AND
             (COALESCE(@tag_conditions::text[], ARRAY[]::text[]) = ARRAY[]::text[] OR
-                (SELECT COUNT(*) FROM unnest(@tag_conditions::text[]) AS cond
+                (SELECT COUNT(DISTINCT split_part(cond, '=', 1)) FROM unnest(@tag_conditions::text[]) AS cond
                     WHERE e.tags->>split_part(cond, '=', 1) = split_part(cond, '=', 2)
-                ) > 0
+                ) = (SELECT COUNT(DISTINCT split_part(cond, '=', 1)) FROM unnest(@tag_conditions::text[]) AS cond)
             )
         )
         AND (
@@ -1327,6 +1358,7 @@ SELECT
             json_build_object(
                 'id', s.id,
                 'ref', s.ref,
+                'step_id', s.step_id,
                 'name', s.name,
                 'category', s.category,
                 'optional', s.optional,
@@ -1394,6 +1426,8 @@ WHERE (e.organization_id = @organization_id AND e.environment_id = @environment_
          (@assigned::boolean = false AND (e.runner_id IS NULL OR e.runner_id = '')))
     AND (COALESCE(@actor_name::text, '') = '' OR e.running_context->'actor'->>'name' = @actor_name::text)
     AND (COALESCE(@actor_type::text, '') = '' OR e.running_context->'actor'->>'type' = @actor_type::text)
+    AND (COALESCE(@min_duration_ms::bigint, 0) = 0 OR r.duration_ms >= @min_duration_ms::bigint)
+    AND (COALESCE(@max_duration_ms::bigint, 0) = 0 OR r.duration_ms <= @max_duration_ms::bigint)
     AND (COALESCE(@group_id::text, '') = '' OR e.id = @group_id::text OR e.group_id = @group_id::text)
     AND (COALESCE(@initialized, NULL) IS NULL OR
          (@initialized::boolean = true AND (e.status != 'queued' OR r.steps IS NOT NULL)) OR
@@ -1420,9 +1454,9 @@ WHERE (e.organization_id = @organization_id AND e.environment_id = @environment_
         )
         AND
         (COALESCE(@tag_conditions::text[], ARRAY[]::text[]) = ARRAY[]::text[] OR
-            (SELECT COUNT(*) FROM unnest(@tag_conditions::text[]) AS cond
+            (SELECT COUNT(DISTINCT split_part(cond, '=', 1)) FROM unnest(@tag_conditions::text[]) AS cond
                 WHERE e.tags->>split_part(cond, '=', 1) = split_part(cond, '=', 2)
-            ) > 0
+            ) = (SELECT COUNT(DISTINCT split_part(cond, '=', 1)) FROM unnest(@tag_conditions::text[]) AS cond)
         )
     )
     AND (
@@ -1484,6 +1518,7 @@ SELECT
             json_build_object(
                 'id', s.id,
                 'ref', s.ref,
+                'step_id', s.step_id,
                 'name', s.name,
                 'category', s.category,
                 'optional', s.optional,
@@ -1523,7 +1558,10 @@ LEFT JOIN test_workflow_results r ON e.id = r.execution_id
 LEFT JOIN test_workflows w ON e.id = w.execution_id AND w.workflow_type = 'workflow'
 LEFT JOIN test_workflows rw ON e.id = rw.execution_id AND rw.workflow_type = 'resolved_workflow'
 LEFT JOIN test_workflow_resource_aggregations ra ON e.id = ra.execution_id
-WHERE (e.id = @id OR e.name = @id) AND e.runner_id = @runner_id AND (e.organization_id = @organization_id AND e.environment_id = @environment_id);
+WHERE (e.id = @id OR e.name = @id) AND e.runner_id = @runner_id AND (e.organization_id = @organization_id AND e.environment_id = @environment_id)
+-- A name can be equal to the ID of a different execution, so the ID match comes first.
+ORDER BY (e.id = @id) DESC
+LIMIT 1;
 
 -- name: UpdateTestWorkflowExecutionResultStrict :one
 UPDATE test_workflow_results

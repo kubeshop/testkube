@@ -8,6 +8,7 @@ import (
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
 
+	"github.com/kubeshop/testkube/pkg/api/v1/testkube"
 	"github.com/kubeshop/testkube/pkg/mcp/formatters"
 )
 
@@ -52,6 +53,7 @@ type WorkflowLister interface {
 
 func ListWorkflows(client WorkflowLister) (tool mcp.Tool, handler server.ToolHandlerFunc) {
 	tool = mcp.NewTool("list_workflows",
+		readOnlyTool(),
 		mcp.WithDescription(ListWorkflowsDescription),
 		mcp.WithString("resourceGroup", mcp.Description(ResourceGroupDescription)),
 		mcp.WithString("selector", mcp.Description(SelectorDescription)),
@@ -102,6 +104,7 @@ type WorkflowCreator interface {
 
 func CreateWorkflow(client WorkflowCreator) (tool mcp.Tool, handler server.ToolHandlerFunc) {
 	tool = mcp.NewTool("create_workflow",
+		additiveTool(),
 		mcp.WithDescription(CreateWorkflowDescription),
 		mcp.WithString("yaml", mcp.Required(), mcp.Description("Complete YAML definition of the TestWorkflow to create in Testkube. This should be the full workflow specification including metadata, spec, and all steps.")),
 	)
@@ -134,6 +137,7 @@ type WorkflowDefinitionGetter interface {
 
 func GetWorkflowDefinition(client WorkflowDefinitionGetter) (tool mcp.Tool, handler server.ToolHandlerFunc) {
 	tool = mcp.NewTool("get_workflow_definition",
+		readOnlyTool(),
 		mcp.WithDescription(GetWorkflowDefinitionDescription),
 		mcp.WithString("workflowName", mcp.Required(), mcp.Description(WorkflowNameDescription)),
 	)
@@ -166,6 +170,7 @@ type WorkflowGetter interface {
 
 func GetWorkflow(client WorkflowGetter) (tool mcp.Tool, handler server.ToolHandlerFunc) {
 	tool = mcp.NewTool("get_workflow",
+		readOnlyTool(),
 		mcp.WithDescription(GetWorkflowDescription),
 		mcp.WithString("workflowName", mcp.Required(), mcp.Description(WorkflowNameDescription)),
 	)
@@ -196,6 +201,18 @@ type RunWorkflowParams struct {
 	WorkflowName string
 	Config       map[string]any
 	Target       map[string]any
+	// Silent runs the execution fully silent, as the CLI's --silent does.
+	Silent bool
+}
+
+// SilentExecutionFields returns the execution request fields of a fully silent run,
+// the same ones the CLI's --silent sends.
+func SilentExecutionFields() map[string]any {
+	return map[string]any{
+		"silentMode": testkube.SilentMode{Webhooks: true, Insights: true, Health: true, Metrics: true, Cdevents: true},
+		// Older agents read only this flag.
+		"disableWebhooks": true,
+	}
 }
 
 type WorkflowRunner interface {
@@ -204,12 +221,15 @@ type WorkflowRunner interface {
 
 func RunWorkflow(client WorkflowRunner) (tool mcp.Tool, handler server.ToolHandlerFunc) {
 	tool = mcp.NewTool("run_workflow",
+		toolHints(false, true, false, true), // runs workflow code that may delete things or reach outside systems
 		mcp.WithDescription(RunWorkflowDescription),
 		mcp.WithString("workflowName", mcp.Required(), mcp.Description(WorkflowNameDescription)),
 		mcp.WithObject("config",
 			mcp.Description("Configuration parameters for the workflow. Use get_workflow_definition tool first to examine the spec.config section to see what parameters are available.")),
 		mcp.WithObject("target",
 			mcp.Description("Target specification for multi-agent execution (optional). Supports: {\"name\": \"agent-name\"} for name-based targeting, {\"labels\": {\"env\": \"prod\"}} for label-based targeting, or standard ExecutionTarget format with match/not/replicate fields.")),
+		mcp.WithBoolean("silent",
+			mcp.Description("Run as a silent execution (default: false), like the CLI's --silent: no webhooks (such as Slack or PagerDuty alerts), CDEvents or metrics, and the run is left out of Insights and workflow health. Use for debugging or validation runs. A workflow with spec.execution.silent: true always runs silent.")),
 	)
 
 	handler = func(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -233,10 +253,16 @@ func RunWorkflow(client WorkflowRunner) (tool mcp.Tool, handler server.ToolHandl
 			target = targetValue
 		}
 
+		silent, err := OptionalParam[bool](request, "silent")
+		if err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
+
 		params := RunWorkflowParams{
 			WorkflowName: workflowName,
 			Config:       config,
 			Target:       target,
+			Silent:       silent,
 		}
 
 		result, err := client.RunWorkflow(ctx, params)
@@ -261,6 +287,7 @@ type WorkflowUpdater interface {
 
 func UpdateWorkflow(client WorkflowUpdater) (tool mcp.Tool, handler server.ToolHandlerFunc) {
 	tool = mcp.NewTool("update_workflow",
+		destructiveTool(),
 		mcp.WithDescription(UpdateWorkflowDescription),
 		mcp.WithString("workflowName", mcp.Required(), mcp.Description(WorkflowNameDescription)),
 		mcp.WithString("yaml", mcp.Required(), mcp.Description("Complete YAML definition of the TestWorkflow to update in Testkube. This should be the full workflow specification including metadata, spec, and all steps.")),
@@ -299,6 +326,7 @@ type WorkflowMetricsGetter interface {
 
 func GetWorkflowMetrics(client WorkflowMetricsGetter) (tool mcp.Tool, handler server.ToolHandlerFunc) {
 	tool = mcp.NewTool("get_workflow_metrics",
+		readOnlyTool(),
 		mcp.WithDescription(GetWorkflowMetricsDescription),
 		mcp.WithString("workflowName", mcp.Required(), mcp.Description(WorkflowNameDescription)),
 	)
@@ -331,6 +359,7 @@ type WorkflowExecutionMetricsGetter interface {
 
 func GetWorkflowExecutionMetrics(client WorkflowExecutionMetricsGetter) (tool mcp.Tool, handler server.ToolHandlerFunc) {
 	tool = mcp.NewTool("get_workflow_execution_metrics",
+		readOnlyTool(),
 		mcp.WithDescription(GetWorkflowExecutionMetricsDescription),
 		mcp.WithString("workflowName", mcp.Required(), mcp.Description(WorkflowNameDescription)),
 		mcp.WithString("executionId", mcp.Required(), mcp.Description(ExecutionIdDescription)),

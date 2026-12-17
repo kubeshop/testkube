@@ -1,9 +1,13 @@
 package tools
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
@@ -15,6 +19,7 @@ type ArtifactLister interface {
 
 func ListArtifacts(client ArtifactLister) (tool mcp.Tool, handler server.ToolHandlerFunc) {
 	tool = mcp.NewTool("list_artifacts",
+		readOnlyTool(),
 		mcp.WithDescription(ListArtifactsDescription),
 		mcp.WithString("executionId", mcp.Required(), mcp.Description(ExecutionIdDescription)),
 	)
@@ -42,6 +47,7 @@ type ArtifactReader interface {
 
 func ReadArtifact(client ArtifactReader) (tool mcp.Tool, handler server.ToolHandlerFunc) {
 	tool = mcp.NewTool("read_artifact",
+		readOnlyTool(),
 		mcp.WithDescription(ReadArtifactDescription),
 		mcp.WithString("executionId", mcp.Required(), mcp.Description(ExecutionIdDescription)),
 		mcp.WithString("fileName", mcp.Required(), mcp.Description(FilenameDescription)),
@@ -86,6 +92,10 @@ func ReadArtifact(client ArtifactReader) (tool mcp.Tool, handler server.ToolHand
 		}
 
 		content, err := client.ReadArtifact(ctx, executionId, fileName, params)
+		var binary *BinaryArtifactError
+		if errors.As(err, &binary) {
+			return mcp.NewToolResultText(binaryArtifactMessage(fileName, binary.Size)), nil
+		}
 		if err != nil {
 			return mcp.NewToolResultError(fmt.Sprintf("Error reading artifact: %v", err)), nil
 		}
@@ -96,6 +106,53 @@ func ReadArtifact(client ArtifactReader) (tool mcp.Tool, handler server.ToolHand
 
 		result := ProcessArtifact([]byte(content), fileName, params)
 		return mcp.NewToolResultText(result), nil
+	}
+
+	return tool, handler
+}
+
+type ArtifactURLGetter interface {
+	GetArtifactURL(ctx context.Context, executionId, filename string) (string, error)
+}
+
+type artifactURLResult struct {
+	FileName string `json:"fileName"`
+	URL      string `json:"url"`
+}
+
+func GetArtifactURL(client ArtifactURLGetter) (tool mcp.Tool, handler server.ToolHandlerFunc) {
+	tool = mcp.NewTool("get_artifact_url",
+		readOnlyTool(),
+		mcp.WithDescription(GetArtifactURLDescription),
+		mcp.WithString("executionId", mcp.Required(), mcp.Description(ExecutionIdDescription)),
+		mcp.WithString("fileName", mcp.Required(), mcp.Description(FilenameDescription)),
+	)
+
+	handler = func(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		executionId, err := RequiredParam[string](request, "executionId")
+		if err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
+
+		fileName, err := RequiredParam[string](request, "fileName")
+		if err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
+
+		artifactURL, err := client.GetArtifactURL(ctx, executionId, fileName)
+		if err != nil {
+			return mcp.NewToolResultError(fmt.Sprintf("Failed to get artifact URL: %v", err)), nil
+		}
+
+		var buf bytes.Buffer
+		encoder := json.NewEncoder(&buf)
+		// Keep the & of the signed URL as it is, so the URL can be copied from the text.
+		encoder.SetEscapeHTML(false)
+		if err := encoder.Encode(artifactURLResult{FileName: fileName, URL: artifactURL}); err != nil {
+			return mcp.NewToolResultError(fmt.Sprintf("Failed to get artifact URL: %v", err)), nil
+		}
+
+		return mcp.NewToolResultText(strings.TrimSpace(buf.String())), nil
 	}
 
 	return tool, handler

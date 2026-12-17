@@ -11,6 +11,7 @@ import (
 	"github.com/kubeshop/testkube/pkg/event"
 	ws "github.com/kubeshop/testkube/pkg/event/kind/websocket"
 	"github.com/kubeshop/testkube/pkg/log"
+	"github.com/kubeshop/testkube/pkg/maintenance"
 	"github.com/kubeshop/testkube/pkg/newclients/testtriggerclient"
 	"github.com/kubeshop/testkube/pkg/newclients/testworkflowclient"
 	"github.com/kubeshop/testkube/pkg/newclients/testworkflowtemplateclient"
@@ -136,6 +137,10 @@ type TestkubeAPI struct {
 
 	// Optional; when nil the /cluster-resources endpoint returns 501.
 	ClusterDiscoverer *clusterdiscovery.Discoverer
+
+	// Maintenance is the maintenance mode of the agent; when read-only, the API accepts no changes.
+	// Nil is none.
+	Maintenance maintenance.State
 }
 
 func (s *TestkubeAPI) Init(server server.HTTPServer) {
@@ -145,6 +150,7 @@ func (s *TestkubeAPI) Init(server server.HTTPServer) {
 	server.Routes.Get("/cluster-resources", s.ListClusterResourcesHandler())
 
 	root := server.Routes
+	root.Use(s.MaintenanceMiddleware())
 
 	webhooks := root.Group("/webhooks")
 

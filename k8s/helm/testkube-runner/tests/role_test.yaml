@@ -142,7 +142,206 @@ tests:
           path: kind
           value: ClusterRole
 
+  - it: lets a GitOps runner read the Boards it syncs
+    set:
+      gitops.enabled: true
+      gitops.controlPlaneResources.enabled: true
+      listener.watchAllNamespaces: true
+    documentSelector:
+      path: metadata.name
+      value: watchers-role-tk
+    asserts:
+      - contains:
+          path: rules
+          content:
+            apiGroups:
+              - insights.testkube.io
+            resources:
+              - boards
+            verbs:
+              - get
+              - list
+              - watch
+
+  - it: lets a GitOps runner read the AI resources it syncs
+    set:
+      gitops.enabled: true
+      gitops.controlPlaneResources.enabled: true
+      listener.watchAllNamespaces: true
+    documentSelector:
+      path: metadata.name
+      value: watchers-role-tk
+    asserts:
+      - contains:
+          path: rules
+          content:
+            apiGroups:
+              - ai.testkube.io
+            resources:
+              - aiagents
+              - mcpservers
+              - llmproviders
+              - skills
+            verbs:
+              - get
+              - list
+              - watch
+
+  - it: lets a GitOps runner read the Quality Gates it syncs
+    set:
+      gitops.enabled: true
+      gitops.controlPlaneResources.enabled: true
+      listener.watchAllNamespaces: true
+    documentSelector:
+      path: metadata.name
+      value: watchers-role-tk
+    asserts:
+      - contains:
+          path: rules
+          content:
+            apiGroups:
+              - qualitygates.testkube.io
+            resources:
+              - qualitygates
+            verbs:
+              - get
+              - list
+              - watch
+
+  - it: does not let a GitOps runner read Boards unless it syncs Control Plane resources
+    set:
+      gitops.enabled: true
+      listener.watchAllNamespaces: true
+    documentSelector:
+      path: metadata.name
+      value: watchers-role-tk
+    asserts:
+      - notContains:
+          path: rules
+          content:
+            apiGroups:
+              - insights.testkube.io
+            resources:
+              - boards
+            verbs:
+              - get
+              - list
+              - watch
+
+  - it: does not let a GitOps runner read Boards with values that predate gitops.controlPlaneResources
+    set:
+      gitops.enabled: true
+      gitops.controlPlaneResources: null
+      listener.watchAllNamespaces: true
+    documentSelector:
+      path: metadata.name
+      value: watchers-role-tk
+    asserts:
+      - notContains:
+          path: rules
+          content:
+            apiGroups:
+              - insights.testkube.io
+            resources:
+              - boards
+            verbs:
+              - get
+              - list
+              - watch
+
+  - it: does not let a listener alone read Boards
+    set:
+      listener.enabled: true
+      gitops.controlPlaneResources.enabled: true
+      listener.watchAllNamespaces: true
+    documentSelector:
+      path: metadata.name
+      value: watchers-role-tk
+    asserts:
+      - notContains:
+          path: rules
+          content:
+            apiGroups:
+              - insights.testkube.io
+            resources:
+              - boards
+            verbs:
+              - get
+              - list
+              - watch
+
   - it: no watchers role when listener and gitops both disabled
     asserts:
       - hasDocuments:
           count: 3
+
+  - it: renders a watchers Role in the release namespace only when gitops.enabled with default namespaces
+    set:
+      gitops.enabled: true
+    asserts:
+      - hasDocuments:
+          count: 4
+      - equal:
+          path: metadata.namespace
+          value: testkube-dev
+        documentSelector:
+          path: metadata.name
+          value: watchers-role-tk
+
+  - it: renders a watchers Role in each namespace of gitops.namespaces
+    set:
+      gitops.enabled: true
+      gitops.namespaces: [team-a, team-b]
+    asserts:
+      - hasDocuments:
+          count: 6
+      - equal:
+          path: kind
+          value: Role
+        documentSelector:
+          path: metadata.namespace
+          value: team-a
+      - equal:
+          path: metadata.name
+          value: watchers-role-tk
+        documentSelector:
+          path: metadata.namespace
+          value: team-a
+      - equal:
+          path: kind
+          value: Role
+        documentSelector:
+          path: metadata.namespace
+          value: team-b
+      - equal:
+          path: metadata.name
+          value: watchers-role-tk
+        documentSelector:
+          path: metadata.namespace
+          value: team-b
+
+  - it: renders a watchers ClusterRole when gitops.watchAllNamespaces is true
+    set:
+      gitops.enabled: true
+      gitops.watchAllNamespaces: true
+    documentSelector:
+      path: metadata.name
+      value: watchers-role-tk
+    asserts:
+      - equal:
+          path: kind
+          value: ClusterRole
+
+  - it: ignores gitops.namespaces when gitops.enabled is false
+    set:
+      listener.enabled: true
+      gitops.namespaces: [team-a]
+    asserts:
+      - hasDocuments:
+          count: 4
+      - equal:
+          path: metadata.namespace
+          value: testkube-dev
+        documentSelector:
+          path: metadata.name
+          value: watchers-role-tk

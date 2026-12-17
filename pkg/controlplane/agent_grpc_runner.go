@@ -185,6 +185,7 @@ func translateSignature(sigs []*signaturev1.Signature) []testkube.TestWorkflowSi
 	for _, sig := range sigs {
 		ret = append(ret, testkube.TestWorkflowSignature{
 			Ref:      sig.GetRef(),
+			Id:       sig.GetId(),
 			Name:     sig.GetName(),
 			Category: sig.GetCategory(),
 			Optional: sig.GetOptional(),
@@ -380,4 +381,8 @@ func (s *Server) FinishExecution(ctx context.Context, req *cloud.FinishExecution
 
 func (s *Server) GetGitHubToken(_ context.Context, _ *cloud.GetGitHubTokenRequest) (*cloud.GetGitHubTokenResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "github integration is not supported")
+}
+
+func (s *Server) GetIdentityToken(_ context.Context, _ *cloud.GetIdentityTokenRequest) (*cloud.GetIdentityTokenResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "identity tokens are not supported in the standalone version")
 }
