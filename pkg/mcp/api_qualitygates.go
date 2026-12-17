@@ -21,12 +21,16 @@ func qualityGatePageQuery(params tools.QualityGatePageParams) map[string]string 
 	}
 }
 
-func (c *APIClient) ListQualityGates(ctx context.Context, params tools.QualityGatePageParams) (string, error) {
+func (c *APIClient) ListQualityGates(ctx context.Context, params tools.QualityGateListParams) (string, error) {
+	query := qualityGatePageQuery(params.QualityGatePageParams)
+	if params.Search != "" {
+		query["textSearch"] = params.Search
+	}
 	return c.makeRequest(ctx, APIRequest{
 		Method:      http.MethodGet,
 		Path:        "/quality-gates",
 		Scope:       ApiScopeOrgEnv,
-		QueryParams: qualityGatePageQuery(params),
+		QueryParams: query,
 	})
 }
 
