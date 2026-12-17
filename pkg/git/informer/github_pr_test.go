@@ -243,7 +243,7 @@ func TestCheckPullRequests_E2E(t *testing.T) {
 		// Baseline and init sentinel must be stored.
 		prKey := prCacheKey(key, providerGitHub, 1)
 		assert.Equal(t, "sha-initial:open", inf.commits[prKey])
-		assert.Equal(t, "1", inf.commits[prInitKey(key, providerGitHub)])
+		assert.NotEmpty(t, inf.commits[prInitKey(key, providerGitHub)])
 	})
 
 	t.Run("new_pr_after_init_fires_opened", func(t *testing.T) {

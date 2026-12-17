@@ -23,6 +23,15 @@
 // auth (authType github) is used only for GitHub; GitLab uses the token or tokenFrom on the
 // trigger, which needs the read_api scope.
 //
+// The first pass for a trigger records the state of the pull requests it can list, up to the
+// page cap, and fires nothing. Later passes walk only the lookback window. A pull request
+// with no recorded state is opened only if it was created after the first pass. An older one,
+// which was past the page cap, is recorded without firing, so its first change is missed and
+// later ones fire.
+//
+// Comparison is against the recorded state, not an event log: a pull request that closes and
+// reopens between two observations fires nothing.
+//
 // # Host allowlist
 //
 // The URI and tokenFrom are both chosen by the trigger author, and tokenFrom may name any

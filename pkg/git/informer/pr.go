@@ -52,6 +52,7 @@ type pullRequest struct {
 	BaseRef   string
 	Author    string
 	URL       string
+	CreatedAt time.Time
 	UpdatedAt time.Time
 	Draft     bool
 }
@@ -264,15 +265,25 @@ func (i *Informer) checkPullRequests(ctx context.Context, key string, trigger te
 	}
 	kind := provider.kind()
 
-	prs, err := provider.list(ctx, i.prListCutoff(time.Now()))
+	// On the first reconcile pass for a trigger all currently-visible PRs are
+	// recorded as baselines without firing.  Once the sentinel is set, a PR
+	// that has never been seen before is treated as "opened", unless it was
+	// created before that first pass.
+	initKey := prInitKey(key, kind)
+	initValue := i.commits[initKey]
+	initialized := initValue != ""
+
+	// The first pass ignores the lookback and walks up to the page cap, so that the
+	// first change to an older PR is compared with a real baseline.
+	var cutoff time.Time
+	if initialized {
+		cutoff = i.prListCutoff(time.Now())
+	}
+	prs, err := provider.list(ctx, cutoff)
 	if err != nil {
 		return matchResult{}, fmt.Errorf("failed to fetch %s pull requests: %w", kind, err)
 	}
 
-	// On the first reconcile pass for a trigger all currently-visible PRs are
-	// recorded as baselines without firing.  Once the sentinel is set, a PR
-	// that has never been seen before is treated as "opened".
-	initKey := prInitKey(key, kind)
 	check := prCheck{
 		key:         key,
 		trigger:     trigger,
@@ -280,7 +291,8 @@ func (i *Informer) checkPullRequests(ctx context.Context, key string, trigger te
 		config:      gitConfig.PullRequest,
 		paths:       matchers.NormalizePaths(gitConfig.Paths),
 		pathsIgnore: matchers.NormalizePaths(gitConfig.PathsIgnore),
-		initialized: i.commits[initKey] != "",
+		initialized: initialized,
+		baselineAt:  parsePRBaselineTime(initValue),
 	}
 
 	for _, pr := range prs {
@@ -291,7 +303,7 @@ func (i *Informer) checkPullRequests(ctx context.Context, key string, trigger te
 
 	// Mark the trigger as initialized after completing the first baseline pass.
 	if !check.initialized {
-		i.commits[initKey] = "1"
+		i.commits[initKey] = prBaselineTime(prs).Format(time.RFC3339Nano)
 	}
 
 	return matchResult{}, nil
@@ -308,6 +320,39 @@ type prCheck struct {
 	pathsIgnore []string
 	// initialized reports that the trigger completed its initial baseline pass.
 	initialized bool
+	// baselineAt is the provider time of that pass; see prBaselineTime.
+	baselineAt time.Time
+}
+
+// predatesBaseline reports whether a pull request existed before the trigger's initial
+// baseline pass. A pull request without a creation time is assumed to be new.
+func (c prCheck) predatesBaseline(pr pullRequest) bool {
+	return !pr.CreatedAt.IsZero() && pr.CreatedAt.Before(c.baselineAt)
+}
+
+// prBaselineTime returns the newest update time in the list of the initial baseline
+// pass. Every pull request that existed then was created no later than this, including
+// those past the page cap. Using the provider's timestamps rather than the local clock
+// keeps clock skew from misclassifying a pull request. One without a head commit gets
+// no baseline on that pass, so it does not count.
+func prBaselineTime(prs []pullRequest) time.Time {
+	var newest time.Time
+	for _, pr := range prs {
+		if pr.HeadSHA != "" && pr.UpdatedAt.After(newest) {
+			newest = pr.UpdatedAt
+		}
+	}
+	return newest
+}
+
+// parsePRBaselineTime reads the value stored under prInitKey. An unreadable value gives
+// the zero time, which no pull request predates.
+func parsePRBaselineTime(value string) time.Time {
+	baselineAt, err := time.Parse(time.RFC3339Nano, value)
+	if err != nil {
+		return time.Time{}
+	}
+	return baselineAt
 }
 
 // evaluatePullRequest decides whether a pull request fires the trigger, and with
@@ -358,8 +403,10 @@ func (i *Informer) evaluatePullRequest(ctx context.Context, check prCheck, pr pu
 }
 
 // detectPRAction compares a pull request with its baseline and returns the action
-// that happened since. changed is false when the state is the same, and on the
-// initial pass, which records the baseline without firing.
+// that happened since. changed is false when the state is the same. It is also false
+// when there is no baseline to compare with and the pull request is not new: on the
+// initial pass, or when it predates that pass but was past the page cap. Its current
+// state is then recorded as the baseline without firing.
 func (i *Informer) detectPRAction(check prCheck, pr pullRequest, prKey, currentState string) (action string, changed bool) {
 	prev, hasPrev := i.commits[prKey]
 	if hasPrev {
@@ -369,14 +416,14 @@ func (i *Informer) detectPRAction(check prCheck, pr pullRequest, prKey, currentS
 		return matchers.DeterminePRAction(prev, currentState, pr.HeadSHA), true
 	}
 
-	if !check.initialized {
+	if !check.initialized || check.predatesBaseline(pr) {
 		i.commits[prKey] = currentState
 		log.DefaultLogger.Infof("git informer: initializing PR baseline for trigger %s/%s PR #%d",
 			check.trigger.Namespace, check.trigger.Name, pr.Number)
 		return "", false
 	}
 
-	// Trigger is initialized: a PR that has never been seen is "opened".
+	// A PR created since the initial pass that has never been seen is "opened".
 	return prActionOpened, true
 }
 
@@ -483,8 +530,9 @@ func prCacheKey(triggerKey string, kind providerKind, prNumber int) string {
 }
 
 // prInitKey returns the commit-map key used as a sentinel to mark that the
-// trigger has completed its initial PR baseline pass. After the sentinel is
-// set, new PRs that have never been seen before are treated as "opened".
+// trigger has completed its initial PR baseline pass. Its value is the time from
+// prBaselineTime: after the sentinel is set, a PR that has never been seen before is
+// treated as "opened" unless it was created before that time.
 func prInitKey(triggerKey string, kind providerKind) string {
 	return triggerKey + refSeparator + prKeyPrefix(kind) + "__init__"
 }

@@ -28,6 +28,7 @@ type githubPR struct {
 	Number    int       `json:"number"`
 	State     string    `json:"state"`
 	Title     string    `json:"title"`
+	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
 	HTMLURL   string    `json:"html_url"`
 	Head      struct {
@@ -112,6 +113,8 @@ func (p *githubProvider) fetchPRPage(ctx context.Context, page int) ([]pullReque
 			BaseRef: pr.Base.Ref,
 			Author:  pr.User.Login,
 			URL:     pr.HTMLURL,
+			// Required: without it, activity on an old pull request fires "opened".
+			CreatedAt: pr.CreatedAt,
 			// Required: paginatePRList stops on this, so leaving it zero would
 			// silently cap the walk at one page.
 			UpdatedAt: pr.UpdatedAt,

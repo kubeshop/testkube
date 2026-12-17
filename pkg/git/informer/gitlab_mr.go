@@ -43,6 +43,7 @@ type gitlabMR struct {
 	IID          int       `json:"iid"`
 	State        string    `json:"state"`
 	Title        string    `json:"title"`
+	CreatedAt    time.Time `json:"created_at"`
 	UpdatedAt    time.Time `json:"updated_at"`
 	WebURL       string    `json:"web_url"`
 	SourceBranch string    `json:"source_branch"`
@@ -117,6 +118,7 @@ func (p *gitlabProvider) fetchPRPage(ctx context.Context, page int) ([]pullReque
 			BaseRef:   mr.TargetBranch,
 			Author:    mr.Author.Username,
 			URL:       mr.WebURL,
+			CreatedAt: mr.CreatedAt,
 			UpdatedAt: mr.UpdatedAt,
 			Draft:     mr.Draft,
 		})

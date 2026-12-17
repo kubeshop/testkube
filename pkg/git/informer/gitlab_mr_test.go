@@ -334,7 +334,7 @@ func TestCheckMergeRequests_E2E(t *testing.T) {
 		assert.False(t, result.changed, "first reconcile must not fire")
 
 		assert.Equal(t, "sha-initial:open", inf.commits[prCacheKey(key, providerGitLab, 1)])
-		assert.Equal(t, "1", inf.commits[prInitKey(key, providerGitLab)])
+		assert.NotEmpty(t, inf.commits[prInitKey(key, providerGitLab)])
 	})
 
 	t.Run("new_mr_after_init_fires_opened_with_gitlab_ref", func(t *testing.T) {
