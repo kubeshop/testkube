@@ -92,3 +92,34 @@ func TestSpawnedPodConfig_KeepsOnlyNodeAffinity(t *testing.T) {
 
 	assert.Nil(t, spawnedPodConfig(&testworkflowsv1.PodConfig{Affinity: &corev1.Affinity{PodAffinity: &corev1.PodAffinity{}}}))
 }
+
+// A global template may read its own config defaults in the pod config; services and
+// workers must get the resolved value, like the main pod does.
+func TestExecute_ResolvesGlobalTemplateConfigDefaults(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	tpl := &testworkflowsv1.TestWorkflowTemplate{Spec: testworkflowsv1.TestWorkflowTemplateSpec{
+		TestWorkflowSpecBase: testworkflowsv1.TestWorkflowSpecBase{
+			Config: map[string]testworkflowsv1.ParameterSchema{
+				"pool": {Type: testworkflowsv1.ParameterTypeString, Default: testworkflowsv1.NewConfigValue("spot")},
+			},
+			Pod: &testworkflowsv1.PodConfig{NodeSelector: map[string]string{"pool": "{{config.pool}}"}},
+		},
+	}}
+
+	var got executionworkertypes.ExecuteRequest
+	worker := executionworkertypes.NewMockWorker(ctrl)
+	worker.EXPECT().Execute(gomock.Any(), gomock.Any()).
+		DoAndReturn(func(_ any, req executionworkertypes.ExecuteRequest) (*executionworkertypes.ExecuteResult, error) {
+			got = req
+			return nil, stderrors.New("stop here")
+		})
+
+	r := &runner{worker: worker, getGlobalTemplate: func(string) (*testworkflowsv1.TestWorkflowTemplate, error) { return tpl, nil }}
+	_, _ = r.execute(executionworkertypes.ExecuteRequest{})
+
+	require.NotNil(t, got.Execution.GlobalPod)
+	assert.Equal(t, "spot", got.Execution.GlobalPod.NodeSelector["pool"])
+	assert.Equal(t, "{{config.pool}}", tpl.Spec.Pod.NodeSelector["pool"], "the shared template must not be mutated")
+}

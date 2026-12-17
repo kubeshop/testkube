@@ -48,7 +48,6 @@ func GlobalTemplateSourced(client testworkflowtemplateclient.TestWorkflowTemplat
 // with the main pod, because a service image may not run under them.
 // Of the affinity only nodeAffinity is kept: pod (anti-)affinity written for the main pod
 // would also constrain every service and worker (for example one execution pod per node).
-// Expressions in these fields are not resolved against the template's config.
 func spawnedPodConfig(pod *testworkflowsv1.PodConfig) *testworkflowsv1.PodConfig {
 	if pod == nil {
 		return nil

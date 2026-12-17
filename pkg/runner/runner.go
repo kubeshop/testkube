@@ -532,16 +532,22 @@ func (r *runner) execute(request executionworkertypes.ExecuteRequest) (*executio
 		testworkflowresolver.AddGlobalTemplateRef(&request.Workflow, testworkflowsv1.TemplateRef{
 			Name: testworkflowresolver.GetDisplayTemplateName(inlinedGlobalTemplateName),
 		})
+		externalize := func(key, value string) (expressions.Expression, error) {
+			return nil, errors.New("not supported")
+		}
 		err = testworkflowresolver.ApplyTemplates(&request.Workflow, map[string]*testworkflowsv1.TestWorkflowTemplate{
 			inlinedGlobalTemplateName: globalTemplate,
-		}, func(key, value string) (expressions.Expression, error) {
-			return nil, errors.New("not supported")
-		})
+		}, externalize)
 		if err != nil {
 			return nil, err
 		}
 		if globalTemplate != nil {
-			request.Execution.GlobalPod = spawnedPodConfig(globalTemplate.Spec.Pod)
+			// Resolve the template's own config defaults, as ApplyTemplates did for the main pod.
+			resolved, err := testworkflowresolver.ApplyWorkflowTemplateConfig(globalTemplate.DeepCopy(), nil, externalize)
+			if err != nil {
+				return nil, errors.Wrap(err, "failed to resolve global template config")
+			}
+			request.Execution.GlobalPod = spawnedPodConfig(resolved.Spec.Pod)
 		}
 	}
 
