@@ -517,6 +517,37 @@ func (r *runner) Execute(request executionworkertypes.ExecuteRequest) (*executio
 	return v.(*executionworkertypes.ExecuteResult), nil
 }
 
+// applyGlobalTemplate merges the agent's global template into the workflow and hands its
+// scheduling and metadata pod config to the services and parallel workers via the execution config.
+func (r *runner) applyGlobalTemplate(request *executionworkertypes.ExecuteRequest) error {
+	if r.getGlobalTemplate == nil {
+		return nil
+	}
+	globalTemplate, err := r.getGlobalTemplate(request.Execution.EnvironmentId)
+	if err != nil {
+		return errors.Wrap(err, "failed to get global template")
+	}
+	testworkflowresolver.AddGlobalTemplateRef(&request.Workflow, testworkflowsv1.TemplateRef{
+		Name: testworkflowresolver.GetDisplayTemplateName(inlinedGlobalTemplateName),
+	})
+	externalize := func(key, value string) (expressions.Expression, error) {
+		return nil, errors.New("not supported")
+	}
+	err = testworkflowresolver.ApplyTemplates(&request.Workflow, map[string]*testworkflowsv1.TestWorkflowTemplate{
+		inlinedGlobalTemplateName: globalTemplate,
+	}, externalize)
+	if err != nil || globalTemplate == nil {
+		return err
+	}
+	// Resolve the template's own config defaults, as ApplyTemplates did for the main pod.
+	resolved, err := testworkflowresolver.ApplyWorkflowTemplateConfig(globalTemplate.DeepCopy(), nil, externalize)
+	if err != nil {
+		return errors.Wrap(err, "failed to resolve global template config")
+	}
+	request.Execution.GlobalPod = spawnedPodConfig(resolved.Spec.Pod)
+	return nil
+}
+
 func (r *runner) execute(request executionworkertypes.ExecuteRequest) (*executionworkertypes.ExecuteResult, error) {
 	if request.Execution.OrganizationSlug == "" {
 		request.Execution.OrganizationSlug = request.Execution.OrganizationId
@@ -524,31 +555,8 @@ func (r *runner) execute(request executionworkertypes.ExecuteRequest) (*executio
 	if request.Execution.EnvironmentSlug == "" {
 		request.Execution.EnvironmentSlug = request.Execution.EnvironmentId
 	}
-	if r.getGlobalTemplate != nil {
-		globalTemplate, err := r.getGlobalTemplate(request.Execution.EnvironmentId)
-		if err != nil {
-			return nil, errors.Wrap(err, "failed to get global template")
-		}
-		testworkflowresolver.AddGlobalTemplateRef(&request.Workflow, testworkflowsv1.TemplateRef{
-			Name: testworkflowresolver.GetDisplayTemplateName(inlinedGlobalTemplateName),
-		})
-		externalize := func(key, value string) (expressions.Expression, error) {
-			return nil, errors.New("not supported")
-		}
-		err = testworkflowresolver.ApplyTemplates(&request.Workflow, map[string]*testworkflowsv1.TestWorkflowTemplate{
-			inlinedGlobalTemplateName: globalTemplate,
-		}, externalize)
-		if err != nil {
-			return nil, err
-		}
-		if globalTemplate != nil {
-			// Resolve the template's own config defaults, as ApplyTemplates did for the main pod.
-			resolved, err := testworkflowresolver.ApplyWorkflowTemplateConfig(globalTemplate.DeepCopy(), nil, externalize)
-			if err != nil {
-				return nil, errors.Wrap(err, "failed to resolve global template config")
-			}
-			request.Execution.GlobalPod = spawnedPodConfig(resolved.Spec.Pod)
-		}
+	if err := r.applyGlobalTemplate(&request); err != nil {
+		return nil, err
 	}
 
 	res, err := r.worker.Execute(context.Background(), request)

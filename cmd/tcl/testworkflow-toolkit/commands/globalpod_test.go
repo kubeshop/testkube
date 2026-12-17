@@ -22,14 +22,18 @@ func globalPod() *testworkflowsv1.PodConfig {
 	}
 }
 
+func newGlobalPodTestExecutor(cfg *testworkflowconfig.InternalConfig) *ServicesExecutor {
+	return &ServicesExecutor{
+		groupRef: "test-group",
+		deps:     ServicesDependencies{Config: cfg, BaseMachine: createTestMachineWithoutEnv(cfg), Namespace: "test-ns"},
+	}
+}
+
 func TestServiceInheritsGlobalTemplatePod(t *testing.T) {
 	cfg := &testworkflowconfig.InternalConfig{
 		Execution: testworkflowconfig.ExecutionConfig{Id: "test-exec", GlobalPod: globalPod()},
 	}
-	executor := &ServicesExecutor{
-		groupRef: "test-group",
-		deps:     ServicesDependencies{Config: cfg, BaseMachine: createTestMachineWithoutEnv(cfg), Namespace: "test-ns"},
-	}
+	executor := newGlobalPodTestExecutor(cfg)
 	shell := "echo ok"
 	svc := testworkflowsv1.ServiceSpec{
 		IndependentServiceSpec: testworkflowsv1.IndependentServiceSpec{
@@ -55,10 +59,7 @@ func TestServiceInheritsGlobalTemplatePod(t *testing.T) {
 
 func TestServiceWithoutGlobalTemplatePodIsUnchanged(t *testing.T) {
 	cfg := &testworkflowconfig.InternalConfig{Execution: testworkflowconfig.ExecutionConfig{Id: "test-exec"}}
-	executor := &ServicesExecutor{
-		groupRef: "test-group",
-		deps:     ServicesDependencies{Config: cfg, BaseMachine: createTestMachineWithoutEnv(cfg), Namespace: "test-ns"},
-	}
+	executor := newGlobalPodTestExecutor(cfg)
 	instance := buildServiceInstance(t, executor, "echo ok")
 	require.NotNil(t, instance.Spec.Pod)
 	assert.Empty(t, instance.Spec.Pod.Annotations)
