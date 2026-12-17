@@ -29,10 +29,10 @@ type QualityGatePageParams struct {
 }
 
 // QualityGateListParams selects one page of the Quality Gates. A non-empty
-// Search keeps the gates whose name or description contains it.
+// TextSearch keeps the gates whose name or description contains it.
 type QualityGateListParams struct {
 	QualityGatePageParams
-	Search string
+	TextSearch string
 }
 
 // QualityGateInput is the body of a Quality Gate create or update. Spec is
@@ -130,7 +130,7 @@ func ListQualityGates(client QualityGateLister) (tool mcp.Tool, handler server.T
 	tool = mcp.NewTool("list_quality_gates",
 		readOnlyTool(),
 		mcp.WithDescription(ListQualityGatesDescription),
-		mcp.WithString("search", mcp.Description(QualityGateSearchDescription)),
+		mcp.WithString("textSearch", mcp.Description(QualityGateSearchDescription)),
 		mcp.WithNumber("page", mcp.Description(PageDescription)),
 		mcp.WithNumber("pageSize", mcp.Description(QualityGatePageSizeDescription)),
 	)
@@ -140,11 +140,11 @@ func ListQualityGates(client QualityGateLister) (tool mcp.Tool, handler server.T
 		if err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
 		}
-		search, err := OptionalParam[string](request, "search")
+		textSearch, err := OptionalParam[string](request, "textSearch")
 		if err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
 		}
-		params := QualityGateListParams{QualityGatePageParams: page, Search: search}
+		params := QualityGateListParams{QualityGatePageParams: page, TextSearch: textSearch}
 		result, err := client.ListQualityGates(ctx, params)
 		if err != nil {
 			return qualityGateError("list Quality Gates", err), nil

@@ -38,7 +38,7 @@ func TestAPIClient_QualityGateEvaluationRecomputeAndHistory(t *testing.T) {
 	assert.Contains(t, gotQuery, "pageSize=10")
 }
 
-func TestAPIClient_ListQualityGatesSendsSearchAsTextSearch(t *testing.T) {
+func TestAPIClient_ListQualityGatesSendsTextSearch(t *testing.T) {
 	var gotQuery url.Values
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotQuery = r.URL.Query()
@@ -49,7 +49,7 @@ func TestAPIClient_ListQualityGatesSendsSearchAsTextSearch(t *testing.T) {
 
 	client := NewAPIClient(&MCPServerConfig{ControlPlaneUrl: server.URL, AccessToken: "tok", OrgId: "org-1", EnvId: "env-1"}, server.Client())
 
-	_, err := client.ListQualityGates(context.Background(), tools.QualityGateListParams{Search: "Release Gate"})
+	_, err := client.ListQualityGates(context.Background(), tools.QualityGateListParams{TextSearch: "Release Gate"})
 	require.NoError(t, err)
 	assert.Equal(t, "Release Gate", gotQuery.Get("textSearch"))
 }
