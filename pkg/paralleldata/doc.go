@@ -19,8 +19,10 @@
 //
 // parallel("<step id>", <index>) returns {index, status, outputs} for a worker of an earlier
 // parallel step. The ref is the step's id, explicit or derived from its name, and
-// ProcessParallel passes it to the toolkit as --id. A step with neither an id nor a name
-// records nothing. The index is required, and an index outside the expected worker count is
+// ProcessParallel passes it to the toolkit in the environment variable StepIdEnv. It is not a
+// flag, because the toolkit image can be pinned to an older version, which would fail every
+// parallel step on an unknown flag. An older toolkit ignores the variable, so only parallel()
+// fails. A step with neither an id nor a name records nothing. The index is required, and an index outside the expected worker count is
 // an error. A worker that never started resolves with no status and no outputs.
 //
 // # Transport

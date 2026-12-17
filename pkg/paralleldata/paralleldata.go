@@ -9,6 +9,9 @@ import (
 	"github.com/kubeshop/testkube/pkg/expressions"
 )
 
+// StepIdEnv is the environment variable that gives the toolkit the id of the parallel step.
+const StepIdEnv = "TK_PARALLEL_ID"
+
 const (
 	// ParallelFn is the expression function reading the data of a parallel worker.
 	ParallelFn = "parallel"

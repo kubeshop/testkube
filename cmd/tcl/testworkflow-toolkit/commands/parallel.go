@@ -73,6 +73,7 @@ func DefaultParallelOptions(cfg *config.ConfigV2) (*ParallelOptions, error) {
 
 	return &ParallelOptions{
 		Storage: storage,
+		StepId:  os.Getenv(paralleldata.StepIdEnv),
 	}, nil
 }
 
@@ -135,7 +136,6 @@ type Update struct {
 
 func NewParallelCmd() *cobra.Command {
 	var base64Encoded bool
-	var stepId string
 
 	cmd := &cobra.Command{
 		Use:   "parallel <spec>",
@@ -148,7 +148,7 @@ func NewParallelCmd() *cobra.Command {
 				toolkitcommon.ExitOnError("loading configuration", err)
 			}
 
-			err = RunParallel(cmd.Context(), args[0], cfg, base64Encoded, stepId)
+			err = RunParallel(cmd.Context(), args[0], cfg, base64Encoded)
 			if err != nil {
 				toolkitcommon.Fail(err)
 			}
@@ -157,7 +157,6 @@ func NewParallelCmd() *cobra.Command {
 	}
 
 	cmd.Flags().BoolVar(&base64Encoded, "base64", false, "spec is base64 encoded")
-	cmd.Flags().StringVar(&stepId, "id", "", "id of the step, which names the workers in parallel()")
 
 	return cmd
 }
@@ -333,12 +332,11 @@ func endSentence(text string) string {
 // The base64Encoded flag indicates the spec was encoded to prevent testworkflow-init
 // from prematurely resolving expressions like {{ matrix.* }} or {{ shard.* }}.
 // Returns nil if all workers succeed, error if any fail or on configuration errors.
-func RunParallel(ctx context.Context, specContent string, cfg *config.ConfigV2, base64Encoded bool, stepId string) error {
+func RunParallel(ctx context.Context, specContent string, cfg *config.ConfigV2, base64Encoded bool) error {
 	opts, err := DefaultParallelOptions(cfg)
 	if err != nil {
 		return err
 	}
-	opts.StepId = stepId
 	return RunParallelWithOptions(ctx, specContent, cfg, base64Encoded, opts)
 }
 

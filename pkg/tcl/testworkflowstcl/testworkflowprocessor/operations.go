@@ -20,6 +20,7 @@ import (
 	testworkflowsv1 "github.com/kubeshop/testkube/api/testworkflows/v1"
 	"github.com/kubeshop/testkube/internal/common"
 	"github.com/kubeshop/testkube/pkg/expressions"
+	"github.com/kubeshop/testkube/pkg/paralleldata"
 	"github.com/kubeshop/testkube/pkg/tcl/expressionstcl"
 	"github.com/kubeshop/testkube/pkg/tcl/testworkflowstcl/agentoutputs"
 	"github.com/kubeshop/testkube/pkg/tcl/testworkflowstcl/agentsettings"
@@ -320,12 +321,13 @@ func ProcessParallel(_ testworkflowprocessor.InternalProcessor, layer testworkfl
 	if err != nil {
 		return nil, errors.Wrap(err, "parallel: encoding error")
 	}
-	args := []string{base64Flag, encoded}
-	// The step id names the workers in parallel(), so the later steps can read what they published
+	stage.Container().SetArgs(base64Flag, encoded)
+
+	// The step id names the workers in parallel(), so the later steps can read what they published.
+	// It is not a flag, because an older toolkit image fails on a flag it does not know.
 	if step.Id != "" {
-		args = append(args, "--id", step.Id)
+		stage.Container().AppendEnv(corev1.EnvVar{Name: paralleldata.StepIdEnv, Value: step.Id})
 	}
-	stage.Container().SetArgs(args...)
 
 	return stage, nil
 }
