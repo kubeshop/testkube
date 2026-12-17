@@ -38,3 +38,27 @@ func GlobalTemplateSourced(client testworkflowtemplateclient.TestWorkflowTemplat
 		return testworkflows.MapTemplateAPIToKube(tpl), nil
 	}
 }
+
+// spawnedPodConfig keeps the part of the global template pod config that services and
+// parallel workers inherit: where the pod may run and how it is tagged. Identity, security
+// and lifetime settings (service account, securityContext, deadlines, nodeName...) stay
+// with the main pod, because a service image may not run under them.
+// Expressions in these fields are not resolved against the template's config.
+func spawnedPodConfig(pod *testworkflowsv1.PodConfig) *testworkflowsv1.PodConfig {
+	if pod == nil {
+		return nil
+	}
+	out := &testworkflowsv1.PodConfig{
+		Labels:           pod.Labels,
+		Annotations:      pod.Annotations,
+		NodeSelector:     pod.NodeSelector,
+		Tolerations:      pod.Tolerations,
+		Affinity:         pod.Affinity,
+		ImagePullSecrets: pod.ImagePullSecrets,
+	}
+	if len(out.Labels) == 0 && len(out.Annotations) == 0 && len(out.NodeSelector) == 0 &&
+		len(out.Tolerations) == 0 && out.Affinity == nil && len(out.ImagePullSecrets) == 0 {
+		return nil
+	}
+	return out.DeepCopy()
+}

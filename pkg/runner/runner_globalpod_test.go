@@ -57,3 +57,24 @@ func TestExecute_NoGlobalTemplateConfiguredLeavesGlobalPodEmpty(t *testing.T) {
 	_, _ = r.execute(executionworkertypes.ExecuteRequest{})
 	assert.Nil(t, got.Execution.GlobalPod)
 }
+
+func TestSpawnedPodConfig_KeepsOnlySchedulingAndMetadata(t *testing.T) {
+	deadline := int64(60)
+	pod := &testworkflowsv1.PodConfig{
+		ServiceAccountName:    "main-sa",
+		ActiveDeadlineSeconds: &deadline,
+		NodeName:              "node-1",
+		Annotations:           map[string]string{"a": "b"},
+		NodeSelector:          map[string]string{"pool": "x"},
+	}
+	got := spawnedPodConfig(pod)
+	require.NotNil(t, got)
+	assert.Equal(t, map[string]string{"a": "b"}, got.Annotations)
+	assert.Equal(t, map[string]string{"pool": "x"}, got.NodeSelector)
+	assert.Empty(t, got.ServiceAccountName)
+	assert.Nil(t, got.ActiveDeadlineSeconds)
+	assert.Empty(t, got.NodeName)
+
+	assert.Nil(t, spawnedPodConfig(&testworkflowsv1.PodConfig{ServiceAccountName: "only-sa"}))
+	assert.Nil(t, spawnedPodConfig(nil))
+}

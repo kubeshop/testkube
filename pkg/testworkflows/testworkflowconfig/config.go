@@ -37,9 +37,11 @@ type ExecutionConfig struct {
 	ParentIds        string                   `json:"p,omitempty"`
 	PvcNames         map[string]string        `json:"c,omitempty"`
 	GlobalEnv        []testworkflowsv1.EnvVar `json:"G,omitempty"`
-	// GlobalPod is the pod config of the agent's global template. Services and parallel
-	// workers build their own pods, so the toolkit merges it under their pod config.
-	GlobalPod        *testworkflowsv1.PodConfig           `json:"P,omitempty"`
+	// GlobalPod carries the scheduling and metadata part of the agent's global template pod
+	// config. Services and parallel workers build their own pods, so the toolkit merges it
+	// under their pod config. The key has no case-insensitive twin on purpose: older
+	// binaries would otherwise decode it into another field and fail.
+	GlobalPod        *testworkflowsv1.PodConfig           `json:"gp,omitempty"`
 	SecretMountPaths map[string][]string                  `json:"S,omitempty"`
 	RunningContext   *testkube.TestWorkflowRunningContext `json:"R,omitempty"`
 	Lineage          *LineageConfig                       `json:"L,omitempty"`
