@@ -540,6 +540,9 @@ func (r *runner) execute(request executionworkertypes.ExecuteRequest) (*executio
 		if err != nil {
 			return nil, err
 		}
+		if globalTemplate != nil && globalTemplate.Spec.Pod != nil {
+			request.Execution.GlobalPod = globalTemplate.Spec.Pod.DeepCopy()
+		}
 	}
 
 	res, err := r.worker.Execute(context.Background(), request)

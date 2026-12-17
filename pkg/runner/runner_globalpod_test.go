@@ -1,0 +1,59 @@
+package runner
+
+import (
+	stderrors "errors"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"go.uber.org/mock/gomock"
+
+	testworkflowsv1 "github.com/kubeshop/testkube/api/testworkflows/v1"
+	"github.com/kubeshop/testkube/pkg/testworkflows/executionworker/executionworkertypes"
+)
+
+// Services and parallel workers build their own pods in the toolkit, so the runner
+// hands them the global template's pod config through the execution config.
+func TestExecute_PassesGlobalTemplatePodToExecution(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	tpl := &testworkflowsv1.TestWorkflowTemplate{Spec: testworkflowsv1.TestWorkflowTemplateSpec{
+		TestWorkflowSpecBase: testworkflowsv1.TestWorkflowSpecBase{
+			Pod: &testworkflowsv1.PodConfig{Annotations: map[string]string{"cluster-autoscaler.kubernetes.io/safe-to-evict": "false"}},
+		},
+	}}
+
+	var got executionworkertypes.ExecuteRequest
+	worker := executionworkertypes.NewMockWorker(ctrl)
+	worker.EXPECT().Execute(gomock.Any(), gomock.Any()).
+		DoAndReturn(func(_ any, req executionworkertypes.ExecuteRequest) (*executionworkertypes.ExecuteResult, error) {
+			got = req
+			return nil, stderrors.New("stop here")
+		})
+
+	r := &runner{worker: worker, getGlobalTemplate: func(string) (*testworkflowsv1.TestWorkflowTemplate, error) { return tpl, nil }}
+	_, err := r.execute(executionworkertypes.ExecuteRequest{})
+	require.Error(t, err)
+
+	require.NotNil(t, got.Execution.GlobalPod)
+	assert.Equal(t, "false", got.Execution.GlobalPod.Annotations["cluster-autoscaler.kubernetes.io/safe-to-evict"])
+	assert.Equal(t, "false", got.Workflow.Spec.Pod.Annotations["cluster-autoscaler.kubernetes.io/safe-to-evict"], "main pod still gets it via the template")
+}
+
+func TestExecute_NoGlobalTemplateConfiguredLeavesGlobalPodEmpty(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	var got executionworkertypes.ExecuteRequest
+	worker := executionworkertypes.NewMockWorker(ctrl)
+	worker.EXPECT().Execute(gomock.Any(), gomock.Any()).
+		DoAndReturn(func(_ any, req executionworkertypes.ExecuteRequest) (*executionworkertypes.ExecuteResult, error) {
+			got = req
+			return nil, stderrors.New("stop here")
+		})
+
+	r := &runner{worker: worker}
+	_, _ = r.execute(executionworkertypes.ExecuteRequest{})
+	assert.Nil(t, got.Execution.GlobalPod)
+}

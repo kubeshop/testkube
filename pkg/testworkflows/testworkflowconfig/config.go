@@ -22,21 +22,24 @@ type InternalConfig struct {
 }
 
 type ExecutionConfig struct {
-	Id               string                               `json:"i,omitempty"`
-	GroupId          string                               `json:"g,omitempty"`
-	Name             string                               `json:"n,omitempty"`
-	Number           int32                                `json:"N,omitempty"`
-	ScheduledAt      time.Time                            `json:"s,omitempty"`
-	DisableWebhooks  bool                                 `json:"D,omitempty"`
-	Tags             map[string]string                    `json:"t,omitempty"`
-	Debug            bool                                 `json:"d,omitempty"`
-	OrganizationId   string                               `json:"o,omitempty"`
-	OrganizationSlug string                               `json:"O,omitempty"`
-	EnvironmentId    string                               `json:"e,omitempty"`
-	EnvironmentSlug  string                               `json:"E,omitempty"`
-	ParentIds        string                               `json:"p,omitempty"`
-	PvcNames         map[string]string                    `json:"c,omitempty"`
-	GlobalEnv        []testworkflowsv1.EnvVar             `json:"G,omitempty"`
+	Id               string                   `json:"i,omitempty"`
+	GroupId          string                   `json:"g,omitempty"`
+	Name             string                   `json:"n,omitempty"`
+	Number           int32                    `json:"N,omitempty"`
+	ScheduledAt      time.Time                `json:"s,omitempty"`
+	DisableWebhooks  bool                     `json:"D,omitempty"`
+	Tags             map[string]string        `json:"t,omitempty"`
+	Debug            bool                     `json:"d,omitempty"`
+	OrganizationId   string                   `json:"o,omitempty"`
+	OrganizationSlug string                   `json:"O,omitempty"`
+	EnvironmentId    string                   `json:"e,omitempty"`
+	EnvironmentSlug  string                   `json:"E,omitempty"`
+	ParentIds        string                   `json:"p,omitempty"`
+	PvcNames         map[string]string        `json:"c,omitempty"`
+	GlobalEnv        []testworkflowsv1.EnvVar `json:"G,omitempty"`
+	// GlobalPod is the pod config of the agent's global template. Services and parallel
+	// workers build their own pods, so the toolkit merges it under their pod config.
+	GlobalPod        *testworkflowsv1.PodConfig           `json:"P,omitempty"`
 	SecretMountPaths map[string][]string                  `json:"S,omitempty"`
 	RunningContext   *testkube.TestWorkflowRunningContext `json:"R,omitempty"`
 	Lineage          *LineageConfig                       `json:"L,omitempty"`
