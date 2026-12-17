@@ -10,6 +10,15 @@
 // without signing in until it expires (15 minutes on MinIO, 30 on GCS), so the Control Plane
 // checks access before signing, as it does for read_artifact.
 //
+// # Execution definition tools
+//
+// Every execution record keeps the Test Workflow definition it ran with (workflow) and the one
+// after template expansion and variable substitution (resolvedWorkflow). get_execution_info drops
+// both to stay small. get_execution_workflow returns one of them as YAML, and
+// compare_execution_workflows returns a unified diff of the same YAML for two executions. Both
+// read the record through ExecutionInfoGetter, so they need no client method of their own. The
+// YAML leaves out the status and timestamps of the snapshot, which change on every run.
+//
 // # Insights board tools
 //
 // The board tools (boards.go) take their rules from the boards package and add how a board

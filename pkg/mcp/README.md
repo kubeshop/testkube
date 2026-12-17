@@ -46,7 +46,7 @@ This flexibility allows the same MCP tools to work in different deployment scena
 
 ### Available Tools
 
-The MCP server exposes up to 55 tools organized into the categories below. The two
+The MCP server exposes up to 57 tools organized into the categories below. The two
 Query tools register conditionally: with the default `APIClient`, they are added only
 when the control plane advertises the required endpoints (unless `SkipEndpointChecks`
 is set); other client implementations register them unconditionally. The Insight
@@ -85,12 +85,14 @@ but return an error when called.
 - `get_workflow_schema` - Get the YAML schema for TestWorkflow definitions
 - `get_execution_schema` - Get the YAML schema for TestWorkflowExecution data
 
-#### Execution Tools (9 tools)
+#### Execution Tools (11 tools)
 
 - `fetch_execution_logs` - Fetch logs for specific execution
 - `list_executions` - List executions with optional workflow name and filtering
 - `lookup_execution_id` - Look up execution ID by execution name
 - `get_execution_info` - Get detailed execution information
+- `get_execution_workflow` - Get the Test Workflow definition an execution ran with, as YAML (as written, or resolved)
+- `compare_execution_workflows` - Diff the Test Workflow definitions two executions ran with
 - `get_workflow_execution_metrics` - Fetch metrics for specific execution
 - `get_workflow_resource_history` - Analyze resource consumption (CPU, memory, disk, network) across recent executions of a workflow
 - `wait_for_executions` - Poll multiple executions until completion (5s interval)

@@ -42,6 +42,8 @@ var expectedToolHints = map[string][4]bool{
 	"list_executions":                      readHints,
 	"lookup_execution_id":                  readHints,
 	"get_execution_info":                   readHints,
+	"get_execution_workflow":               readHints,
+	"compare_execution_workflows":          readHints,
 	"get_workflow_execution_metrics":       readHints,
 	"get_workflow_resource_history":        readHints,
 	"wait_for_executions":                  readHints,
