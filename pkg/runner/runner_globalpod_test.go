@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
+	corev1 "k8s.io/api/core/v1"
 
 	testworkflowsv1 "github.com/kubeshop/testkube/api/testworkflows/v1"
 	"github.com/kubeshop/testkube/pkg/testworkflows/executionworker/executionworkertypes"
@@ -77,4 +78,17 @@ func TestSpawnedPodConfig_KeepsOnlySchedulingAndMetadata(t *testing.T) {
 
 	assert.Nil(t, spawnedPodConfig(&testworkflowsv1.PodConfig{ServiceAccountName: "only-sa"}))
 	assert.Nil(t, spawnedPodConfig(nil))
+}
+
+func TestSpawnedPodConfig_KeepsOnlyNodeAffinity(t *testing.T) {
+	got := spawnedPodConfig(&testworkflowsv1.PodConfig{Affinity: &corev1.Affinity{
+		NodeAffinity:    &corev1.NodeAffinity{},
+		PodAntiAffinity: &corev1.PodAntiAffinity{},
+	}})
+	require.NotNil(t, got)
+	require.NotNil(t, got.Affinity)
+	assert.NotNil(t, got.Affinity.NodeAffinity)
+	assert.Nil(t, got.Affinity.PodAntiAffinity)
+
+	assert.Nil(t, spawnedPodConfig(&testworkflowsv1.PodConfig{Affinity: &corev1.Affinity{PodAffinity: &corev1.PodAffinity{}}}))
 }
