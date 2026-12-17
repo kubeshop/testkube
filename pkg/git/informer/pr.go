@@ -214,115 +214,160 @@ func (i *Informer) checkPullRequests(ctx context.Context, key string, trigger te
 		return matchResult{}, fmt.Errorf("failed to fetch %s pull requests: %w", kind, err)
 	}
 
-	prConfig := gitConfig.PullRequest
-
-	paths := matchers.NormalizePaths(gitConfig.Paths)
-	pathsIgnore := matchers.NormalizePaths(gitConfig.PathsIgnore)
-
 	// On the first reconcile pass for a trigger all currently-visible PRs are
 	// recorded as baselines without firing.  Once the sentinel is set, a PR
 	// that has never been seen before is treated as "opened".
 	initKey := prInitKey(key, kind)
-	prInitialized := i.commits[initKey] != ""
+	check := prCheck{
+		key:         key,
+		trigger:     trigger,
+		provider:    provider,
+		config:      gitConfig.PullRequest,
+		paths:       matchers.NormalizePaths(gitConfig.Paths),
+		pathsIgnore: matchers.NormalizePaths(gitConfig.PathsIgnore),
+		initialized: i.commits[initKey] != "",
+	}
 
 	for _, pr := range prs {
-		// GitLab populates the head commit asynchronously, so a freshly created
-		// merge request can be visible before its SHA exists. Skip it without
-		// recording a baseline so the next pass reports a real "opened" event
-		// instead of firing now with empty commit metadata.
-		if pr.HeadSHA == "" {
-			log.DefaultLogger.Debugf("git informer: skipping pull request #%d for trigger %s/%s: head commit not available yet",
-				pr.Number, trigger.Namespace, trigger.Name)
-			continue
+		if action, fire := i.evaluatePullRequest(ctx, check, pr); fire {
+			return matchResult{changed: true, metadata: prMetadata(provider, pr, action)}, nil
 		}
-
-		// Apply base branch filters before state tracking.
-		if !prMatchesBaseBranch(pr.BaseRef, prConfig) {
-			continue
-		}
-
-		prKey := prCacheKey(key, kind, pr.Number)
-		prev, hasPrev := i.commits[prKey]
-		currentState := pr.HeadSHA + ":" + pr.State
-
-		if !hasPrev {
-			if !prInitialized {
-				// Initial baseline pass: record the current state without firing.
-				i.commits[prKey] = currentState
-				log.DefaultLogger.Infof("git informer: initializing PR baseline for trigger %s/%s PR #%d",
-					trigger.Namespace, trigger.Name, pr.Number)
-				continue
-			}
-			// Trigger is initialized: a PR that has never been seen is "opened".
-		} else if prev == currentState {
-			continue // No change
-		}
-
-		// Determine action.
-		var action string
-		if !hasPrev {
-			action = prActionOpened
-		} else {
-			action = matchers.DeterminePRAction(prev, currentState, pr.HeadSHA)
-		}
-
-		// Apply type filter. Advance baseline so the same state is not re-evaluated
-		// on the next reconcile regardless of whether the action matches.
-		if !prMatchesTypes(action, prConfig) {
-			i.commits[prKey] = currentState
-			continue
-		}
-
-		// Apply path filters if configured.
-		if len(paths) > 0 || len(pathsIgnore) > 0 {
-			changedFiles, truncated, fileErr := provider.changedFiles(ctx, pr.Number)
-			if fileErr != nil {
-				// Transient error: do NOT advance the baseline so the event can be
-				// retried on the next reconcile.
-				log.DefaultLogger.Warnf("git informer: failed to fetch PR #%d files: %v", pr.Number, fileErr)
-				continue
-			}
-			if !matchers.PRPathsMatch(changedFiles, paths, pathsIgnore) {
-				if !truncated {
-					// Paths do not match; advance baseline to skip this state on the next pass.
-					i.commits[prKey] = currentState
-					continue
-				}
-				// The provider capped the file list, so a matching path may sit in
-				// the part that was never fetched. Advancing the baseline here would
-				// drop this event permanently, so fire instead: a superfluous run is
-				// recoverable, a silently skipped trigger is not.
-				log.DefaultLogger.Warnf(
-					"git informer: PR #%d for trigger %s/%s has a truncated changed-file list and no match among the files fetched; firing anyway because a match cannot be ruled out",
-					pr.Number, trigger.Namespace, trigger.Name)
-			}
-		}
-
-		// All filters passed: advance baseline and fire event.
-		i.commits[prKey] = currentState
-
-		meta := map[string]string{
-			GitMetaKeyCommit:    pr.HeadSHA,
-			GitMetaKeyRef:       provider.headRef(pr.Number),
-			GitMetaKeyBranch:    pr.HeadRef,
-			GitMetaKeyPRNumber:  strconv.Itoa(pr.Number),
-			GitMetaKeyPRAction:  action,
-			GitMetaKeyPRBaseRef: pr.BaseRef,
-			GitMetaKeyPRHeadRef: pr.HeadRef,
-			GitMetaKeyPRHeadSHA: pr.HeadSHA,
-			GitMetaKeyPRURL:     pr.URL,
-			GitMetaKeyPRTitle:   pr.Title,
-			GitMetaKeyPRAuthor:  pr.Author,
-		}
-		return matchResult{changed: true, metadata: meta}, nil
 	}
 
 	// Mark the trigger as initialized after completing the first baseline pass.
-	if !prInitialized {
+	if !check.initialized {
 		i.commits[initKey] = "1"
 	}
 
 	return matchResult{}, nil
+}
+
+// prCheck holds what stays constant while one trigger's pull requests are examined
+// in a single reconcile pass.
+type prCheck struct {
+	key         string
+	trigger     testkube.TestTrigger
+	provider    prProvider
+	config      *testkube.TestTriggerContentGitPullRequest
+	paths       []string
+	pathsIgnore []string
+	// initialized reports that the trigger completed its initial baseline pass.
+	initialized bool
+}
+
+// evaluatePullRequest decides whether a pull request fires the trigger, and with
+// which action. It advances the baseline once the current state is fully evaluated,
+// and leaves it alone when that state has to be looked at again on the next pass.
+func (i *Informer) evaluatePullRequest(ctx context.Context, check prCheck, pr pullRequest) (action string, fire bool) {
+	// GitLab populates the head commit asynchronously, so a freshly created
+	// merge request can be visible before its SHA exists. Skip it without
+	// recording a baseline so the next pass reports a real "opened" event
+	// instead of firing now with empty commit metadata.
+	if pr.HeadSHA == "" {
+		log.DefaultLogger.Debugf("git informer: skipping pull request #%d for trigger %s/%s: head commit not available yet",
+			pr.Number, check.trigger.Namespace, check.trigger.Name)
+		return "", false
+	}
+
+	// Apply base branch filters before state tracking.
+	if !prMatchesBaseBranch(pr.BaseRef, check.config) {
+		return "", false
+	}
+
+	prKey := prCacheKey(check.key, check.provider.kind(), pr.Number)
+	currentState := pr.HeadSHA + ":" + pr.State
+
+	action, changed := i.detectPRAction(check, pr, prKey, currentState)
+	if !changed {
+		return "", false
+	}
+
+	// Apply type filter. Advance baseline so the same state is not re-evaluated
+	// on the next reconcile regardless of whether the action matches.
+	if !prMatchesTypes(action, check.config) {
+		i.commits[prKey] = currentState
+		return "", false
+	}
+
+	matched, err := check.matchesPaths(ctx, pr)
+	if err != nil {
+		// Transient error: do NOT advance the baseline so the event can be
+		// retried on the next reconcile.
+		log.DefaultLogger.Warnf("git informer: failed to fetch PR #%d files: %v", pr.Number, err)
+		return "", false
+	}
+
+	// Fully evaluated: advance the baseline whether or not the paths match.
+	i.commits[prKey] = currentState
+	return action, matched
+}
+
+// detectPRAction compares a pull request with its baseline and returns the action
+// that happened since. changed is false when the state is the same, and on the
+// initial pass, which records the baseline without firing.
+func (i *Informer) detectPRAction(check prCheck, pr pullRequest, prKey, currentState string) (action string, changed bool) {
+	prev, hasPrev := i.commits[prKey]
+	if hasPrev {
+		if prev == currentState {
+			return "", false
+		}
+		return matchers.DeterminePRAction(prev, currentState, pr.HeadSHA), true
+	}
+
+	if !check.initialized {
+		i.commits[prKey] = currentState
+		log.DefaultLogger.Infof("git informer: initializing PR baseline for trigger %s/%s PR #%d",
+			check.trigger.Namespace, check.trigger.Name, pr.Number)
+		return "", false
+	}
+
+	// Trigger is initialized: a PR that has never been seen is "opened".
+	return prActionOpened, true
+}
+
+// matchesPaths applies the trigger's path filters to the files a pull request
+// changes. The files are fetched only when a path filter is configured.
+func (c prCheck) matchesPaths(ctx context.Context, pr pullRequest) (bool, error) {
+	if len(c.paths) == 0 && len(c.pathsIgnore) == 0 {
+		return true, nil
+	}
+
+	changedFiles, truncated, err := c.provider.changedFiles(ctx, pr.Number)
+	if err != nil {
+		return false, err
+	}
+	if matchers.PRPathsMatch(changedFiles, c.paths, c.pathsIgnore) {
+		return true, nil
+	}
+	if !truncated {
+		return false, nil
+	}
+
+	// The provider capped the file list, so a matching path may sit in the part
+	// that was never fetched. Reporting no match would advance the baseline and
+	// drop this event permanently, so fire instead: a superfluous run is
+	// recoverable, a silently skipped trigger is not.
+	log.DefaultLogger.Warnf(
+		"git informer: PR #%d for trigger %s/%s has a truncated changed-file list and no match among the files fetched; firing anyway because a match cannot be ruled out",
+		pr.Number, c.trigger.Namespace, c.trigger.Name)
+	return true, nil
+}
+
+// prMetadata builds the event metadata for a pull request that fires a trigger.
+func prMetadata(provider prProvider, pr pullRequest, action string) map[string]string {
+	return map[string]string{
+		GitMetaKeyCommit:    pr.HeadSHA,
+		GitMetaKeyRef:       provider.headRef(pr.Number),
+		GitMetaKeyBranch:    pr.HeadRef,
+		GitMetaKeyPRNumber:  strconv.Itoa(pr.Number),
+		GitMetaKeyPRAction:  action,
+		GitMetaKeyPRBaseRef: pr.BaseRef,
+		GitMetaKeyPRHeadRef: pr.HeadRef,
+		GitMetaKeyPRHeadSHA: pr.HeadSHA,
+		GitMetaKeyPRURL:     pr.URL,
+		GitMetaKeyPRTitle:   pr.Title,
+		GitMetaKeyPRAuthor:  pr.Author,
+	}
 }
 
 // resolvePRToken resolves the API token used to poll the provider. The GitHub App
