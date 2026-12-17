@@ -101,8 +101,8 @@ func (p *gitlabProvider) fetchPRPage(ctx context.Context, page int) ([]pullReque
 	endpoint := fmt.Sprintf("%s/projects/%s/merge_requests?state=all&order_by=updated_at&sort=desc&scope=all&page=%d&per_page=%d",
 		p.apiBase, gitlabEscapeProjectPath(p.projectPath), page, gitlabMRListPageSize)
 
-	var mrs []gitlabMR
-	if err := prAPIGet(ctx, "GitLab", endpoint, p.token, gitlabAcceptJSON, &mrs); err != nil {
+	mrs, err := prAPIGetPage[gitlabMR](ctx, "GitLab", endpoint, p.token, gitlabAcceptJSON, gitlabMRListPageSize)
+	if err != nil {
 		return nil, p.describeError(err)
 	}
 
@@ -147,8 +147,8 @@ func (p *gitlabProvider) changedFiles(ctx context.Context, iid int) ([]string, b
 		endpoint := fmt.Sprintf("%s/projects/%s/merge_requests/%d/diffs?page=%d&per_page=%d",
 			p.apiBase, gitlabEscapeProjectPath(p.projectPath), iid, page, gitlabMRDiffPageSize)
 
-		var diffs []gitlabMRDiff
-		if err := prAPIGet(ctx, "GitLab", endpoint, p.token, gitlabAcceptJSON, &diffs); err != nil {
+		diffs, err := prAPIGetPage[gitlabMRDiff](ctx, "GitLab", endpoint, p.token, gitlabAcceptJSON, gitlabMRDiffPageSize)
+		if err != nil {
 			return nil, false, p.describeError(err)
 		}
 

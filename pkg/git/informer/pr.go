@@ -3,6 +3,7 @@ package informer
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -91,6 +92,11 @@ const (
 	// prListLookbackIntervals keeps the lookback comfortably wider than the poll
 	// interval, so an unusually long interval cannot outrun the window.
 	prListLookbackIntervals = 20
+
+	// prMaxResponseBytes bounds one page of a provider response after decompression.
+	// Real pages stay below it: the largest are GitLab diff pages, with 30 files of at
+	// most 500 KB of patch each.
+	prMaxResponseBytes = 16 << 20
 )
 
 // prListCutoff returns the oldest update time pagination should reach back to.
@@ -165,14 +171,18 @@ func sanitizeTokenURI(uri string) string {
 	return u.String()
 }
 
-// prAPIGet issues an authenticated GET against a provider REST API and decodes the
-// JSON response into out. Both supported providers accept OAuth-style bearer
+// prAPIGetPage issues an authenticated GET against a provider REST API and decodes
+// the JSON array it returns. Both supported providers accept OAuth-style bearer
 // tokens, so a single auth scheme covers GitHub tokens as well as GitLab
 // personal, project and group access tokens.
-func prAPIGet(ctx context.Context, label, endpoint, token, accept string, out any) error {
+//
+// The host is chosen by the trigger author, so the response is untrusted: a page
+// larger than prMaxResponseBytes, or with more than the requested pageSize entries,
+// is an error.
+func prAPIGetPage[T any](ctx context.Context, label, endpoint, token, accept string, pageSize int) ([]T, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if accept != "" {
 		req.Header.Set("Accept", accept)
@@ -183,16 +193,61 @@ func prAPIGet(ctx context.Context, label, endpoint, token, accept string, out an
 
 	resp, err := prHTTPClient.Do(req)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
-		return fmt.Errorf("%s API returned %d: %s", label, resp.StatusCode, strings.TrimSpace(string(body)))
+		return nil, fmt.Errorf("%s API returned %d: %s", label, resp.StatusCode, strings.TrimSpace(string(body)))
 	}
 
-	return json.NewDecoder(resp.Body).Decode(out)
+	entries, err := decodePRPage[T](http.MaxBytesReader(nil, resp.Body, prMaxResponseBytes), pageSize)
+	var tooLarge *http.MaxBytesError
+	if errors.As(err, &tooLarge) {
+		return nil, fmt.Errorf("%s API response is larger than the %d byte limit", label, tooLarge.Limit)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("failed to decode %s API response: %w", label, err)
+	}
+	return entries, nil
+}
+
+// decodePRPage decodes a JSON array of at most maxEntries entries. It decodes one
+// entry at a time because a byte limit alone does not bound memory: an array of "{}"
+// is tiny on the wire and many times larger once decoded.
+func decodePRPage[T any](r io.Reader, maxEntries int) ([]T, error) {
+	decoder := json.NewDecoder(r)
+
+	start, err := decoder.Token()
+	if err != nil {
+		return nil, err
+	}
+	if start == nil { // JSON null
+		return nil, nil
+	}
+	if start != json.Delim('[') {
+		return nil, fmt.Errorf("expected a JSON array, got %v", start)
+	}
+
+	var entries []T
+	for decoder.More() {
+		if len(entries) == maxEntries {
+			return nil, fmt.Errorf("page has more than the %d entries requested", maxEntries)
+		}
+		var entry T
+		if err := decoder.Decode(&entry); err != nil {
+			return nil, err
+		}
+		entries = append(entries, entry)
+	}
+
+	// More also returns false on a read error or a cut-off body, which reading the
+	// closing bracket reports.
+	if _, err := decoder.Token(); err != nil {
+		return nil, err
+	}
+	return entries, nil
 }
 
 // checkPullRequests polls the configured provider for pull requests matching the

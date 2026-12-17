@@ -33,4 +33,12 @@
 // hosts, and the informer logs a warning when it starts with that wildcard. An operator
 // restricts the list to their own hosts in production. A single "*" entry allows any host.
 // An entry with a leading dot matches that domain and its subdomains.
+//
+// # Response limits
+//
+// An allowed host is still untrusted. Each page of a provider response is limited to
+// prMaxResponseBytes after decompression and to the number of entries requested. A page
+// over either limit is an error: in the pull request list it fails the poll for that
+// trigger, in a changed-file list it skips that pull request. The affected baselines are
+// not advanced, so the next pass retries.
 package informer

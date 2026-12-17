@@ -95,8 +95,8 @@ func (p *githubProvider) fetchPRPage(ctx context.Context, page int) ([]pullReque
 	endpoint := fmt.Sprintf("%s/repos/%s/%s/pulls?state=all&sort=updated&direction=desc&page=%d&per_page=%d",
 		p.apiBase, p.owner, p.repo, page, githubPRListPageSize)
 
-	var githubPRs []githubPR
-	if err := prAPIGet(ctx, "GitHub", endpoint, p.token, githubAcceptJSON, &githubPRs); err != nil {
+	githubPRs, err := prAPIGetPage[githubPR](ctx, "GitHub", endpoint, p.token, githubAcceptJSON, githubPRListPageSize)
+	if err != nil {
 		return nil, err
 	}
 
@@ -128,8 +128,8 @@ func (p *githubProvider) changedFiles(ctx context.Context, number int) ([]string
 	endpoint := fmt.Sprintf("%s/repos/%s/%s/pulls/%d/files?per_page=%d",
 		p.apiBase, p.owner, p.repo, number, githubPRFilesPageSize)
 
-	var files []githubPRFile
-	if err := prAPIGet(ctx, "GitHub", endpoint, p.token, githubAcceptJSON, &files); err != nil {
+	files, err := prAPIGetPage[githubPRFile](ctx, "GitHub", endpoint, p.token, githubAcceptJSON, githubPRFilesPageSize)
+	if err != nil {
 		return nil, false, err
 	}
 
