@@ -154,27 +154,36 @@ func (e *Enqueuer) Execute(ctx context.Context, req *cloud.ScheduleRequest) ([]t
 	return executions, nil
 }
 
+type resolvedExecution struct {
+	execution *cloud.ScheduleExecution
+	workflow  *testkube.TestWorkflow
+}
+
 // resolveExecutionLabelSelectors resolve the exact workflows which will get executed.
 //
 // ScheduleExecution has a `selector` which determines __what__ to execute (i.e. which workflows).
 // You can either select workflow execution by `name` or `labels`.
 // The resolving does the following transforms _one_ scheduled execution with `labels` selector into _many_ scheduled execution with `name` selectors.
-func (e *Enqueuer) resolveExecutionLabelSelectors(ctx context.Context, executions []*cloud.ScheduleExecution) ([]*cloud.ScheduleExecution, error) {
-	var result []*cloud.ScheduleExecution
+func (e *Enqueuer) resolveExecutionLabelSelectors(ctx context.Context, executions []*cloud.ScheduleExecution) ([]resolvedExecution, error) {
+	var result []resolvedExecution
 
 	for _, execution := range executions {
 		list, err := e.fetchWorkflow(ctx, execution.Selector)
 		if err != nil {
 			return nil, err
 		}
-		for _, w := range list {
-			result = append(result, &cloud.ScheduleExecution{
-				Selector:      &cloud.ScheduleResourceSelector{Name: w.Name},
-				Targets:       execution.Targets,
-				Config:        execution.Config,
-				Runtime:       execution.Runtime,
-				ExecutionName: execution.ExecutionName, // TODO: what to do when execution name is configured, but multiple requested?
-				Tags:          execution.Tags,
+		for i := range list {
+			w := &list[i]
+			result = append(result, resolvedExecution{
+				execution: &cloud.ScheduleExecution{
+					Selector:      &cloud.ScheduleResourceSelector{Name: w.Name},
+					Targets:       execution.Targets,
+					Config:        execution.Config,
+					Runtime:       execution.Runtime,
+					ExecutionName: execution.ExecutionName, // TODO: what to do when execution name is configured, but multiple requested?
+					Tags:          execution.Tags,
+				},
+				workflow: w,
 			})
 		}
 	}
@@ -196,7 +205,7 @@ func (e *Enqueuer) fetchWorkflow(ctx context.Context, selector *cloud.ScheduleRe
 // prepareExecutions scaffolds the execution with its targets, workflow, inject & apply config, apply templates etc.
 // It does not yet populate the execution sequence number or derived execution name.
 // This allows queue limits and policies to drop the prepared execution without sequence number gaps.
-func (e *Enqueuer) prepareExecutions(ctx context.Context, req *cloud.ScheduleRequest, executions []*cloud.ScheduleExecution) ([]*testworkflowexecutor.IntermediateExecution, error) {
+func (e *Enqueuer) prepareExecutions(ctx context.Context, req *cloud.ScheduleRequest, executions []resolvedExecution) ([]*testworkflowexecutor.IntermediateExecution, error) {
 	result := make([]*testworkflowexecutor.IntermediateExecution, 0, len(executions))
 
 	now := time.Now().UTC()
@@ -252,11 +261,8 @@ func (e *Enqueuer) prepareExecutions(ctx context.Context, req *cloud.ScheduleReq
 		}
 	}
 
-	for _, exec := range executions {
-		var workflow *testkube.TestWorkflow
-		if !hasResolvedWorkflow {
-			workflow, _ = e.workflowRepository.Get(ctx, common.StandaloneEnvironment, exec.Selector.Name)
-		}
+	for _, item := range executions {
+		exec := item.execution
 
 		// Note: Standalone does not support targeting so override to empty targets
 		originalTarget := testkube.ExecutionTarget{}
@@ -278,7 +284,7 @@ func (e *Enqueuer) prepareExecutions(ctx context.Context, req *cloud.ScheduleReq
 		}
 
 		if !hasResolvedWorkflow {
-			current.SetWorkflow(testworkflows2.MapAPIToKube(workflow))
+			current.SetWorkflow(testworkflows2.MapAPIToKube(item.workflow))
 		}
 
 		result = append(result, current)
