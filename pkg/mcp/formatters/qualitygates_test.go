@@ -11,7 +11,7 @@ import (
 // the members of its checks, and leaves it out for a gate without one.
 func TestFormatQualityGateList_LatestEvaluation(t *testing.T) {
 	raw := `{"elements":[
-		{"id":"g1","name":"release","spec":{"subject":["release"],"checks":[{"name":"e2e"}]},"updatedAt":"2026-12-10T10:00:00Z",
+		{"id":"g1","name":"release","spec":{"subject":["release"],"checks":[{"name":"e2e"}]},"updatedAt":"2026-12-10T10:00:00Z","gitOpsRunner":"prod-sync",
 		 "latestEvaluation":{"id":"e1","gateId":"g1","subject":{"release":"2.1"},"computedResult":"failed","verdict":"blocked","waived":false,
 		  "blockingChecks":["e2e"],"checks":[{"name":"e2e","required":true,"status":"failed","members":[{"workflow":"w","status":"failed"}]}],
 		  "createdAt":"2026-12-10T09:00:00Z","evaluatedAt":"2026-12-10T09:30:00Z","stale":true}},
@@ -22,7 +22,7 @@ func TestFormatQualityGateList_LatestEvaluation(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"qualityGates":[
-		{"id":"g1","name":"release","subject":["release"],"checks":["e2e"],"updatedAt":"2026-12-10T10:00:00Z",
+		{"id":"g1","name":"release","subject":["release"],"checks":["e2e"],"updatedAt":"2026-12-10T10:00:00Z","gitOpsRunner":"prod-sync",
 		 "latestEvaluation":{"id":"e1","subject":{"release":"2.1"},"verdict":"blocked","computedResult":"failed","blockingChecks":["e2e"],"stale":true,"evaluatedAt":"2026-12-10T09:30:00Z"}},
 		{"id":"g2","name":"nightly","subject":[],"checks":["smoke"]}
 	],"page":0,"hasMore":false}`, out)

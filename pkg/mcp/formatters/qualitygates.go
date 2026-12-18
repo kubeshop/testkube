@@ -21,6 +21,7 @@ type qualityGateListInput struct {
 			} `json:"checks"`
 		} `json:"spec"`
 		UpdatedAt        string                        `json:"updatedAt"`
+		GitOpsRunner     string                        `json:"gitOpsRunner"`
 		LatestEvaluation *qualityGateEvaluationOutcome `json:"latestEvaluation"`
 	} `json:"elements"`
 	HasNextPage bool `json:"hasNextPage"`
@@ -46,6 +47,7 @@ type formattedQualityGateSummary struct {
 	Subject          []string                      `json:"subject"`
 	Checks           []string                      `json:"checks"`
 	UpdatedAt        string                        `json:"updatedAt,omitempty"`
+	GitOpsRunner     string                        `json:"gitOpsRunner,omitempty"`
 	LatestEvaluation *qualityGateEvaluationOutcome `json:"latestEvaluation,omitempty"`
 }
 
@@ -68,12 +70,13 @@ func FormatQualityGateList(raw string, page int) (string, error) {
 			subject = []string{}
 		}
 		gates = append(gates, formattedQualityGateSummary{
-			ID:          g.ID,
-			Name:        g.Name,
-			Description: g.Spec.Description,
-			Subject:     subject,
-			Checks:      checks,
-			UpdatedAt:   g.UpdatedAt,
+			ID:           g.ID,
+			Name:         g.Name,
+			Description:  g.Spec.Description,
+			Subject:      subject,
+			Checks:       checks,
+			UpdatedAt:    g.UpdatedAt,
+			GitOpsRunner: g.GitOpsRunner,
 			// Without members the outcome stays small; the evaluation holds them.
 			LatestEvaluation: g.LatestEvaluation,
 		})
