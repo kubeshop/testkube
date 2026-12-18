@@ -10,6 +10,8 @@ metadata:
   annotations:
     testkube.io/description: "Robot Framework browser smoke test. Generates JUnit XML, HTML reports, XML results and log artifacts."
     testkube.io/icon: robotframework
+    testkube.io/areas: reports,artifacts
+    testkube.io/cost: heavy
 spec:
   content:
     git:

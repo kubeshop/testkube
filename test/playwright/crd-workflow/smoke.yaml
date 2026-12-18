@@ -12,6 +12,8 @@ metadata:
   annotations:
     testkube.io/description: "Playwright smoke test. Generates JUnit XML, HTML report and trace artifacts."
     testkube.io/icon: playwright
+    testkube.io/areas: reports,artifacts
+    testkube.io/cost: heavy
 spec:
   content:
     git:
@@ -61,6 +63,8 @@ metadata:
   annotations:
     testkube.io/description: "Playwright smoke test with video recording enabled. Generates JUnit XML, HTML report, trace and video artifacts."
     testkube.io/icon: playwright
+    testkube.io/areas: reports,artifacts
+    testkube.io/cost: heavy
 description: "Playwright project with video recording enabled (in playwright config)"
 spec:
   content:
@@ -108,6 +112,8 @@ metadata:
   annotations:
     testkube.io/description: "Playwright smoke test using command/args. Generates an HTML report artifact."
     testkube.io/icon: playwright
+    testkube.io/areas: artifacts
+    testkube.io/cost: heavy
 spec:
   content:
     git:
@@ -198,6 +204,8 @@ metadata:
   annotations:
     testkube.io/description: "Distributed Playwright test. Generates a merged HTML report artifact."
     testkube.io/icon: playwright
+    testkube.io/areas: artifacts
+    testkube.io/cost: heavy
 spec:
   content:
     git:
@@ -252,6 +260,8 @@ metadata:
   annotations:
     testkube.io/description: "Distributed Playwright test with JUnit reporting enabled. Generates JUnit XML artifacts per shard."
     testkube.io/icon: playwright
+    testkube.io/areas: reports,artifacts
+    testkube.io/cost: heavy
 description: "Distributed Playwright with `--shard`"
 spec:
   content:
