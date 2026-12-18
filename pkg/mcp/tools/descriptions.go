@@ -220,6 +220,7 @@ const (
 	qualityGateScopeNote = ` Quality Gates belong to the current environment.`
 
 	ListQualityGatesDescription = `List the Quality Gates of the environment: their IDs, names, subject keys, check names and the outcome of each gate's newest evaluation (its subject, verdict and blocking checks), missing when the gate has none.
+gitOpsRunner names the GitOps Runner that owns a gate; such a gate changes only in Git, so edits and deletes here fail.
 A Quality Gate is a policy that judges existing workflow executions and gives one verdict per subject, such as a release. Use list_quality_gate_evaluations and get_quality_gate_evaluation for the verdict of another subject.` + qualityGateScopeNote
 
 	GetQualityGateDescription = `Get a Quality Gate with its full spec (subject keys, execution filter, checks with their pass expressions, and who may waive or hold) and its newest evaluation as latestEvaluation, missing when it has none.` + qualityGateScopeNote
