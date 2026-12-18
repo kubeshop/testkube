@@ -104,6 +104,7 @@ func ProcessExecute(_ testworkflowprocessor.InternalProcessor, layer testworkflo
 		types = append(types, "tests")
 	}
 	stage.SetCategory("Execute " + strings.Join(types, " & "))
+	stage.SetOperation(true)
 
 	return stage, nil
 }
@@ -121,6 +122,7 @@ func ProcessAgent(_ testworkflowprocessor.InternalProcessor, layer testworkflowp
 	stage := stage.NewContainerStage(layer.NextRef(), container)
 	stage.SetRetryPolicy(step.Retry)
 	stage.SetCategory(agentsettings.StageCategory)
+	stage.SetOperation(true)
 
 	// Allow to combine it within other containers
 	stage.SetPure(true)
@@ -287,6 +289,7 @@ func ProcessParallel(_ testworkflowprocessor.InternalProcessor, layer testworkfl
 
 	stage := stage.NewContainerStage(layer.NextRef(), container.CreateChild())
 	stage.SetCategory("Run in parallel")
+	stage.SetOperation(true)
 
 	// Allow to combine it within other containers
 	stage.SetPure(true)

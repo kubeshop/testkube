@@ -13,6 +13,66 @@ import (
 	stage2 "github.com/kubeshop/testkube/pkg/testworkflows/testworkflowprocessor/stage"
 )
 
+// helperResultsMachines makes step.results in a helper stage mean the step of its parent group.
+// At runtime, step.results is the results directory of the stage that runs. A helper stage, for
+// example the upload of the artifacts, has its own id, so step.results is then a directory that
+// nothing writes to. The helper stage gets step.<id>.results of the stage that runs the operation
+// of the step instead. A stage before the operation, such as delay, content.git or setup, can
+// own the id of the step, so the id of the group is correct only for a step with no operation.
+func helperResultsMachines(id string, machines []expressions.Machine) []expressions.Machine {
+	results := expressions.MustCompile(fmt.Sprintf("step.%s.results", id))
+	return append([]expressions.Machine{expressions.NewMachine().Register("step.results", results)}, machines...)
+}
+
+// helperResultsId returns the id of the stage that runs the operation of the group, and whether
+// the group runs at most one operation. helper is false when child is not a helper stage.
+func helperResultsId(group stage2.GroupStage, child stage2.Stage) (id string, single, helper bool) {
+	c, ok := child.(stage2.ContainerStage)
+	if !ok || !c.Helper() || group.Id() == "" {
+		return "", false, false
+	}
+	id = group.Id()
+	operations := 0
+	for _, ch := range group.Children() {
+		if c, ok := ch.(stage2.ContainerStage); ok && c.Operation() {
+			id = c.Id()
+			operations++
+		}
+	}
+	return id, operations <= 1, true
+}
+
+// checkHelperResults fails when the paths or the working directory of a helper stage read
+// step.results, and the step runs more than one operation. Each operation has its own results
+// directory, so step.results has no single value there. The helper stage also inherits settings
+// of the step, such as its environment, which the operations use. Those keep step.results as it
+// is, so they do not stop the workflow.
+func checkHelperResults(group stage2.GroupStage, child stage2.Stage, actions actiontypes.ActionList) error {
+	for _, action := range actions {
+		if action.Container == nil || action.Container.Ref != child.Ref() {
+			continue
+		}
+		config := action.Container.Config
+		var values []string
+		if config.Args != nil {
+			values = append(values, *config.Args...)
+		}
+		if config.WorkingDir != nil {
+			values = append(values, *config.WorkingDir)
+		}
+		for _, value := range values {
+			expr, err := expressions.CompileTemplate(value)
+			if err != nil {
+				return err
+			}
+			if _, ok := expr.Accessors()["step.results"]; ok {
+				return fmt.Errorf("step.results in the step %q is not clear, because the step runs more than one operation. Use step.<id>.results", group.Id())
+			}
+		}
+	}
+	return nil
+}
+
 func process(currentStatus string, parents []string, stage stage2.Stage, parentCondition string, inheritedPure *bool, machines ...expressions.Machine) (actions actiontypes.ActionList, err error) {
 	// Store the init status
 	actions = append(actions, actiontypes.Action{
@@ -112,7 +172,15 @@ func process(currentStatus string, parents []string, stage stage2.Stage, parentC
 		// Handle children
 		refs := make([]string, 0)
 		for _, ch := range group.Children() {
-			sub, err := process(currentStatus, parents, ch, group.Condition(), inheritedPure, machines...)
+			childMachines := machines
+			id, single, helper := helperResultsId(group, ch)
+			if helper && single {
+				childMachines = helperResultsMachines(id, machines)
+			}
+			sub, err := process(currentStatus, parents, ch, group.Condition(), inheritedPure, childMachines...)
+			if err == nil && helper && !single {
+				err = checkHelperResults(group, ch, sub)
+			}
 			if err != nil {
 				return nil, errors.Wrap(err, "processing group children")
 			}
