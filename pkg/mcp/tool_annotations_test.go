@@ -37,6 +37,7 @@ var expectedToolHints = map[string][4]bool{
 	"get_execution_schema":                 readHints,
 	"list_labels":                          readHints,
 	"list_resource_groups":                 readHints,
+	"list_credentials":                     readHints,
 	"list_agents":                          readHints,
 	"fetch_execution_logs":                 readHints,
 	"list_executions":                      readHints,

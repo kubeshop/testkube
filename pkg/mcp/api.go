@@ -744,6 +744,34 @@ func (c *APIClient) ListResourceGroups(ctx context.Context) (string, error) {
 	})
 }
 
+// ListCredentials lists the credentials of one scope, as the Control Plane returns them.
+func (c *APIClient) ListCredentials(ctx context.Context, scope tools.CredentialScope) (string, error) {
+	switch {
+	case scope.WorkflowName != "":
+		return c.makeRequest(ctx, APIRequest{
+			Method:     "GET",
+			Path:       "/test-workflows/{workflowName}/credentials",
+			Scope:      ApiScopeOrgEnv,
+			PathParams: map[string]string{"workflowName": scope.WorkflowName},
+		})
+	case scope.ResourceGroup != "":
+		return c.makeRequest(ctx, APIRequest{
+			Method:     "GET",
+			Path:       "/groups/{groupId}/credentials",
+			Scope:      ApiScopeOrg,
+			PathParams: map[string]string{"groupId": scope.ResourceGroup},
+		})
+	default:
+		// filter=all adds the organization's credentials the environment does not override.
+		return c.makeRequest(ctx, APIRequest{
+			Method:      "GET",
+			Path:        "/credentials",
+			Scope:       ApiScopeOrgEnv,
+			QueryParams: map[string]string{"filter": "all"},
+		})
+	}
+}
+
 func (c *APIClient) ListAgents(ctx context.Context, params tools.ListAgentsParams) (string, error) {
 	queryParams := make(map[string]string)
 

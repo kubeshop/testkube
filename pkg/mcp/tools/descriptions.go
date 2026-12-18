@@ -74,6 +74,10 @@ or an RFC 3339 timestamp (e.g., '2024-01-31T16:00:00Z'). Combine with startDate 
 	ReadArtifactDescription   = "Read content from an artifact file produced by a workflow execution. Default returns first 100 lines (max 200 per request). Always paginate in 100-200 line chunks. For a binary file, such as an image, a video or an archive, it returns a short note instead; use get_artifact_url to download it."
 	GetArtifactURLDescription = "Get a signed URL to download one artifact file of an Execution. Use it for binary files such as screenshots, videos, traces and zip archives, which read_artifact can't show, or to download a large file in one request. Anyone with the URL can download the file without signing in until it expires after 15 to 30 minutes, so download it right away, call this tool again for a new URL, and share it only with the user."
 
+	// Credential tool descriptions
+	ListCredentialsDescription             = "List the credentials a Test Workflow can use in the current Environment: name, type, scope (organization, environment, resourceGroup or workflow) and the expression to put in Test Workflow YAML, such as {{credential(\"github-token\")}}. Never returns a value. Call it before asking the user for a secret or a credential name, and reuse a listed credential when one fits. A name can be listed at more than one scope: each expression selects exactly the credential of its entry, so prefer the narrowest scope that fits."
+	ListCredentialsWorkflowNameDescription = "Optional name of an existing Test Workflow. When set, the list also has that Test Workflow's own credentials and those of its Resource Group. Leave it out for a Test Workflow that does not exist yet."
+
 	// Other tool descriptions
 	BuildDashboardUrlDescription  = "Build dashboard URLs for Testkube workflows and executions. Supports deep linking to a specific step in the execution log view via stepRef."
 	ListLabelsDescription         = "List all workflow labels and their values in the environment. Use to discover available filters for selector parameters in other tools."
