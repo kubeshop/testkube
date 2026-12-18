@@ -7,9 +7,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// The gate list carries the outcome of each gate's newest evaluation, without
-// the members of its checks, and leaves it out for a gate without one.
-func TestFormatQualityGateList_LatestEvaluation(t *testing.T) {
+// Outcomes drop check members to keep the list small.
+// The owner shows which gates only change in Git.
+// A gate without either leaves both fields out.
+func TestFormatQualityGateList(t *testing.T) {
 	raw := `{"elements":[
 		{"id":"g1","name":"release","spec":{"subject":["release"],"checks":[{"name":"e2e"}]},"updatedAt":"2026-12-10T10:00:00Z","gitOpsRunner":"prod-sync",
 		 "latestEvaluation":{"id":"e1","gateId":"g1","subject":{"release":"2.1"},"computedResult":"failed","verdict":"blocked","waived":false,
