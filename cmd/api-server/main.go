@@ -97,12 +97,15 @@ import (
 	"github.com/kubeshop/testkube/pkg/version"
 )
 
-func init() {
-	flag.Parse()
-}
-
 func main() {
 	startTime := time.Now()
+
+	// Parsed here rather than from an init, which ran before testing registered its own
+	// flags and so made the whole package refuse to be tested: every `go test` of it
+	// died on "flag provided but not defined: -test.testlogfile". Nothing between init
+	// and here reads a flag, so the binary behaves as it always did.
+	flag.Parse()
+
 	log.DefaultLogger.Info("starting Testkube API Server")
 	log.DefaultLogger.Infow("version info", "version", version.Version, "commit", version.Commit)
 
@@ -1153,6 +1156,8 @@ func main() {
 	} else {
 		log.DefaultLogger.Infow("Not configured to handle cronjobs")
 	}
+
+	leaderTasks = append(leaderTasks, stepCacheLeaderTasks(cfg, executionWorker)...)
 
 	// Release the port before the real server binds it.
 	stopStartupHealth()
