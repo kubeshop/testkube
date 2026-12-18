@@ -155,6 +155,7 @@ func (w *worker) Execute(ctx context.Context, request executionworkertypes.Execu
 		scheduledAt = request.Execution.ScheduledAt
 	}
 	cfg := w.buildInternalConfig(resourceId, request.ArtifactsPathPrefix, request.Execution, request.ControlPlane, request.Workflow, request.Token)
+	cfg.ParallelGroups = request.ParallelGroups
 	secrets := w.buildSecrets(request.Secrets)
 
 	// Ensure the execution namespace is allowed
@@ -392,80 +393,36 @@ func (w *worker) StatusNotifications(ctx context.Context, id string, opts execut
 	watchCtx, watchCtxCancel := context.WithCancel(ctx)
 	sig := stage.MapSignatureListToInternal(ctrl.Signature())
 	ch := ctrl.Watch(watchCtx, opts.NoFollow, w.config.LogAbortedDetails)
+	reader := newStatusReader(ctrl, sig, opts.Outputs)
 	go func() {
 		defer func() {
 			watchCtxCancel()
 			recycle()
 		}()
-		prevNodeName := ""
-		prevStep := ""
-		prevIp := ""
-		prevStatus := testkube.QUEUED_TestWorkflowStatus
-		prevStepStatus := testkube.QUEUED_TestWorkflowStepStatus
-		prevReady := false
-		for n := range ch {
-			if n.Error == nil && n.Value.AbortReason != "" {
-				w.abortRequested(id, opts.Hints.Namespace, n.Value.AbortReason)
-				continue
-			}
-			if n.Error != nil {
-				watcher.Close(n.Error)
-				return
-			}
-
-			// Check the readiness
-
-			nodeName, _ := ctrl.NodeName()
-			podIp, _ := ctrl.PodIP()
-			ready, _ := ctrl.ContainersReady()
-			current := prevStep
-			status := prevStatus
-			stepStatus := prevStepStatus
-			if n.Value.Result != nil {
-				if n.Value.Result.Status != nil {
-					status = *n.Value.Result.Status
-				} else {
-					status = testkube.QUEUED_TestWorkflowStatus
-				}
-				current = n.Value.Result.Current(sig)
-				if current == "" {
-					stepStatus = common.ResolvePtr(n.Value.Result.Initialization.Status, testkube.QUEUED_TestWorkflowStepStatus)
-				} else {
-					stepStatus = common.ResolvePtr(n.Value.Result.Steps[current].Status, testkube.QUEUED_TestWorkflowStepStatus)
-				}
-			}
-			if current != prevStep || status != prevStatus || stepStatus != prevStepStatus {
-				prevNodeName = nodeName
-				prevIp = podIp
-				prevReady = ready
-				prevStatus = status
-				prevStepStatus = stepStatus
-				prevStep = current
-				watcher.Send(executionworkertypes.StatusNotification{
-					Ref:      current,
-					NodeName: nodeName,
-					PodIp:    podIp,
-					Ready:    ready,
-					Result:   n.Value.Result,
-				})
-			} else if nodeName != prevNodeName || podIp != prevIp || ready != prevReady {
-				prevNodeName = nodeName
-				prevIp = podIp
-				prevReady = ready
-				prevStatus = status
-				prevStepStatus = stepStatus
-				prevStep = current
-				watcher.Send(executionworkertypes.StatusNotification{
-					Ref:      current,
-					NodeName: nodeName,
-					PodIp:    podIp,
-					Ready:    ready,
-				})
-			}
-		}
-		watcher.Close(nil)
+		watcher.Close(w.forwardStatus(watchCtx, id, opts.Hints.Namespace, ch, reader, watcher))
 	}()
 	return watcher
+}
+
+// forwardStatus sends the status notifications of a watch to the watcher until the watch ends, and
+// returns the error that ended it.
+func (w *worker) forwardStatus(ctx context.Context, id, namespace string, ch <-chan controller.ChannelMessage[controller.Notification], reader *statusReader, watcher executionworkertypes.WritableStatusNotificationsWatcher) error {
+	for n := range ch {
+		if n.Error != nil {
+			return n.Error
+		}
+		if n.Value.AbortReason != "" {
+			w.abortRequested(id, namespace, n.Value.AbortReason)
+			continue
+		}
+		// The reader may stop reading once it is done (e.g. fail-fast stopped the parallel step),
+		// so the send must give up on cancellation for the deferred cleanup to run.
+		notification := reader.next(n.Value)
+		if notification != nil && !watcher.SendWithContext(ctx, *notification) {
+			return ctx.Err()
+		}
+	}
+	return nil
 }
 
 // TODO: Optimize?

@@ -301,6 +301,7 @@ func (c *setup) UseEnv(ctx context.Context, group string) error {
 	// the safe way to give an untrusted output to a shell, because the shell does not parse it.
 	addonMachine := expressions.CombinedMachines(data.RefSuccessMachine, data.AliasMachine, data.StateMachine, data.StepMachine, libs.NewFsMachine(os.DirFS("/"), cwd),
 		data.ExecutionDataMachine(),
+		data.ParallelDataMachine(),
 		credentials.NewCredentialMachine(data.Credentials(), func(_ string, value string) {
 			c.AddRuntimeSensitiveWords(value)
 		}),

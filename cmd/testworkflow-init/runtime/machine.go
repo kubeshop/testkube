@@ -16,6 +16,7 @@ func GetInternalTestWorkflowMachine(ctx context.Context) expressions.Machine {
 		data.GetBaseTestWorkflowMachine(),
 		data.ExecutionMachine(),
 		data.ExecutionDataMachine(),
+		data.ParallelDataMachine(),
 		credentials.NewCredentialMachine(data.Credentials(), func(_ string, value string) {
 			orchestration.Setup.AddRuntimeSensitiveWords(value)
 		}),

@@ -32,6 +32,7 @@ import (
 	"github.com/kubeshop/testkube/pkg/controlplaneclient"
 	"github.com/kubeshop/testkube/pkg/executiondata"
 	"github.com/kubeshop/testkube/pkg/expressions"
+	"github.com/kubeshop/testkube/pkg/paralleldata"
 	"github.com/kubeshop/testkube/pkg/tcl/testworkflowstcl/agentoutputs"
 )
 
@@ -806,7 +807,13 @@ func TestAgentMachine(t *testing.T) {
 		Workflow: "tests",
 		Outputs:  map[string]string{"summary": "3 of 40 failed"},
 	})
-	machine := agentMachine(executiondata.NewMachine(executiondata.MachineOptions{Registry: registry}))
+	machine := agentMachine(
+		executiondata.NewMachine(executiondata.MachineOptions{Registry: registry}),
+		paralleldata.NewMachine(map[string]paralleldata.Group{"shard": {
+			Count:   1,
+			Workers: []paralleldata.Worker{{Index: 0, Outputs: map[string]string{"summary": "1 of 10 failed"}}},
+		}}),
+	)
 
 	tests := []struct {
 		name    string
@@ -818,6 +825,11 @@ func TestAgentMachine(t *testing.T) {
 			name:   "reads an output of an execution that an earlier step started",
 			prompt: `Find the cause: {{ execution("tests").outputs.summary }}`,
 			want:   "Find the cause: 3 of 40 failed",
+		},
+		{
+			name:   "reads an output of a worker of an earlier parallel step",
+			prompt: `Find the cause: {{ parallel("shard", 0).outputs.summary }}`,
+			want:   "Find the cause: 1 of 10 failed",
 		},
 		{
 			name:    "fails on an execution that no step started",

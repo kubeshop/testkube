@@ -20,6 +20,7 @@ import (
 	testworkflowsv1 "github.com/kubeshop/testkube/api/testworkflows/v1"
 	"github.com/kubeshop/testkube/internal/common"
 	"github.com/kubeshop/testkube/pkg/expressions"
+	"github.com/kubeshop/testkube/pkg/paralleldata"
 	"github.com/kubeshop/testkube/pkg/tcl/expressionstcl"
 	"github.com/kubeshop/testkube/pkg/tcl/testworkflowstcl/agentoutputs"
 	"github.com/kubeshop/testkube/pkg/tcl/testworkflowstcl/agentsettings"
@@ -28,6 +29,10 @@ import (
 	"github.com/kubeshop/testkube/pkg/testworkflows/testworkflowprocessor/stage"
 	"github.com/kubeshop/testkube/pkg/testworkflows/testworkflowresolver"
 )
+
+// base64Flag tells a toolkit command that its specification is base64-encoded, which keeps the
+// init process from resolving the expressions in it.
+const base64Flag = "--base64"
 
 func ProcessExecute(_ testworkflowprocessor.InternalProcessor, layer testworkflowprocessor.Intermediate, container stage.Container, step testworkflowsv1.Step) (stage.Stage, error) {
 	if step.Execute == nil {
@@ -93,7 +98,7 @@ func ProcessExecute(_ testworkflowprocessor.InternalProcessor, layer testworkflo
 	if err != nil {
 		return nil, errors.Wrap(err, "execute: encoding error")
 	}
-	container.SetArgs("--base64", encoded)
+	container.SetArgs(base64Flag, encoded)
 
 	// Add default label
 	types := make([]string, 0)
@@ -137,7 +142,7 @@ func ProcessAgent(_ testworkflowprocessor.InternalProcessor, layer testworkflowp
 		SetImage(constants.DefaultToolkitImage).
 		SetImagePullPolicy(corev1.PullIfNotPresent).
 		SetCommand(constants.DefaultToolkitPath, "agent").
-		SetArgs("--base64", encoded).
+		SetArgs(base64Flag, encoded).
 		EnableToolkit(stage.Ref())
 
 	return stage, nil
@@ -316,7 +321,13 @@ func ProcessParallel(_ testworkflowprocessor.InternalProcessor, layer testworkfl
 	if err != nil {
 		return nil, errors.Wrap(err, "parallel: encoding error")
 	}
-	stage.Container().SetArgs("--base64", encoded)
+	stage.Container().SetArgs(base64Flag, encoded)
+
+	// The step id names the workers in parallel(), so the later steps can read what they published.
+	// It is not a flag, because an older toolkit image fails on a flag it does not know.
+	if step.Id != "" {
+		stage.Container().AppendEnv(corev1.EnvVar{Name: paralleldata.StepIdEnv, Value: step.Id})
+	}
 
 	return stage, nil
 }
@@ -377,7 +388,7 @@ func ProcessServicesStart(_ testworkflowprocessor.InternalProcessor, layer testw
 	if err != nil {
 		return nil, errors.Wrap(err, "services: encoding error")
 	}
-	stage.Container().SetArgs("--base64", encoded)
+	stage.Container().SetArgs(base64Flag, encoded)
 
 	return stage, nil
 }
