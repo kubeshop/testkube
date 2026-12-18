@@ -107,15 +107,57 @@ func containsAny(value string, words []string) bool {
 	return false
 }
 
+// PrepareOutputsDir gives the step an empty outputs directory that the step can write.
 func PrepareOutputsDir() error {
-	if err := os.RemoveAll(outputsDir); err != nil && !os.IsNotExist(err) {
-		return fmt.Errorf("failed to clear outputs directory: %w", err)
+	return prepareOutputsDir(outputsDir, os.RemoveAll)
+}
+
+// prepareOutputsDir takes the removal as a parameter, so a test can give the result of a
+// removal that the parent directory refuses.
+func prepareOutputsDir(dir string, removeAll func(string) error) error {
+	if err := removeAll(dir); err != nil && !os.IsNotExist(err) {
+		// The removal needs a permission on the parent, not on the directory. A parent with the
+		// sticky bit refuses when another user owns the directory, as an emptyDir does under
+		// gVisor. A mount point refuses too. The step needs only an empty directory that it can
+		// write, so the directory stays when it is that.
+		if inPlaceErr := emptyInPlace(dir); inPlaceErr != nil {
+			return fmt.Errorf("failed to clear outputs directory: %w (in place: %v)", err, inPlaceErr)
+		}
 	}
-	if err := os.MkdirAll(outputsDir, 0777); err != nil {
+	if err := os.MkdirAll(dir, 0777); err != nil {
 		return fmt.Errorf("failed to create outputs directory: %w", err)
 	}
-	EnsureGroupWritable(outputsDir)
+	EnsureGroupWritable(dir)
 	return nil
+}
+
+// emptyInPlace removes the entries of a directory and checks that the step can write to it.
+func emptyInPlace(dir string) error {
+	// Lstat does not follow a symbolic link, so the files of another directory stay.
+	info, err := os.Lstat(dir)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("%s is not a directory", dir)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if err := os.RemoveAll(filepath.Join(dir, entry.Name())); err != nil {
+			return err
+		}
+	}
+	// The removal gives the step a directory of its own. A directory of another user is equal
+	// to that only when the step can write to it.
+	probe, err := os.CreateTemp(dir, ".write-check-")
+	if err != nil {
+		return err
+	}
+	_ = probe.Close()
+	return os.Remove(probe.Name())
 }
 
 // EnsureGroupWritable adds the group write bit to a directory while preserving

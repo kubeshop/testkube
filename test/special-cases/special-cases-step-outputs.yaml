@@ -35,3 +35,46 @@ spec:
       test "{{step.consume.outputs.status}}" = "consumed" || { echo "FAIL: chained output"; exit 1; }
       test "{{step.produce.outputs.token}}" = "my_token" || { echo "FAIL: step1 output gone"; exit 1; }
       test -x {{step.produce.results}}/app || { echo "FAIL: step1 file gone"; exit 1; }
+---
+apiVersion: testworkflows.testkube.io/v1
+kind: TestWorkflow
+metadata:
+  name: special-cases-step-outputs-users
+  labels:
+    core-tests: special-cases
+  annotations:
+    testkube.io/description: "Step outputs pass between containers that run as different users, also when the runtime gives the shared volume the sticky bit, as gVisor does"
+description: "Step outputs - steps as different users share /testkube/outputs"
+spec:
+  use:
+    - name: special-cases-template-default-resources
+  container:
+    image: alpine:3.22.0
+  job:
+    activeDeadlineSeconds: 60
+  steps:
+  - name: Produce as user 1001
+    id: produce
+    container:
+      securityContext:
+        runAsUser: 1001
+    shell: |
+      test -z "$(ls -A /testkube/outputs)" || { echo "FAIL: outputs not empty at start"; exit 1; }
+      echo "my_token" > /testkube/outputs/token
+  - name: Consume as user 12345
+    id: consume
+    container:
+      securityContext:
+        runAsUser: 12345
+    shell: |
+      test -z "$(ls -A /testkube/outputs)" || { echo "FAIL: outputs not empty at start"; exit 1; }
+      test "{{step.produce.outputs.token}}" = "my_token" || { echo "FAIL: output mismatch"; exit 1; }
+      echo "consumed" > /testkube/outputs/status
+  - name: Verify as user 1001
+    id: verify
+    container:
+      securityContext:
+        runAsUser: 1001
+    shell: |
+      test -z "$(ls -A /testkube/outputs)" || { echo "FAIL: outputs not empty at start"; exit 1; }
+      test "{{step.consume.outputs.status}}" = "consumed" || { echo "FAIL: chained output"; exit 1; }
