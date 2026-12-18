@@ -5,6 +5,7 @@ metadata:
   labels:
     core-tests: special-cases
     environment: dev
+    area: engine
   annotations:
     testkube.io/description: "Organization/environment credential propagation test across steps and services (.dev only)"
 description: ".dev environment-only!"
@@ -80,8 +81,10 @@ metadata:
   labels:
     core-tests: special-cases
     environment: dev
+    area: engine
   annotations:
     testkube.io/description: "Private Git repository checkout test using credentials (.dev only)"
+    testkube.io/cost: light
 description: ".dev environment-only!"
 spec:
   content:

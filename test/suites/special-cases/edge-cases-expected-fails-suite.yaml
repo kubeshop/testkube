@@ -7,8 +7,11 @@ metadata:
     type: suite
     dev-quality-gate: "true"
     release-quality-gate: "true"
+    area: engine
   annotations:
     testkube.io/description: "Expected-failure workflow suite using negative steps. Dev/release quality gate."
+    testkube.io/areas: execution-control
+    testkube.io/cost: heavy
 spec:
   container:
     resources:
