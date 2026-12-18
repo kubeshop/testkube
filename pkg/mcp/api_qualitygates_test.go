@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -35,4 +36,20 @@ func TestAPIClient_QualityGateEvaluationRecomputeAndHistory(t *testing.T) {
 	assert.Equal(t, "/organizations/org-1/environments/env-1/quality-gates/gate-1/evaluations/eval-1/snapshots", gotPath)
 	assert.Contains(t, gotQuery, "page=1")
 	assert.Contains(t, gotQuery, "pageSize=10")
+}
+
+func TestAPIClient_ListQualityGatesSendsTextSearch(t *testing.T) {
+	var gotQuery url.Values
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotQuery = r.URL.Query()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	t.Cleanup(server.Close)
+
+	client := NewAPIClient(&MCPServerConfig{ControlPlaneUrl: server.URL, AccessToken: "tok", OrgId: "org-1", EnvId: "env-1"}, server.Client())
+
+	_, err := client.ListQualityGates(context.Background(), tools.QualityGateListParams{TextSearch: "Release Gate"})
+	require.NoError(t, err)
+	assert.Equal(t, "Release Gate", gotQuery.Get("textSearch"))
 }

@@ -3,7 +3,7 @@ kind: QualityGate
 metadata:
   name: release-quality-gate
 spec:
-  description: Validates release test results
+  description: Release Quality Gate (targeting a specific release environment)
   subject:
   - releaseEnv
   checks:

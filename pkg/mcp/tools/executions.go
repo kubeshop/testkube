@@ -265,6 +265,87 @@ func GetExecutionInfo(client ExecutionInfoGetter) (tool mcp.Tool, handler server
 	return tool, handler
 }
 
+func GetExecutionWorkflow(client ExecutionInfoGetter) (tool mcp.Tool, handler server.ToolHandlerFunc) {
+	tool = mcp.NewTool("get_execution_workflow",
+		readOnlyTool(),
+		mcp.WithDescription(GetExecutionWorkflowDescription),
+		mcp.WithString("executionId", mcp.Required(), mcp.Description(ExecutionIdDescription)),
+		mcp.WithBoolean("resolved", mcp.Description(ResolvedWorkflowDescription)),
+	)
+
+	handler = func(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		executionId, err := RequiredParam[string](request, "executionId")
+		if err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
+
+		resolved, err := OptionalParam[bool](request, "resolved")
+		if err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
+
+		result, err := client.GetExecutionInfo(ctx, "", executionId)
+		if err != nil {
+			return mcp.NewToolResultError(fmt.Sprintf("Failed to get execution workflow: %v", err)), nil
+		}
+
+		formatted, err := formatters.FormatExecutionWorkflow(result, resolved)
+		if err != nil {
+			return mcp.NewToolResultError(fmt.Sprintf("Failed to get execution workflow: %v", err)), nil
+		}
+
+		return mcp.NewToolResultText(formatted), nil
+	}
+
+	return tool, handler
+}
+
+func CompareExecutionWorkflows(client ExecutionInfoGetter) (tool mcp.Tool, handler server.ToolHandlerFunc) {
+	tool = mcp.NewTool("compare_execution_workflows",
+		readOnlyTool(),
+		mcp.WithDescription(CompareExecutionWorkflowsDescription),
+		mcp.WithString("baseExecutionId", mcp.Required(), mcp.Description(BaseExecutionIdDescription)),
+		mcp.WithString("executionId", mcp.Required(), mcp.Description(ExecutionIdDescription)),
+		mcp.WithBoolean("resolved", mcp.Description(ResolvedWorkflowDescription)),
+	)
+
+	handler = func(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		baseExecutionId, err := RequiredParam[string](request, "baseExecutionId")
+		if err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
+
+		executionId, err := RequiredParam[string](request, "executionId")
+		if err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
+
+		resolved, err := OptionalParam[bool](request, "resolved")
+		if err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
+
+		base, err := client.GetExecutionInfo(ctx, "", baseExecutionId)
+		if err != nil {
+			return mcp.NewToolResultError(fmt.Sprintf("Failed to compare execution workflows: %v", err)), nil
+		}
+
+		result, err := client.GetExecutionInfo(ctx, "", executionId)
+		if err != nil {
+			return mcp.NewToolResultError(fmt.Sprintf("Failed to compare execution workflows: %v", err)), nil
+		}
+
+		formatted, err := formatters.FormatExecutionWorkflowDiff(base, result, resolved)
+		if err != nil {
+			return mcp.NewToolResultError(fmt.Sprintf("Failed to compare execution workflows: %v", err)), nil
+		}
+
+		return mcp.NewToolResultText(formatted), nil
+	}
+
+	return tool, handler
+}
+
 type ExecutionLookup interface {
 	LookupExecutionID(ctx context.Context, executionName string) (string, error)
 }

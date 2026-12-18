@@ -759,3 +759,41 @@ func TestBundle_IdentityTokenStaysUnresolved(t *testing.T) {
 		assert.Nil(t, env.ValueFrom)
 	}
 }
+
+// setup steps prepare what the steps test (install, seed data, wait for a service),
+// and after steps clean up or report, so the root runs them in that order.
+func TestBundle_SetupStepsRunBeforeStepsAndAfterStepsLast(t *testing.T) {
+	proc := New(&dummyInspector{}).
+		Register(ProcessRunCommand).
+		Register(ProcessShellCommand).
+		Register(ProcessNestedSteps)
+	step := func(name string) testworkflowsv1.Step {
+		return testworkflowsv1.Step{
+			StepMeta:       testworkflowsv1.StepMeta{Name: name},
+			StepOperations: testworkflowsv1.StepOperations{Shell: "echo " + name},
+		}
+	}
+	workflow := &testworkflowsv1.TestWorkflow{
+		Spec: testworkflowsv1.TestWorkflowSpec{
+			Setup: []testworkflowsv1.Step{step("install"), step("seed")},
+			Steps: []testworkflowsv1.Step{step("test")},
+			After: []testworkflowsv1.Step{step("report")},
+		},
+	}
+
+	bundle, err := proc.Bundle(context.Background(), workflow, BundleOptions{
+		Config: testworkflowconfig.InternalConfig{
+			Resource: testworkflowconfig.ResourceConfig{
+				Id:     "resource-id",
+				RootId: "resource-root-id",
+			},
+		},
+	})
+	require.NoError(t, err)
+
+	names := make([]string, 0, len(bundle.Signature))
+	for _, sig := range bundle.Signature {
+		names = append(names, sig.Name())
+	}
+	assert.Equal(t, []string{"install", "seed", "test", "report"}, names)
+}
