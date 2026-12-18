@@ -51,7 +51,8 @@ func CheckValue(schema testworkflowsv1.ParameterSchema, text string) (string, er
 		if err := checkNumber(schema.ParameterNumberSchema, number); err != nil {
 			return "", err
 		}
-		text = strconv.FormatFloat(number, 'g', -1, 64)
+		// A later step compares the text, so 1000000 must not publish as 1e+06.
+		text = strconv.FormatFloat(number, 'f', -1, 64)
 	default:
 		if err := checkString(schema.ParameterStringSchema, text); err != nil {
 			return "", err
