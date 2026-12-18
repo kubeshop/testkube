@@ -34,4 +34,13 @@
 // it, while a step output holding it is kept in the state. So the state keeps those values too, next to the outputs
 // in the same file, and each container marks them sensitive again when it loads the state. Without that, a later
 // container that reads such an output would print it, or publish it, unmasked.
+//
+// # Shared directories
+//
+// The step containers of a pod share their volumes, and each container can run as a different user. The removal of
+// a directory needs a permission on its parent. When the parent has the sticky bit, as the root of an emptyDir has
+// under gVisor, only the owner of the directory, the owner of the parent, or a process with CAP_FOWNER can remove it.
+// Code that prepares a shared directory keeps the behaviour that works today, and when the removal is refused, it
+// empties the directory in place and checks that the step can write it. It needs no root user and no capability, so
+// it works under every pod security policy.
 package data
