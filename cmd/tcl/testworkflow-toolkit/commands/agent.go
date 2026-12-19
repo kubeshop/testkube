@@ -338,7 +338,7 @@ func (s *agentStep) writeAnswer(results *os.Root, turn *cloud.AgentTurn, outputs
 	// A turn can end on the outputs tool with no text. It then has no answer file, so
 	// step.<id>.agent.responseFile has no value, and a later step does not read an empty file.
 	if trimmed != "" {
-		if err := results.WriteFile(agentResponseFile, []byte(answer), stepFileMode); err != nil {
+		if err := createFile(results, agentResponseFile, answer); err != nil {
 			return fmt.Errorf("cannot write the answer of the AI Agent: %w", err)
 		}
 	}
@@ -365,20 +365,51 @@ func (s *agentStep) writeAnswer(results *os.Root, turn *cloud.AgentTurn, outputs
 
 // openResults opens the results folder of the step as a root. The step empties this folder, and
 // an earlier step can replace the folder of all results or the results folder with a symbolic
-// link, for example to the repository. So the step refuses a link at both levels.
+// link, for example to the repository. So the step refuses a link at both levels. The data folder
+// above them is a volume of the pod, so the step trusts it.
 func (s *agentStep) openResults() (*os.Root, error) {
-	for _, dir := range []string{filepath.Dir(s.resultsDir), s.resultsDir} {
-		info, err := os.Lstat(dir)
-		if err != nil {
-			return nil, fmt.Errorf("cannot read the results folder %q: %w", dir, err)
-		}
-		if !info.IsDir() {
-			return nil, fmt.Errorf("the results folder %q is not a folder, or it is a symbolic link: the step writes no file through it", dir)
-		}
-	}
-	root, err := os.OpenRoot(s.resultsDir)
+	baseDir := filepath.Dir(s.resultsDir)
+	data, err := os.OpenRoot(filepath.Dir(baseDir))
 	if err != nil {
-		return nil, fmt.Errorf("cannot open the results folder %q: %w", s.resultsDir, err)
+		return nil, fmt.Errorf("cannot open the folder of the step results: %w", err)
+	}
+	defer data.Close()
+	base, err := openFolder(data, filepath.Base(baseDir))
+	if err != nil {
+		return nil, err
+	}
+	defer base.Close()
+	return openFolder(base, filepath.Base(s.resultsDir))
+}
+
+// openFolder opens the folder name in parent as a root, and refuses a symbolic link. The init
+// process makes the folders before the step starts. The step makes a folder when it does not
+// exist, so it does not depend on that order.
+func openFolder(parent *os.Root, name string) (*os.Root, error) {
+	if err := parent.Mkdir(name, stepDirMode); err != nil && !errors.Is(err, fs.ErrExist) {
+		return nil, fmt.Errorf("cannot make the results folder %q: %w", name, err)
+	}
+	info, err := parent.Lstat(name)
+	if err != nil {
+		return nil, fmt.Errorf("cannot read the results folder %q: %w", name, err)
+	}
+	if !info.IsDir() {
+		return nil, fmt.Errorf("the results folder %q is not a folder, or it is a symbolic link: the step writes no file through it", name)
+	}
+	root, err := parent.OpenRoot(name)
+	if err != nil {
+		return nil, fmt.Errorf("cannot open the results folder %q: %w", name, err)
+	}
+	// Another process can replace the folder with a link after the check, and the root follows a
+	// link that stays in the parent. So the step compares the folder that it opened with the
+	// folder that it checked.
+	opened, err := root.Stat(".")
+	if err == nil && !os.SameFile(info, opened) {
+		err = errors.New("the folder changed while the step opened it")
+	}
+	if err != nil {
+		root.Close()
+		return nil, fmt.Errorf("cannot open the results folder %q: %w", name, err)
 	}
 	return root, nil
 }
@@ -395,9 +426,9 @@ func (s *agentStep) writeFiles(root *os.Root, files []*cloud.AgentTurnFile) erro
 		return fmt.Errorf("the AI Agent wrote files that the step cannot write: %w", err)
 	}
 	if err := writeAgentFiles(root, files); err != nil {
-		// The step emptied the folder before the turn, and no file of the AI Agent has the name of
-		// the answer, so each name of the turn is a file of this write. A part of the files can
-		// make a later step act on a set that the AI Agent did not give.
+		// A part of the files can make a later step act on a set that the AI Agent did not give.
+		// The step emptied the folder before the turn. So each entry with a name of the turn is
+		// from this write or from another process.
 		for _, file := range files {
 			name := filepath.FromSlash(file.GetName())
 			if removeErr := root.Remove(name); removeErr != nil && !errors.Is(removeErr, fs.ErrNotExist) {
@@ -419,13 +450,31 @@ func writeAgentFiles(root *os.Root, files []*cloud.AgentTurnFile) error {
 		name := filepath.FromSlash(file.GetName())
 		err := root.MkdirAll(filepath.Dir(name), stepDirMode)
 		if err == nil {
-			err = root.WriteFile(name, []byte(file.GetContent()), stepFileMode)
+			err = createFile(root, name, file.GetContent())
+		}
+		if errors.Is(err, fs.ErrExist) {
+			return fmt.Errorf("cannot write the file %q of the AI Agent: a file with this name exists, and the step replaces no file", file.GetName())
 		}
 		if err != nil {
 			return fmt.Errorf("cannot write the file %q of the AI Agent: %w", file.GetName(), err)
 		}
 	}
 	return nil
+}
+
+// createFile creates the file in the root and writes the content. O_EXCL fails for each entry
+// that exists. So the step replaces no file, and it writes through no link that another process
+// puts in the folder.
+func createFile(root *os.Root, name, content string) error {
+	f, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, stepFileMode)
+	if err != nil {
+		return err
+	}
+	_, err = f.WriteString(content)
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	return err
 }
 
 func byteCount(n int) string {
