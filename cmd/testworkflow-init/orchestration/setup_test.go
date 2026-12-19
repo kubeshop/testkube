@@ -14,6 +14,7 @@ import (
 
 	"github.com/kubeshop/testkube/cmd/testworkflow-init/constants"
 	"github.com/kubeshop/testkube/cmd/testworkflow-init/data"
+	"github.com/kubeshop/testkube/cmd/testworkflow-init/obfuscator"
 	"github.com/kubeshop/testkube/cmd/testworkflow-init/output"
 	"github.com/kubeshop/testkube/pkg/controlplaneclient"
 	"github.com/kubeshop/testkube/pkg/credentials"
@@ -347,4 +348,30 @@ func keepProcessEnv(t *testing.T) {
 			assert.NoError(t, os.Setenv(key, value))
 		}
 	})
+}
+
+func TestAppendSensitiveForms(t *testing.T) {
+	key := "-----BEGIN KEY-----\r\nMIIEvQIBADANBg\n  abc\n-----END KEY-----\n"
+	lines := "-----BEGIN KEY-----\nMIIEvQIBADANBg\n  abc\n-----END KEY-----"
+	tests := map[string]struct {
+		log  string
+		want string
+	}{
+		"masks the value as it is": {log: key, want: "*"},
+		"masks the value in AI Agent text, with the prefix after each line": {log: "│ " + strings.ReplaceAll(lines, "\n", "\n│ ") + "\n", want: "│ *\n"},
+		"masks the value in a step line, with each line break as \\n":       {log: "failed: " + strings.ReplaceAll(lines, "\n", `\n`) + `\n`, want: "failed: *"},
+		"masks each line of at least four characters after another change":  {log: strings.ReplaceAll(lines, "\n", "\n> "), want: "*\n> *\n>   abc\n> *"},
+		"masks a value with no line break only as it is":                    {log: "token-123 token-12", want: "* token-12"},
+	}
+	words := appendSensitiveForms([]string{key, "token-123"})
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			var out bytes.Buffer
+			o := obfuscator.New(&out, obfuscator.FullReplace("*"), words)
+			_, err := o.Write([]byte(tt.log))
+			require.NoError(t, err)
+			require.NoError(t, o.Flush())
+			assert.Equal(t, tt.want, out.String())
+		})
+	}
 }

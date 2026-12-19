@@ -45,7 +45,7 @@ const agentSubject = "The agent step"
 // agentTextPrefix starts each log line with text of the AI Agent. A line of the step has no prefix,
 // so a reader sees which lines the AI Agent wrote, and the AI Agent cannot write a line that looks
 // like a line of the step.
-const agentTextPrefix = "│ "
+const agentTextPrefix = initconstants.AgentTextPrefix
 
 const (
 	agentPollInterval = 2 * time.Second
