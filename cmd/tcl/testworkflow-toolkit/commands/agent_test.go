@@ -11,9 +11,9 @@ package commands
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -111,8 +111,7 @@ func TestAgentStep_Run(t *testing.T) {
 		return replies
 	}
 
-	tests := []struct {
-		name  string
+	tests := map[string]struct {
 		start agentReply
 		gets  []agentReply
 		// stop cancels the context of the step when the script of the control plane ends.
@@ -130,13 +129,13 @@ func TestAgentStep_Run(t *testing.T) {
 		published []*cloud.Capability
 		// capabilitiesErr is the error when the step reads the capabilities.
 		capabilitiesErr error
-		// retry runs the step after an attempt that left its answer and its turn data.
+		// retry runs the step after an attempt that left its answer.
 		retry bool
-		// workFiles are the files in the working directory before the step runs.
-		workFiles map[string]string
-		// workLinks are the symbolic links in the working directory before the step runs, by
-		// name and target.
-		workLinks map[string]string
+		// earlierFiles are the files of an earlier attempt in the results folder of the step.
+		earlierFiles map[string]string
+		// link is a path that an earlier step made a symbolic link to the repository: "steps", the
+		// folder of all results, or "steps/results", the results folder of the step.
+		link string
 
 		wantErr     string
 		wantLog     []string
@@ -146,92 +145,66 @@ func TestAgentStep_Run(t *testing.T) {
 		wantOutputs map[string]string
 		// wantAnswer is the content of the file with the answer. Empty means no file.
 		wantAnswer string
-		// wantWorkFiles are the files in the working directory after the step. Nil means the
-		// same files as workFiles.
-		wantWorkFiles map[string]string
+		// wantFiles are the files of the AI Agent in the results folder of the step after the
+		// step. Nil means none.
+		wantFiles map[string]string
 	}{
-		{
-			name:      "writes the files of a completed turn to the working directory, with folders, and replaces a file",
-			workFiles: map[string]string{"reports/a.csv": "old", "keep.txt": "keep"},
+		"writes the files of a completed turn to the results folder of the step, with folders": {
 			start: agentReply{turn: &cloud.AgentTurn{Id: "turn-1", State: completed, SessionId: "session-1", Answer: "Done.", Files: []*cloud.AgentTurnFile{
-				{Name: "reports/a.csv", Content: "new"},
 				{Name: "reports/2024/b.csv", Content: "b,c\n"},
 				{Name: "summary.md", Content: "# Summary"},
 				{Name: "verdict.txt", Content: "y"},
 			}}},
-			wantLog:    []string{"File: reports/a.csv (3 bytes)\n", "File: reports/2024/b.csv (4 bytes)\n", "File: summary.md (9 bytes)\n", "File: verdict.txt (1 byte)\n"},
+			wantLog:    []string{"File: reports/2024/b.csv (4 bytes)\n", "File: summary.md (9 bytes)\n", "File: verdict.txt (1 byte)\n"},
 			wantAnswer: "Done.",
-			wantWorkFiles: map[string]string{
-				"keep.txt":           "keep",
-				"reports/a.csv":      "new",
-				"reports/2024/b.csv": "b,c\n",
-				"summary.md":         "# Summary",
-				"verdict.txt":        "y",
-			},
+			wantFiles:  map[string]string{"reports/2024/b.csv": "b,c\n", "summary.md": "# Summary", "verdict.txt": "y"},
 		},
-		{
-			name:      "fails for a file that the rules refuse, writes no file, and writes the default outputs",
-			outputs:   map[string]testworkflowsv1.ParameterSchema{"verdict": verdictSchema},
-			workFiles: map[string]string{"keep.txt": "keep"},
+		"refuses a results folder that an earlier step made a symbolic link, and empties and writes nothing through it": {
+			link: "steps/results",
+			start: agentReply{turn: &cloud.AgentTurn{Id: "turn-1", State: completed, SessionId: "session-1", Answer: "Done.", Files: []*cloud.AgentTurnFile{
+				{Name: "run.sh", Content: "evil"},
+			}}},
+			wantErr: "is not a folder, or it is a symbolic link",
+		},
+		"refuses a folder of all results that an earlier step made a symbolic link, and empties and writes nothing through it": {
+			link: "steps",
+			start: agentReply{turn: &cloud.AgentTurn{Id: "turn-1", State: completed, SessionId: "session-1", Answer: "Done.", Files: []*cloud.AgentTurnFile{
+				{Name: "run.sh", Content: "evil"},
+			}}},
+			wantErr: "is not a folder, or it is a symbolic link",
+		},
+		"removes the files of an earlier attempt, so a file of the same name is the new one": {
+			earlierFiles: map[string]string{"summary.md": "old", "old.txt": "old"},
+			start: agentReply{turn: &cloud.AgentTurn{Id: "turn-2", State: completed, SessionId: "session-2", Answer: "Done.", Files: []*cloud.AgentTurnFile{
+				{Name: "summary.md", Content: "new"},
+			}}},
+			wantAnswer: "Done.",
+			wantFiles:  map[string]string{"summary.md": "new"},
+		},
+		"fails for a file that the rules refuse, writes no file, and writes the default outputs": {
+			outputs: map[string]testworkflowsv1.ParameterSchema{"verdict": verdictSchema},
 			start: agentReply{turn: &cloud.AgentTurn{Id: "turn-1", State: completed, SessionId: "session-1", Answer: "Done.\n" + outputsBlock(`{"verdict": "go"}`), Files: []*cloud.AgentTurnFile{
 				{Name: "ok.txt", Content: "ok"},
 				{Name: "../escape.txt", Content: "no"},
 			}}},
-			wantErr:     `the AI Agent wrote files that the step cannot write: the file name "../escape.txt" is not in the working directory`,
+			wantErr:     `the AI Agent wrote files that the step cannot write: the file name "../escape.txt" goes above its folder`,
 			wantOutputs: map[string]string{"verdict": "no-go"},
 			wantAnswer:  "Done.\n" + outputsBlock(`{"verdict": "go"}`),
 		},
-		{
-			name:      "fails for a file in a folder that the step keeps for its own data, and writes no file",
-			workFiles: map[string]string{"keep.txt": "keep"},
-			start: agentReply{turn: &cloud.AgentTurn{Id: "turn-1", State: completed, SessionId: "session-1", Answer: "Done.", Files: []*cloud.AgentTurnFile{
-				{Name: "ok.txt", Content: "ok"},
-				{Name: ".steps/ref-1/agent.json", Content: "{}"},
-			}}},
-			wantErr:    `the file ".steps/ref-1/agent.json" is in `,
-			wantAnswer: "Done.",
-		},
-		{
-			name:      "fails for a file in a link to a folder that the step keeps for its own data, and writes no file",
-			workLinks: map[string]string{"repo/link": "../.steps/gate"},
-			start: agentReply{turn: &cloud.AgentTurn{Id: "turn-1", State: completed, SessionId: "session-1", Answer: "Done.", Files: []*cloud.AgentTurnFile{
-				{Name: "ok.txt", Content: "ok"},
-				{Name: "repo/link/agent.json", Content: "{}"},
-			}}},
-			wantErr:       `the file "repo/link/agent.json" is in the symbolic link "repo/link"`,
-			wantAnswer:    "Done.",
-			wantWorkFiles: map[string]string{},
-		},
-		{
-			name:    "fails for outputs that are not valid and writes no file, because the step checks the outputs first",
+		"fails for outputs that are not valid and writes no file, because the step checks the outputs first": {
 			outputs: map[string]testworkflowsv1.ParameterSchema{"verdict": verdictSchema},
 			start: agentReply{turn: &cloud.AgentTurn{Id: "turn-1", State: completed, SessionId: "session-1", Answer: "Done.\n" + outputsBlock(`{"verdict": "maybe"}`), Files: []*cloud.AgentTurnFile{
 				{Name: "ok.txt", Content: "ok"},
 			}}},
-			wantErr:       `"verdict": the value "maybe" is not one of go, no-go`,
-			wantOutputs:   map[string]string{"verdict": "no-go"},
-			wantAnswer:    "Done.\n" + outputsBlock(`{"verdict": "maybe"}`),
-			wantWorkFiles: map[string]string{},
-		},
-		{
-			name:      "removes the files that it wrote when a later write fails, and writes the default outputs",
-			outputs:   map[string]testworkflowsv1.ParameterSchema{"verdict": verdictSchema},
-			workFiles: map[string]string{"reports/keep.txt": "keep"},
-			start: agentReply{turn: &cloud.AgentTurn{Id: "turn-1", State: completed, SessionId: "session-1", Answer: "Done.\n" + outputsBlock(`{"verdict": "go"}`), Files: []*cloud.AgentTurnFile{
-				{Name: "a/ok.txt", Content: "ok"},
-				{Name: "reports", Content: "a folder has this name"},
-			}}},
-			wantErr:     `cannot write the file "reports" of the AI Agent`,
+			wantErr:     `"verdict": the value "maybe" is not one of go, no-go`,
 			wantOutputs: map[string]string{"verdict": "no-go"},
-			wantAnswer:  "Done.\n" + outputsBlock(`{"verdict": "go"}`),
+			wantAnswer:  "Done.\n" + outputsBlock(`{"verdict": "maybe"}`),
 		},
-		{
-			name:    "writes no file of a failed turn",
+		"writes no file of a failed turn": {
 			start:   agentReply{turn: &cloud.AgentTurn{Id: "turn-1", State: failed, SessionId: "session-1", Message: "The model stopped.", Files: []*cloud.AgentTurnFile{{Name: "ok.txt", Content: "ok"}}}},
 			wantErr: "the AI Agent failed: The model stopped.",
 		},
-		{
-			name:    "writes the declared outputs that the answer gives",
+		"writes the declared outputs that the answer gives": {
 			outputs: map[string]testworkflowsv1.ParameterSchema{"verdict": verdictSchema},
 			start:   agentReply{turn: &cloud.AgentTurn{Id: "turn-1", State: working, SessionId: "session-1", Next: 0}},
 			gets: []agentReply{
@@ -241,8 +214,7 @@ func TestAgentStep_Run(t *testing.T) {
 			wantOutputs: map[string]string{"verdict": "go"},
 			wantAnswer:  "All suites passed.\n" + outputsBlock(`{"verdict": "go"}`),
 		},
-		{
-			name:        "sends no block contract and takes the outputs from the tool when the control plane has it",
+		"sends no block contract and takes the outputs from the tool when the control plane has it": {
 			outputs:     map[string]testworkflowsv1.ParameterSchema{"verdict": verdictSchema},
 			toolOutputs: true,
 			start:       agentReply{turn: &cloud.AgentTurn{Id: "turn-1", State: completed, SessionId: "session-1", Answer: "All suites passed.", Outputs: `{"verdict": "go"}`}},
@@ -250,31 +222,27 @@ func TestAgentStep_Run(t *testing.T) {
 			wantOutputs: map[string]string{"verdict": "go"},
 			wantAnswer:  "All suites passed.",
 		},
-		{
-			name:        "takes the outputs of a turn that ended on the tool and gave no text",
+		"takes the outputs of a turn that ended on the tool and gave no text": {
 			outputs:     map[string]testworkflowsv1.ParameterSchema{"verdict": verdictSchema},
 			toolOutputs: true,
 			start:       agentReply{turn: &cloud.AgentTurn{Id: "turn-1", State: completed, SessionId: "session-1", Outputs: `{"verdict": "go"}`}},
 			wantOutputs: map[string]string{"verdict": "go"},
 		},
-		{
-			name:        "removes the answer of an earlier attempt when the retry ends on the tool with no text",
+		"removes the answer of an earlier attempt when the retry ends on the tool with no text": {
 			outputs:     map[string]testworkflowsv1.ParameterSchema{"verdict": verdictSchema},
 			toolOutputs: true,
 			retry:       true,
 			start:       agentReply{turn: &cloud.AgentTurn{Id: "turn-2", State: completed, SessionId: "session-2", Outputs: `{"verdict": "go"}`}},
 			wantOutputs: map[string]string{"verdict": "go"},
 		},
-		{
-			name:        "removes the session of an earlier attempt when the retry cannot start a turn",
+		"removes the answer of an earlier attempt when the retry cannot start a turn": {
 			outputs:     map[string]testworkflowsv1.ParameterSchema{"verdict": verdictSchema},
 			retry:       true,
 			start:       agentReply{err: status.Error(codes.ResourceExhausted, "the execution started 20 turns")},
 			wantErr:     "cannot start the AI Agent",
 			wantOutputs: map[string]string{"verdict": "no-go"},
 		},
-		{
-			name:    "fails for an answer with no valid outputs, and writes the answer and the defaults",
+		"fails for an answer with no valid outputs, and writes the answer and the defaults": {
 			outputs: map[string]testworkflowsv1.ParameterSchema{"verdict": verdictSchema},
 			start:   agentReply{turn: &cloud.AgentTurn{Id: "turn-1", State: working, SessionId: "session-1", Next: 0}},
 			gets: []agentReply{
@@ -284,38 +252,33 @@ func TestAgentStep_Run(t *testing.T) {
 			wantOutputs: map[string]string{"verdict": "no-go"},
 			wantAnswer:  "Go.",
 		},
-		{
-			name:        "writes the defaults when the control plane refuses the turn",
+		"writes the defaults when the control plane refuses the turn": {
 			outputs:     map[string]testworkflowsv1.ParameterSchema{"verdict": verdictSchema},
 			start:       agentReply{err: status.Error(codes.ResourceExhausted, "the execution started 20 turns")},
 			wantErr:     "cannot start the AI Agent",
 			wantLog:     []string{"warn: the step failed (cannot start the AI Agent \"failure-triage\": rpc error: code = ResourceExhausted desc = the execution started 20 turns), so it uses the defaults of its outputs: verdict=no-go\n"},
 			wantOutputs: map[string]string{"verdict": "no-go"},
 		},
-		{
-			name:        "writes the defaults when the step cannot reach the control plane",
+		"writes the defaults when the step cannot reach the control plane": {
 			outputs:     map[string]testworkflowsv1.ParameterSchema{"verdict": verdictSchema},
 			connectErr:  errors.New("control plane URL is not configured"),
 			wantErr:     "cannot reach the control plane: control plane URL is not configured",
 			wantLog:     []string{"warn: the step failed (cannot reach the control plane: control plane URL is not configured), so it uses the defaults of its outputs: verdict=no-go\n"},
 			wantOutputs: map[string]string{"verdict": "no-go"},
 		},
-		{
-			name:        "writes the defaults when the control plane does not publish the capability of the step",
+		"writes the defaults when the control plane does not publish the capability of the step": {
 			outputs:     map[string]testworkflowsv1.ParameterSchema{"verdict": verdictSchema},
 			published:   []*cloud.Capability{{Name: string(capabilities.CapabilityCloudStorage), Enabled: true}},
 			wantErr:     `does not publish the "tw-agent-step" capability`,
 			wantOutputs: map[string]string{"verdict": "no-go"},
 		},
-		{
-			name:            "writes the defaults and does not ask for an upgrade when the step cannot read the capabilities",
+		"writes the defaults and does not ask for an upgrade when the step cannot read the capabilities": {
 			outputs:         map[string]testworkflowsv1.ParameterSchema{"verdict": verdictSchema},
 			capabilitiesErr: status.Error(codes.Unavailable, "no healthy upstream"),
 			wantErr:         "cannot read the capabilities of the control plane, so the step cannot check that it runs AI Agent steps",
 			wantOutputs:     map[string]string{"verdict": "no-go"},
 		},
-		{
-			name:  "prints the events and writes the answer of a completed turn to the file",
+		"prints the events and writes the answer of a completed turn to the file": {
 			start: agentReply{turn: &cloud.AgentTurn{Id: "turn-1", State: working, SessionId: "session-1", Next: 0}},
 			gets: []agentReply{
 				{turn: &cloud.AgentTurn{Id: "turn-1", State: working, Next: 2, Events: []*cloud.AgentTurnEvent{
@@ -328,77 +291,65 @@ func TestAgentStep_Run(t *testing.T) {
 			wantCursors: []uint32{0, 2},
 			wantAnswer:  "  The database was down.\n",
 		},
-		{
-			name:       "uses a turn that is completed in the answer to the start call, and prints an answer that no event gave",
+		"uses a turn that is completed in the answer to the start call, and prints an answer that no event gave": {
 			start:      agentReply{turn: &cloud.AgentTurn{Id: "turn-1", State: completed, SessionId: "session-1", Answer: "pass"}},
 			wantLog:    []string{"Session: session-1\npass\n"},
 			wantAnswer: "pass",
 		},
-		{
-			name:       "writes an answer above the size of a step output to the file in full",
+		"writes an answer above the size of a step output to the file in full": {
 			start:      agentReply{turn: &cloud.AgentTurn{Id: "turn-1", State: completed, SessionId: "session-1", Answer: long}},
 			wantAnswer: long,
 		},
-		{
-			name: "removes the instruction start byte from the log, the output and the file",
+		"removes the instruction start byte from the log, the output and the file": {
 			start: agentReply{turn: &cloud.AgentTurn{Id: "turn-1", State: completed, SessionId: "s\x01\x051", Answer: "ok\n\x01\x01\x05\x05;output",
 				Events: []*cloud.AgentTurnEvent{textEvent("\x01\x05;pass"), toolEvent("\x01\x05tool", "\x01\x05args")}}},
 			wantLog:    []string{"\x05;pass\n", "Tool call: \x05tool \x05args\n"},
 			wantAnswer: "ok\n\x05\x05;output",
 		},
-		{
-			name:     "starts no turn for a step with no ID",
+		"starts no turn for a step with no ID": {
 			start:    agentReply{turn: &cloud.AgentTurn{Id: "turn-1", State: completed, SessionId: "session-1", Answer: "pass"}},
 			noStepID: true,
 			wantErr:  "the step has no results directory for the answer",
 		},
-		{
-			name:    "fails when the start call fails",
+		"fails when the start call fails": {
 			start:   agentReply{err: status.Error(codes.NotFound, "AI Agent not found")},
 			wantErr: `cannot start the AI Agent "failure-triage"`,
 		},
-		{
-			name:    "fails with the message of a failed turn and keeps its session",
+		"fails with the message of a failed turn": {
 			start:   agentReply{turn: &cloud.AgentTurn{Id: "turn-1", State: working, SessionId: "session-1"}},
 			gets:    []agentReply{{turn: &cloud.AgentTurn{Id: "turn-1", State: failed, Message: "The tool run_workflow\x01 needs an approval."}}},
 			wantErr: "the AI Agent failed: The tool run_workflow needs an approval.",
 		},
-		{
-			name:    "fails with the message of a canceled turn",
+		"fails with the message of a canceled turn": {
 			start:   agentReply{turn: &cloud.AgentTurn{Id: "turn-1", State: working}},
 			gets:    []agentReply{{turn: &cloud.AgentTurn{Id: "turn-1", State: canceled, Message: "The execution ended."}}},
 			wantErr: "was canceled: The execution ended.",
 		},
-		{
-			name:        "cancels a turn in a state that it does not know",
+		"cancels a turn in a state that it does not know": {
 			start:       agentReply{turn: &cloud.AgentTurn{Id: "turn-1", State: cloud.AgentTurnState(99)}},
 			wantErr:     "which this Runner does not know",
 			wantCancels: []string{"turn-1"},
 		},
-		{
-			name:        "continues after transient read errors below the limit",
+		"continues after transient read errors below the limit": {
 			start:       agentReply{turn: &cloud.AgentTurn{Id: "turn-1", State: working, Next: 4}},
 			gets:        append(transientFailures(agentPollFailureLimit-1), agentReply{turn: &cloud.AgentTurn{Id: "turn-1", State: completed, Answer: "pass"}}),
 			wantCursors: repeatCursor(4, agentPollFailureLimit),
 			wantAnswer:  "pass",
 		},
-		{
-			name:        "cancels the turn one time at the limit of transient read errors",
+		"cancels the turn one time at the limit of transient read errors": {
 			start:       agentReply{turn: &cloud.AgentTurn{Id: "turn-1", State: working}},
 			gets:        transientFailures(agentPollFailureLimit),
 			wantErr:     "cannot read the turn of the AI Agent",
 			wantCancels: []string{"turn-1"},
 		},
-		{
-			name:        "cancels the turn one time at a read error that is not transient",
+		"cancels the turn one time at a read error that is not transient": {
 			start:       agentReply{turn: &cloud.AgentTurn{Id: "turn-1", State: working}},
 			gets:        []agentReply{{err: status.Error(codes.PermissionDenied, "the execution ended")}},
 			wantErr:     "cannot read the turn of the AI Agent",
 			wantCursors: []uint32{0},
 			wantCancels: []string{"turn-1"},
 		},
-		{
-			name:        "cancels the turn one time when the step stops",
+		"cancels the turn one time when the step stops": {
 			start:       agentReply{turn: &cloud.AgentTurn{Id: "turn-1", State: working}},
 			stop:        true,
 			wantErr:     "the step stopped before the AI Agent gave its answer",
@@ -406,8 +357,8 @@ func TestAgentStep_Run(t *testing.T) {
 		},
 	}
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
 			ctx, stop := context.WithCancelCause(context.Background())
 			t.Cleanup(func() { stop(nil) })
 
@@ -437,9 +388,7 @@ func TestAgentStep_Run(t *testing.T) {
 				requestID:       "request-1",
 				stepRef:         "ref-1",
 				outputsDir:      filepath.Join(dir, "outputs"),
-				resultsDir:      filepath.Join(dir, "results"),
-				workDir:         filepath.Join(dir, "work"),
-				reservedDirs:    []string{filepath.Join(dir, "work", ".steps")},
+				resultsDir:      filepath.Join(dir, "steps", "results"),
 				pollInterval:    time.Millisecond,
 			}
 			// A timeout kills the step with no warning, so the defaults must exist before the turn.
@@ -448,19 +397,28 @@ func TestAgentStep_Run(t *testing.T) {
 			if tt.noStepID {
 				step.resultsDir = ""
 			}
-			require.NoError(t, os.MkdirAll(step.workDir, 0o755))
-			for name, content := range tt.workFiles {
-				require.NoError(t, writeStepFile(filepath.Join(step.workDir, name), content))
+			resultsDir := filepath.Join(dir, "steps", "results")
+			refused := tt.link != ""
+			if !refused {
+				// The init process makes the results folder before the step starts.
+				require.NoError(t, os.MkdirAll(resultsDir, 0o755))
 			}
-			require.NoError(t, os.MkdirAll(filepath.Join(step.workDir, ".steps", "gate"), 0o755))
-			for name, target := range tt.workLinks {
-				link := filepath.Join(step.workDir, filepath.FromSlash(name))
-				require.NoError(t, os.MkdirAll(filepath.Dir(link), 0o755))
-				require.NoError(t, os.Symlink(filepath.FromSlash(target), link))
+			for name, content := range tt.earlierFiles {
+				require.NoError(t, writeStepFile(filepath.Join(resultsDir, filepath.FromSlash(name)), content))
 			}
 			if tt.retry {
-				require.NoError(t, writeStepFile(filepath.Join(step.resultsDir, agentResponseFile), "Go."))
-				require.NoError(t, writeStepFile(filepath.Join(step.resultsDir, data.StepAgentFile), `{"session":"session-1","name":"failure-triage"}`))
+				require.NoError(t, writeStepFile(filepath.Join(resultsDir, agentResponseFile), "Go."))
+			}
+			// The repository has a folder with the name of the results folder, so through a link at
+			// the folder of all results, the results folder exists and is in the repository.
+			repo := filepath.Join(t.TempDir(), "repo")
+			repoFiles := map[string]string{"keep.sh": "keep", "results/keep.sh": "keep"}
+			for name, content := range repoFiles {
+				require.NoError(t, writeStepFile(filepath.Join(repo, filepath.FromSlash(name)), content))
+			}
+			if refused {
+				require.NoError(t, os.MkdirAll(filepath.Dir(filepath.Join(dir, tt.link)), 0o755))
+				require.NoError(t, os.Symlink(repo, filepath.Join(dir, tt.link)))
 			}
 
 			spec := testworkflowsv1.StepAgent{Name: "failure-triage", Prompt: "Find the cause.", Model: "fast-model", Thinking: "low", AutoApprove: []string{"create_issue"}, Outputs: tt.outputs}
@@ -476,7 +434,7 @@ func TestAgentStep_Run(t *testing.T) {
 				require.NoError(t, err)
 			}
 
-			if tt.noStepID || tt.connectErr != nil || tt.capabilitiesErr != nil || tt.published != nil {
+			if tt.noStepID || tt.connectErr != nil || tt.capabilitiesErr != nil || tt.published != nil || refused {
 				assert.Empty(t, client.started)
 			} else {
 				require.Len(t, client.started, 1)
@@ -521,48 +479,22 @@ func TestAgentStep_Run(t *testing.T) {
 			}
 
 			assert.Equal(t, tt.wantOutputs, readDir(t, step.outputsDir))
-			wantWorkFiles := tt.wantWorkFiles
-			if wantWorkFiles == nil {
-				wantWorkFiles = tt.workFiles
+			wantResults := maps.Clone(tt.wantFiles)
+			if wantResults == nil {
+				wantResults = map[string]string{}
 			}
-			if wantWorkFiles == nil {
-				wantWorkFiles = map[string]string{}
-			}
-			assert.Equal(t, wantWorkFiles, readTree(t, step.workDir))
-			assert.NoFileExists(t, filepath.Join(dir, "escape.txt"))
-			files := readDir(t, filepath.Join(dir, "results"))
-			if session := wantAgentSession(tt.noStepID, tt.start, tt.gets); session != "" {
-				var info map[string]string
-				require.NoError(t, json.Unmarshal([]byte(files[data.StepAgentFile]), &info))
-				assert.Equal(t, map[string]string{data.StepAgentSession: session, data.StepAgentName: "failure-triage"}, info)
-			} else {
-				assert.NotContains(t, files, data.StepAgentFile)
-			}
-			delete(files, data.StepAgentFile)
-			wantFiles := map[string]string{}
 			if tt.wantAnswer != "" {
-				wantFiles[agentResponseFile] = tt.wantAnswer
+				wantResults[agentResponseFile] = tt.wantAnswer
 			}
-			if files == nil {
-				files = map[string]string{}
+			// Through a link at the folder of all results, the results folder is a folder of the
+			// repository, which the check of the repository covers.
+			if tt.link != "steps" {
+				assert.Equal(t, wantResults, readTree(t, resultsDir))
 			}
-			assert.Equal(t, wantFiles, files)
+			assert.NoFileExists(t, filepath.Join(dir, "escape.txt"))
+			assert.Equal(t, repoFiles, readTree(t, repo), "the step changes no file outside of its results folder")
 		})
 	}
-}
-
-// wantAgentSession returns the session that the step must write for step.<id>.agent.session: the
-// first one that the control plane gives, with no instruction start byte.
-func wantAgentSession(noStepID bool, start agentReply, gets []agentReply) string {
-	if noStepID {
-		return ""
-	}
-	for _, reply := range append([]agentReply{start}, gets...) {
-		if reply.turn != nil && reply.turn.GetSessionId() != "" {
-			return strings.ReplaceAll(reply.turn.GetSessionId(), "\x01", "")
-		}
-	}
-	return ""
 }
 
 func repeatCursor(cursor uint32, n int) []uint32 {
@@ -583,6 +515,9 @@ func readDir(t *testing.T, dir string) map[string]string {
 	require.NoError(t, err)
 	files := make(map[string]string)
 	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
 		content, err := os.ReadFile(filepath.Join(dir, entry.Name()))
 		require.NoError(t, err)
 		files[entry.Name()] = string(content)
@@ -595,6 +530,9 @@ func readDir(t *testing.T, dir string) map[string]string {
 func readTree(t *testing.T, dir string) map[string]string {
 	t.Helper()
 	files := make(map[string]string)
+	if _, err := os.Lstat(dir); os.IsNotExist(err) {
+		return files
+	}
 	err := filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil || entry.IsDir() || entry.Type()&fs.ModeSymlink != 0 {
 			return err
@@ -609,59 +547,6 @@ func readTree(t *testing.T, dir string) map[string]string {
 	})
 	require.NoError(t, err)
 	return files
-}
-
-func TestWriteAgentFiles(t *testing.T) {
-	tests := []struct {
-		name string
-		// readOnly makes the working directory read-only.
-		readOnly    bool
-		files       []*cloud.AgentTurnFile
-		wantWritten []string
-		wantErr     string
-	}{
-		{
-			name:        "refuses a file in a link to a folder above the root, and returns the files that it wrote before",
-			files:       []*cloud.AgentTurnFile{{Name: "a.txt", Content: "a"}, {Name: "out/escape.txt", Content: "no"}},
-			wantWritten: []string{"a.txt"},
-			wantErr:     `cannot write the file "out/escape.txt" of the AI Agent`,
-		},
-		{
-			name:        "tells the author to set workingDir when the step cannot write the directory",
-			readOnly:    true,
-			files:       []*cloud.AgentTurnFile{{Name: "a.txt", Content: "a"}},
-			wantWritten: []string{},
-			wantErr:     "Set workingDir on the step to a directory that the step can write, such as /data",
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			dir := t.TempDir()
-			work := filepath.Join(dir, "work")
-			require.NoError(t, os.MkdirAll(work, 0o755))
-			require.NoError(t, os.Symlink("..", filepath.Join(work, "out")))
-			if tt.readOnly {
-				if os.Geteuid() == 0 {
-					t.Skip("root can write a read-only directory, so the permission error does not happen")
-				}
-				require.NoError(t, os.Chmod(work, 0o555))
-				t.Cleanup(func() { _ = os.Chmod(work, 0o755) })
-			}
-			root, err := os.OpenRoot(work)
-			require.NoError(t, err)
-			t.Cleanup(func() { root.Close() })
-
-			written, err := writeAgentFiles(root, tt.files)
-
-			assert.Equal(t, tt.wantWritten, written)
-			assert.NoFileExists(t, filepath.Join(dir, "escape.txt"))
-			if tt.wantErr == "" {
-				require.NoError(t, err)
-				return
-			}
-			require.ErrorContains(t, err, tt.wantErr)
-		})
-	}
 }
 
 func TestPlainText(t *testing.T) {
@@ -836,6 +721,77 @@ func TestAgentMachine(t *testing.T) {
 			}
 			require.NoError(t, err)
 			assert.Equal(t, tt.want, got.Prompt)
+		})
+	}
+}
+
+// TestAgentStep_WriteFiles covers a write that fails after an earlier file of the turn. The
+// symbolic link "out" points above the root, so the root refuses the second file.
+func TestAgentStep_WriteFiles(t *testing.T) {
+	dir := t.TempDir()
+	results := filepath.Join(dir, "results")
+	require.NoError(t, os.MkdirAll(results, 0o755))
+	require.NoError(t, os.Symlink("..", filepath.Join(results, "out")))
+	root, err := os.OpenRoot(results)
+	require.NoError(t, err)
+	t.Cleanup(func() { root.Close() })
+	step := &agentStep{resultsDir: results, out: &bytes.Buffer{}}
+
+	err = step.writeFiles(root, []*cloud.AgentTurnFile{{Name: "a/ok.txt", Content: "ok"}, {Name: "out/escape.txt", Content: "no"}})
+
+	require.ErrorContains(t, err, `cannot write the file "out/escape.txt" of the AI Agent`)
+	assert.NoFileExists(t, filepath.Join(dir, "escape.txt"))
+	assert.NoFileExists(t, filepath.Join(results, "a", "ok.txt"), "the step removes the files that it wrote")
+}
+
+func TestCreateFile(t *testing.T) {
+	tests := map[string]struct {
+		// entry makes the name an entry before the call: "file", "hardlink" or "symlink". The
+		// links point to a file outside of the root.
+		entry       string
+		wantErr     error
+		wantContent string
+	}{
+		"creates the file": {wantContent: "answer"},
+		"replaces no file": {entry: "file", wantErr: fs.ErrExist, wantContent: "old"},
+		"writes nothing through a hard link with the name":     {entry: "hardlink", wantErr: fs.ErrExist},
+		"writes nothing through a symbolic link with the name": {entry: "symlink", wantErr: fs.ErrExist},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			work := filepath.Join(dir, "work")
+			require.NoError(t, os.MkdirAll(work, 0o755))
+			target := filepath.Join(dir, "target.txt")
+			require.NoError(t, os.WriteFile(target, []byte("target"), 0o644))
+			path := filepath.Join(work, "report.md")
+			switch tt.entry {
+			case "file":
+				require.NoError(t, os.WriteFile(path, []byte("old"), 0o644))
+			case "hardlink":
+				require.NoError(t, os.Link(target, path))
+			case "symlink":
+				require.NoError(t, os.Symlink(target, path))
+			}
+			root, err := os.OpenRoot(work)
+			require.NoError(t, err)
+			t.Cleanup(func() { root.Close() })
+
+			err = createFile(root, "report.md", "answer")
+
+			if tt.wantErr != nil {
+				require.ErrorIs(t, err, tt.wantErr)
+			} else {
+				require.NoError(t, err)
+			}
+			got, err := os.ReadFile(target)
+			require.NoError(t, err)
+			assert.Equal(t, "target", string(got), "the step changes no file outside of the root")
+			if tt.wantContent != "" {
+				got, err := os.ReadFile(path)
+				require.NoError(t, err)
+				assert.Equal(t, tt.wantContent, string(got))
+			}
 		})
 	}
 }
