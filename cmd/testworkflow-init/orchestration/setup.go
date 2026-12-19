@@ -207,6 +207,39 @@ func (c *setup) sensitiveValues(minLength int) []string {
 			appendIfSensitive(os.Getenv(k))
 		}
 	}
+	return appendSensitiveForms(words)
+}
+
+// minSensitiveLineLength is the shortest line of a multiline value that the masking adds on its
+// own. A shorter line, such as "}" in a JSON key, matches too much of other text.
+const minSensitiveLineLength = 4
+
+// sensitiveLineBreaks gives each line break the form "\n". A log viewer also starts a line at a
+// carriage return and at the Unicode line and paragraph separators.
+var sensitiveLineBreaks = strings.NewReplacer("\r\n", "\n", "\r", "\n", "\u2028", "\n", "\u2029", "\n")
+
+// appendSensitiveForms adds more values for each multiline value. The masking matches exact bytes,
+// and the agent step changes the line breaks of the text that it prints. It adds the value
+// with the prefix of AI Agent text after each line break, and with each line break as the two
+// characters \n. It also adds each line, so a line still matches after another change.
+func appendSensitiveForms(words []string) []string {
+	for _, word := range words {
+		if !strings.ContainsAny(word, "\r\n\u2028\u2029") {
+			continue
+		}
+		normalized := sensitiveLineBreaks.Replace(word)
+		// The step trims the text of the AI Agent, so a line break at an end is not in the log.
+		for _, value := range []string{normalized, strings.Trim(normalized, "\n")} {
+			words = append(words,
+				strings.ReplaceAll(value, "\n", "\n"+constants.AgentTextPrefix),
+				strings.ReplaceAll(value, "\n", `\n`))
+		}
+		for _, line := range strings.Split(normalized, "\n") {
+			if line = strings.TrimSpace(line); len(line) >= minSensitiveLineLength {
+				words = append(words, line)
+			}
+		}
+	}
 	return words
 }
 
