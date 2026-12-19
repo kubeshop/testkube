@@ -743,3 +743,55 @@ func TestAgentStep_WriteFiles(t *testing.T) {
 	assert.NoFileExists(t, filepath.Join(dir, "escape.txt"))
 	assert.NoFileExists(t, filepath.Join(results, "a", "ok.txt"), "the step removes the files that it wrote")
 }
+
+func TestCreateFile(t *testing.T) {
+	tests := map[string]struct {
+		// entry makes the name an entry before the call: "file", "hardlink" or "symlink". The
+		// links point to a file outside of the root.
+		entry       string
+		wantErr     error
+		wantContent string
+	}{
+		"creates the file": {wantContent: "answer"},
+		"replaces no file": {entry: "file", wantErr: fs.ErrExist, wantContent: "old"},
+		"writes nothing through a hard link with the name":     {entry: "hardlink", wantErr: fs.ErrExist},
+		"writes nothing through a symbolic link with the name": {entry: "symlink", wantErr: fs.ErrExist},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			work := filepath.Join(dir, "work")
+			require.NoError(t, os.MkdirAll(work, 0o755))
+			target := filepath.Join(dir, "target.txt")
+			require.NoError(t, os.WriteFile(target, []byte("target"), 0o644))
+			path := filepath.Join(work, "report.md")
+			switch tt.entry {
+			case "file":
+				require.NoError(t, os.WriteFile(path, []byte("old"), 0o644))
+			case "hardlink":
+				require.NoError(t, os.Link(target, path))
+			case "symlink":
+				require.NoError(t, os.Symlink(target, path))
+			}
+			root, err := os.OpenRoot(work)
+			require.NoError(t, err)
+			t.Cleanup(func() { root.Close() })
+
+			err = createFile(root, "report.md", "answer")
+
+			if tt.wantErr != nil {
+				require.ErrorIs(t, err, tt.wantErr)
+			} else {
+				require.NoError(t, err)
+			}
+			got, err := os.ReadFile(target)
+			require.NoError(t, err)
+			assert.Equal(t, "target", string(got), "the step changes no file outside of the root")
+			if tt.wantContent != "" {
+				got, err := os.ReadFile(path)
+				require.NoError(t, err)
+				assert.Equal(t, tt.wantContent, string(got))
+			}
+		})
+	}
+}

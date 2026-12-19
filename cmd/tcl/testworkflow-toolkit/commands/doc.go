@@ -49,8 +49,11 @@
 //     later step never reads the answer or the files of an earlier attempt.
 //   - An earlier step can write in the folder of all step results, so it can replace that folder
 //     or the results folder of this step with a symbolic link, for example to the repository.
-//     The command fails when either one is a symbolic link or not a folder. It removes and writes
-//     each file through a root at the results folder, so no write leaves that folder.
+//     The command opens each level through a root at the level above it, and fails when either
+//     one is a symbolic link or not a folder, also when a link replaces it during the open. It
+//     removes and writes each file through a root at the results folder, so no write leaves that
+//     folder. It creates each file with O_EXCL, so it writes through no link that another process
+//     puts in the folder during the turn.
 //   - agent_outputs.go gives the outputs that the step declares under `outputs`. Each one has
 //     the schema of a config parameter. The command adds a contract to the prompt: the answer
 //     ends with a fenced block with the language testkube-outputs that holds one JSON object.
