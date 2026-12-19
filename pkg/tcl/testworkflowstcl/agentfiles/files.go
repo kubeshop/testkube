@@ -43,9 +43,9 @@ func CheckName(name string) error {
 		return fmt.Errorf("the file name has %d bytes, and the maximum is %d: use a shorter name", len(name), MaxNameBytes)
 	}
 	// The step prints the name in its log. A combining mark also makes the name in the log look
-	// different from the file.
-	if strings.ContainsFunc(name, func(r rune) bool { return constants.IsHidden(r) || unicode.In(r, unicode.Mn, unicode.Me) }) {
-		return fmt.Errorf("the file name %q has a control or format character, a combining mark or a line separator: use only printable characters", name)
+	// different from the file, and a blank character makes it look like a name with a space.
+	if strings.ContainsFunc(name, func(r rune) bool { return constants.IsHidden(r) || unicode.In(r, unicode.Mn, unicode.Me) || isBlank(r) }) {
+		return fmt.Errorf("the file name %q has a control or format character, a combining mark, a line separator or a blank character: use only printable characters and the plain space", name)
 	}
 	if strings.Contains(name, `\`) {
 		return fmt.Errorf(`the file name %q has a "\": use "/" between the folders`, name)
@@ -86,6 +86,19 @@ func CheckName(name string) error {
 		}
 	}
 	return nil
+}
+
+// isBlank reports whether r shows as empty space but is not the plain space U+0020: a space
+// separator such as the no-break space, or a letter with no visible shape.
+func isBlank(r rune) bool {
+	switch r {
+	case ' ':
+		return false
+	case '\u115F', '\u1160', '\u3164', '\uFFA0', '\u2800':
+		// The Hangul fillers and the blank Braille pattern are letters and symbols with no shape.
+		return true
+	}
+	return unicode.Is(unicode.Zs, r)
 }
 
 // Check returns an error when the files of one turn break a rule: a name that CheckName
