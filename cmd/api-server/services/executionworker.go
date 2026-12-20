@@ -104,8 +104,8 @@ func CreateExecutionWorker(
 // They go in a pod annotation, and Kubernetes limits the size of all annotations together.
 const maxRootCAsSize = 32 * 1024
 
-// executionCAs returns the custom CA certificates that the runner trusts for the control plane,
-// so that the execution pod can verify the same certificate.
+// executionCAs returns the custom CA certificates that the runner trusts for the control plane.
+// The execution pod then verifies the same certificate.
 func executionCAs(cfg *config.Config) (pinned, roots, caError string) {
 	if cfg.TestkubeProTLSInsecure || cfg.TestkubeProSkipVerify {
 		return "", "", ""

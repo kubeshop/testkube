@@ -167,8 +167,8 @@ func (c WorkerConnectionConfig) Dial(ctx context.Context, logger *zap.SugaredLog
 }
 
 // TLSConfig returns the TLS settings for the connection from an execution pod to the control plane.
-// They are the same settings that the runner uses, so the pod verifies the certificate
-// unless the runner skips the verification. A nil result means a connection without TLS.
+// They are the same settings that the runner uses. So the pod verifies the certificate, unless
+// the runner skips the verification. A nil result means a connection without TLS.
 func (c WorkerConnectionConfig) TLSConfig(systemRoots *x509.CertPool) (*tls.Config, error) {
 	if c.CAError != "" {
 		return nil, fmt.Errorf("the runner cannot send its pinned CA certificates: %s", c.CAError)
@@ -191,9 +191,9 @@ func (c WorkerConnectionConfig) TLSConfig(systemRoots *x509.CertPool) (*tls.Conf
 	if systemRoots != nil {
 		roots = systemRoots.Clone()
 	}
-	// The pod runs in the image of a step, so its system roots can be a different set from the roots of
-	// the runner, for example when the step sets SSL_CERT_FILE. The fallback roots are the public roots
-	// that the runner image has, so a public certificate verifies in every step image.
+	// The pod runs in the image of a step, so its system roots can differ from the roots of the
+	// runner. For example, the step can set SSL_CERT_FILE. The fallback roots are the public roots of
+	// the runner image. So a public certificate verifies in every step image.
 	addFallbackRoots(roots)
 	if c.RootCAs != "" && !roots.AppendCertsFromPEM([]byte(c.RootCAs)) {
 		return nil, errors.New("the CA certificates of the runner contain no valid PEM certificate")
