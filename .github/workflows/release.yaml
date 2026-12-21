@@ -150,11 +150,16 @@ jobs:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           TAG: ${{ github.ref_name }}
         run: |
-          if [ "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null)" = "false" ]; then
-            echo "skip_publish=true" >> "$GITHUB_OUTPUT"
+          # Fail closed: only "release not found" means there is no release.
+          if draft=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>"$RUNNER_TEMP/gh-err.txt"); then
+            if [ "$draft" = "false" ]; then skip=true; else skip=false; fi
+          elif grep -q "release not found" "$RUNNER_TEMP/gh-err.txt"; then
+            skip=false
           else
-            echo "skip_publish=false" >> "$GITHUB_OUTPUT"
+            cat "$RUNNER_TEMP/gh-err.txt" >&2
+            exit 1
           fi
+          echo "skip_publish=$skip" >> "$GITHUB_OUTPUT"
       - name: Run GoReleaser
         uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:

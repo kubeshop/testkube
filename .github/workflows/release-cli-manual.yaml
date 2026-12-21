@@ -192,12 +192,16 @@ jobs:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           TAG: ${{ steps.tag.outputs.tag }}
         run: |
-          # Skip publish only for a published release; a draft is resumed (use_existing_draft).
-          if [ "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null)" = "false" ]; then
-            echo "skip_publish=true" >> "$GITHUB_OUTPUT"
+          # Fail closed: only "release not found" means there is no release.
+          if draft=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>"$RUNNER_TEMP/gh-err.txt"); then
+            if [ "$draft" = "false" ]; then skip=true; else skip=false; fi
+          elif grep -q "release not found" "$RUNNER_TEMP/gh-err.txt"; then
+            skip=false
           else
-            echo "skip_publish=false" >> "$GITHUB_OUTPUT"
+            cat "$RUNNER_TEMP/gh-err.txt" >&2
+            exit 1
           fi
+          echo "skip_publish=$skip" >> "$GITHUB_OUTPUT"
       - name: Install cosign
         uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
         with:

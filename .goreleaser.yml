@@ -78,8 +78,11 @@ release:
   # Tags that have the format v1.0.0-rc1 will mark the release as a pre-release (i.e. not ready for production)
   # Other tags will be marked as ready for production
   prerelease: auto
-  # Resume the draft of an interrupted run instead of creating a second one.
+  # Resume the draft of an interrupted run instead of creating a second one,
+  # replacing the assets it already has (published releases are skipped by the
+  # release check in the workflows, so only drafts are ever replaced).
   use_existing_draft: true
+  replace_existing_artifacts: true
 
 brews:
   - repository:
