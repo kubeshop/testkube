@@ -265,7 +265,8 @@ jobs:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           TAG: ${{ steps.tag.outputs.tag }}
         run: |
-          if ! gh api -H 'Accept: application/vnd.github.raw' repos/kubeshop/homebrew-testkube/contents/testkube.rb | grep -q "version \"${TAG}\""; then
+          formula=$(gh api -H 'Accept: application/vnd.github.raw' repos/kubeshop/homebrew-testkube/contents/testkube.rb)
+          if ! grep -qF "version \"${TAG}\"" <<<"$formula"; then
             echo "::error::kubeshop/homebrew-testkube is not at ${TAG}. Publish was skipped because the release is already published, so bump testkube.rb by hand with the sha256 values from the published checksums.txt."
             exit 1
           fi
