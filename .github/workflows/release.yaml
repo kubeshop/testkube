@@ -140,12 +140,27 @@ jobs:
         uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
         with:
           cosign-release: v3.1.4
+      # With immutable releases a published release cannot be changed, so a re-run
+      # after publish (for example when the brew or apt step failed) must not
+      # publish again. A draft left by an interrupted run is reused instead
+      # (use_existing_draft in .goreleaser.yml).
+      - name: Check if a published GitHub release already exists
+        id: release-check
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if [ "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null)" = "false" ]; then
+            echo "skip_publish=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip_publish=false" >> "$GITHUB_OUTPUT"
+          fi
       - name: Run GoReleaser
         uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
           distribution: goreleaser-pro
           version: 'v2.18.3' # 2.4.4 fails with "no such file or directory"
-          args: release -f .goreleaser.yml
+          args: release -f .goreleaser.yml${{ steps.release-check.outputs.skip_publish == 'true' && ' --skip=publish' || '' }}
         env:
           GITHUB_TOKEN: ${{ steps.app-token.outputs.token }}
           ANALYTICS_TRACKING_ID: "${{secrets.TESTKUBE_CLI_GA_MEASUREMENT_ID}}"
