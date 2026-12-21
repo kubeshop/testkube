@@ -118,20 +118,9 @@ func handleExecuteAction(action *lite.ActionExecute, ctx *ExecutionContext) Acti
 			ErrorCode:         constants.CodeInputError,
 		}
 	}
-	if action.Kubernetes {
-		workflowEnv, _ := json.Marshal(orchestration.Setup.MoveStepEnvToData())
-		_ = os.Setenv(constants.EnvWorkflowEnv, string(workflowEnv))
-	} else {
-		_ = os.Unsetenv(constants.EnvWorkflowEnv)
-	}
+	exportWorkflowEnv(action.Kubernetes)
 	if action.Toolkit {
-		// A container that holds the internal config in its own environment (the setup container, and every
-		// container with the service account token) uses it rather than the copy in the shared state file.
-		internalConfig := ctx.InternalConfig
-		if fromPod := orchestration.Setup.GetInternalConfig(); fromPod.Resource.Id != "" {
-			internalConfig = fromPod
-		}
-		serialized, _ := json.Marshal(internalConfig)
+		serialized, _ := json.Marshal(toolkitInternalConfig(ctx.InternalConfig))
 		_ = os.Setenv("TK_CFG", string(serialized))
 		_ = os.Setenv(constants.EnvStepErrorFile, constants.StepErrorPath)
 		_ = os.Setenv(constants.EnvStepReasonFile, constants.StepReasonPath)
@@ -452,4 +441,25 @@ func shouldRetry(ctx context.Context, step *data.StepData, hasTimeout bool, hasO
 	}
 	shouldStop, _ := expr.Static().BoolValue()
 	return !shouldStop
+}
+
+// exportWorkflowEnv gives a toolkit step with the service account token the workflow env only as data
+// (TK_WORKFLOW_ENV, read by the env.* resolver), never in its process environment (TKC-8236).
+func exportWorkflowEnv(kubernetes bool) {
+	if !kubernetes {
+		_ = os.Unsetenv(constants.EnvWorkflowEnv)
+		return
+	}
+	workflowEnv, _ := json.Marshal(orchestration.Setup.MoveStepEnvToData())
+	_ = os.Setenv(constants.EnvWorkflowEnv, string(workflowEnv))
+}
+
+// toolkitInternalConfig returns the internal config for a toolkit step. A container that holds it in its own
+// environment (the setup container, and every container with the service account token) uses that rather than the
+// copy in the shared state file, which an earlier user step can write (TKC-8236).
+func toolkitInternalConfig(fromState testworkflowconfig.InternalConfig) testworkflowconfig.InternalConfig {
+	if fromPod := orchestration.Setup.GetInternalConfig(); fromPod.Resource.Id != "" {
+		return fromPod
+	}
+	return fromState
 }

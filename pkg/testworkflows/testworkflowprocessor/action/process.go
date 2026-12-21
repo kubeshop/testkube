@@ -86,12 +86,11 @@ func process(currentStatus string, parents []string, stage stage2.Stage, parentC
 		}
 		actions = append(actions, actiontypes.Action{
 			Execute: &lite.ActionExecute{
-				Ref:      exec.Ref(),
-				Negative: exec.Negative(),
-				Toolkit:  toolkit,
-				Pure:     pure,
-				// The flag only counts for a toolkit stage, so a user step can never claim the token.
-				Kubernetes: toolkit && exec.KubernetesAccess(),
+				Ref:        exec.Ref(),
+				Negative:   exec.Negative(),
+				Toolkit:    toolkit,
+				Pure:       pure,
+				Kubernetes: kubernetesStage(exec, toolkit),
 			},
 		})
 	}
@@ -173,4 +172,10 @@ func Process(root stage2.Stage, inheritedPure *bool, machines ...expressions.Mac
 
 		return actions, errors.Wrap(err, "processing operations")
 	}
+}
+
+// kubernetesStage reports whether a stage runs a toolkit step with the service account token. The flag only counts for
+// a toolkit stage, so a user step can never claim the token.
+func kubernetesStage(exec stage2.ContainerStage, toolkit bool) bool {
+	return toolkit && exec.KubernetesAccess()
 }

@@ -77,18 +77,7 @@ func RunInitWithContext(ctx context.Context, groupIndex int) (int, error) {
 
 	dispatcher := NewActionDispatcher()
 
-	// A container with the service account token runs the actions of the pod annotation, never the copy in the state
-	// file, which an earlier user step can write.
-	if trusted := orchestration.Setup.GetTrustedActionGroups(); trusted != nil {
-		if int(groupIndex) < 0 || int(groupIndex) >= len(trusted) {
-			return int(constants.CodeInputError), fmt.Errorf("unknown trusted actions group %d", groupIndex)
-		}
-		if err := state.ReplaceActions(int(groupIndex), trusted[groupIndex]); err != nil {
-			return int(constants.CodeInputError), err
-		}
-	}
-
-	actions, err := state.GetActions(int(groupIndex))
+	actions, err := groupActions(state, int(groupIndex))
 	if err != nil {
 		return int(constants.CodeInputError), fmt.Errorf("failed to get actions: %w", err)
 	}
@@ -196,4 +185,24 @@ func setupControlServer(getStep func(string) *data.StepData, getCurrentRef func(
 	}
 
 	return stopControlServer, nil
+}
+
+// actionsState is the part of the init state that holds the actions of the containers.
+type actionsState interface {
+	ReplaceActions(groupIndex int, actions []lite.LiteAction) error
+	GetActions(groupIndex int) ([]lite.LiteAction, error)
+}
+
+// groupActions returns the actions of a container. A container with the service account token runs the actions of
+// the pod annotation, never the copy in the state file, which an earlier user step can write (TKC-8236).
+func groupActions(state actionsState, groupIndex int) ([]lite.LiteAction, error) {
+	if trusted := orchestration.Setup.GetTrustedActionGroups(); trusted != nil {
+		if groupIndex < 0 || groupIndex >= len(trusted) {
+			return nil, fmt.Errorf("unknown trusted actions group %d", groupIndex)
+		}
+		if err := state.ReplaceActions(groupIndex, trusted[groupIndex]); err != nil {
+			return nil, err
+		}
+	}
+	return state.GetActions(groupIndex)
 }

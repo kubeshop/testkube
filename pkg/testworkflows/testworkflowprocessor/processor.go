@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"maps"
 	"path"
-	"slices"
 	"strings"
 	"time"
 
@@ -307,15 +306,6 @@ func (p *processor) Bundle(ctx context.Context, workflow *testworkflowsv1.TestWo
 	if err != nil {
 		return nil, errors.Wrap(err, "finalizing pod config")
 	}
-
-	// Security gate: the service account allow list and the volumes the workflow may use
-	gate := newSecurityGate(options)
-	if err = gate.checkServiceAccount(podConfig.ServiceAccountName); err != nil {
-		return nil, err
-	}
-	if err = gate.checkVolumes(volumes, podConfig.ServiceAccountName); err != nil {
-		return nil, err
-	}
 	disableFsGroupDefaulting := podConfig.DisableFsGroupDefaulting != nil && *podConfig.DisableFsGroupDefaulting
 	var podResources *corev1.ResourceRequirements
 	if podConfig.Resources != nil {
@@ -442,10 +432,6 @@ func (p *processor) Bundle(ctx context.Context, workflow *testworkflowsv1.TestWo
 	isolatedContainers := workflow.Spec.System != nil && workflow.Spec.System.IsolatedContainers != nil && *workflow.Spec.System.IsolatedContainers
 	actionGroups := action.Finalize(action.Group(actions, isolatedContainers), isolatedContainers)
 	containers := make([]corev1.Container, len(actionGroups))
-	kubernetesAccess := make([]bool, len(actionGroups))
-	for i := range actionGroups {
-		kubernetesAccess[i] = action.HasKubernetesAccess(actionGroups[i])
-	}
 	for i := range actionGroups {
 		var bareActions []actiontypes.Action
 		var globalEnv []testworkflowsv1.EnvVar
@@ -509,25 +495,6 @@ func (p *processor) Bundle(ctx context.Context, workflow *testworkflowsv1.TestWo
 	}
 
 	options.Config.Execution.SecretMountPaths = secretMountPaths
-
-	// Security gate: privileged containers, and the token mount that only the processor may add
-	if err = gate.checkPrivileged(containers); err != nil {
-		return nil, err
-	}
-	// The layer's pod config holds the processor's volumes too, so the workflow's own volumes come from its spec.
-	var userVolumes []corev1.Volume
-	if workflow.Spec.Pod != nil {
-		userVolumes = workflow.Spec.Pod.Volumes
-	}
-	internalVolumes := map[string]struct{}{}
-	for _, v := range volumes {
-		if !slices.ContainsFunc(userVolumes, func(u corev1.Volume) bool { return u.Name == v.Name }) {
-			internalVolumes[v.Name] = struct{}{}
-		}
-	}
-	if err = isolateKubernetesContainers(containers, kubernetesAccess, internalVolumes); err != nil {
-		return nil, err
-	}
 
 	// Apply default image pull policy for internally injected runner containers.
 	// NOTE: a default of "Never" is honored as-is (e.g. for air-gapped clusters); it
@@ -682,16 +649,10 @@ func (p *processor) Bundle(ctx context.Context, workflow *testworkflowsv1.TestWo
 	podSpec.Spec.InitContainers = containers[:len(containers)-1]
 	podSpec.Spec.Containers = containers[len(containers)-1:]
 
-	if err = gate.checkPodSecurity(&podSpec.Spec); err != nil {
+	// Security gate and the service account token (TKC-8236), see security.go
+	if err = secureBundle(options, &podSpec.Spec, actionGroups, workflow.Spec); err != nil {
 		return nil, err
 	}
-
-	// Only the toolkit containers that call the Kubernetes API get the service account token
-	gate.applyServiceAccountToken(&podSpec.Spec, kubernetesAccess)
-	mountPullSecrets(&podSpec.Spec, kubernetesAccess, collectPullSecretNames(struct {
-		Pod  *testworkflowsv1.PodConfig
-		Spec testworkflowsv1.TestWorkflowSpec
-	}{&podConfig, workflow.Spec}))
 
 	// Build job spec
 	// TODO: Add ownerReferences in case of parent pod?

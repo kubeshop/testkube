@@ -11,8 +11,11 @@ import (
 	"github.com/pkg/errors"
 	corev1 "k8s.io/api/core/v1"
 
+	testworkflowsv1 "github.com/kubeshop/testkube/api/testworkflows/v1"
 	"github.com/kubeshop/testkube/internal/common"
 	"github.com/kubeshop/testkube/pkg/imageinspector"
+	"github.com/kubeshop/testkube/pkg/testworkflows/testworkflowprocessor/action"
+	"github.com/kubeshop/testkube/pkg/testworkflows/testworkflowprocessor/action/actiontypes"
 	"github.com/kubeshop/testkube/pkg/testworkflows/testworkflowprocessor/constants"
 )
 
@@ -88,68 +91,44 @@ func (g securityGate) checkServiceAccount(name string) error {
 }
 
 // checkVolumes refuses hostPath volumes and service account token projections the workflow may not use,
-// and the volume name the processor keeps for itself.
+// and the volume names the processor keeps for itself.
 func (g securityGate) checkVolumes(volumes []corev1.Volume, serviceAccountName string) error {
 	for _, v := range volumes {
-		if v.Name == ServiceAccountTokenVolumeName || strings.HasPrefix(v.Name, PullSecretVolumePrefix) {
-			return fmt.Errorf("pod.volumes: the volume name %q is reserved for Testkube", v.Name)
-		}
-		if v.HostPath != nil && !g.allowHostPathVolumes {
-			return fmt.Errorf("pod.volumes[%s]: hostPath volumes are not allowed; an administrator allows them with ALLOW_HOST_PATH_VOLUMES", v.Name)
-		}
-		if v.Projected == nil {
-			continue
-		}
-		for _, source := range v.Projected.Sources {
-			if source.ServiceAccountToken == nil {
-				continue
-			}
-			// The token of an allowed, explicitly chosen service account is the opt-in for steps that call the
-			// Kubernetes API. The token of the default job service account carries the rights of the toolkit.
-			if !g.allowStepServiceAccountToken && !g.allowLowSecurityFields && !g.explicitServiceAccount(serviceAccountName) {
-				return fmt.Errorf("pod.volumes[%s]: a service account token is only allowed with an explicit pod.serviceAccountName "+
-					"that the runner allows, not with the default service account", v.Name)
-			}
+		if err := g.checkVolume(v, serviceAccountName); err != nil {
+			return err
 		}
 	}
 	return nil
+}
+
+func (g securityGate) checkVolume(v corev1.Volume, serviceAccountName string) error {
+	if v.Name == ServiceAccountTokenVolumeName || strings.HasPrefix(v.Name, PullSecretVolumePrefix) {
+		return fmt.Errorf("pod.volumes: the volume name %q is reserved for Testkube", v.Name)
+	}
+	if v.HostPath != nil && !g.allowHostPathVolumes {
+		return fmt.Errorf("pod.volumes[%s]: hostPath volumes are not allowed; an administrator allows them with ALLOW_HOST_PATH_VOLUMES", v.Name)
+	}
+	// The token of an allowed, explicitly chosen service account is the opt-in for steps that call the Kubernetes API.
+	// The token of the default job service account carries the rights of the toolkit.
+	tokenAllowed := g.allowStepServiceAccountToken || g.allowLowSecurityFields || g.explicitServiceAccount(serviceAccountName)
+	if !tokenAllowed && projectsServiceAccountToken(v) {
+		return fmt.Errorf("pod.volumes[%s]: a service account token is only allowed with an explicit pod.serviceAccountName "+
+			"that the runner allows, not with the default service account", v.Name)
+	}
+	return nil
+}
+
+func projectsServiceAccountToken(v corev1.Volume) bool {
+	if v.Projected == nil {
+		return false
+	}
+	return slices.ContainsFunc(v.Projected.Sources, func(s corev1.VolumeProjection) bool { return s.ServiceAccountToken != nil })
 }
 
 // baselineCapabilities are the capabilities that the baseline Pod Security Standard allows a container to add.
 var baselineCapabilities = map[corev1.Capability]struct{}{
 	"AUDIT_WRITE": {}, "CHOWN": {}, "DAC_OVERRIDE": {}, "FOWNER": {}, "FSETID": {}, "KILL": {}, "MKNOD": {},
 	"NET_BIND_SERVICE": {}, "SETFCAP": {}, "SETGID": {}, "SETPCAP": {}, "SETUID": {}, "SYS_CHROOT": {},
-}
-
-// checkPrivileged refuses privileged containers and what comes close to them: capabilities outside the baseline set
-// (SYS_ADMIN, NET_ADMIN, SYS_PTRACE, ...) and an unmasked /proc. Running as root or with privilege escalation stays
-// allowed, as in the baseline Pod Security Standard.
-func (g securityGate) checkPrivileged(containers []corev1.Container) error {
-	if g.allowPrivilegedContainers {
-		return nil
-	}
-	const hint = "an administrator allows them with ALLOW_PRIVILEGED_CONTAINERS"
-	for _, c := range containers {
-		sc := c.SecurityContext
-		if sc == nil {
-			continue
-		}
-		if sc.Privileged != nil && *sc.Privileged {
-			return errors.New("securityContext.privileged: privileged containers are not allowed; " + hint)
-		}
-		if sc.Capabilities != nil {
-			for _, capability := range sc.Capabilities.Add {
-				name := corev1.Capability(strings.TrimPrefix(strings.ToUpper(string(capability)), "CAP_"))
-				if _, ok := baselineCapabilities[name]; !ok {
-					return fmt.Errorf("securityContext.capabilities.add: %s is not allowed; %s", capability, hint)
-				}
-			}
-		}
-		if sc.ProcMount != nil && *sc.ProcMount == corev1.UnmaskedProcMount {
-			return errors.New("securityContext.procMount: Unmasked is not allowed; " + hint)
-		}
-	}
-	return nil
 }
 
 // baselineSELinuxTypes and baselineSysctls are what the baseline Pod Security Standard allows.
@@ -163,55 +142,94 @@ var (
 	}
 )
 
+// privilegedHint is the end of every message of the privileged checks.
+const privilegedHint = "; an administrator allows it with ALLOW_PRIVILEGED_CONTAINERS"
+
+// checkPrivileged refuses privileged containers and what comes close to them: capabilities outside the baseline set
+// (SYS_ADMIN, NET_ADMIN, SYS_PTRACE, ...), an unmasked /proc, SELinux types or users outside the baseline set,
+// Unconfined seccomp or AppArmor profiles and unsafe sysctls. Running as root or with privilege escalation stays
+// allowed, as in the baseline Pod Security Standard.
+func (g securityGate) checkPrivileged(spec *corev1.PodSpec) error {
+	if g.allowPrivilegedContainers {
+		return nil
+	}
+	if err := checkPodSecurityContext(spec.SecurityContext); err != nil {
+		return err
+	}
+	for _, c := range append(slices.Clone(spec.InitContainers), spec.Containers...) {
+		if err := checkContainerSecurityContext(c.SecurityContext); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func checkContainerSecurityContext(sc *corev1.SecurityContext) error {
+	if sc == nil {
+		return nil
+	}
+	if sc.Privileged != nil && *sc.Privileged {
+		return errors.New("securityContext.privileged: privileged containers are not allowed" + privilegedHint)
+	}
+	if err := checkCapabilities(sc.Capabilities); err != nil {
+		return err
+	}
+	if sc.ProcMount != nil && *sc.ProcMount == corev1.UnmaskedProcMount {
+		return errors.New("securityContext.procMount: Unmasked is not allowed" + privilegedHint)
+	}
+	if err := checkSELinux("securityContext", sc.SELinuxOptions); err != nil {
+		return err
+	}
+	return checkConfinement("securityContext", sc.SeccompProfile, sc.AppArmorProfile)
+}
+
+func checkCapabilities(c *corev1.Capabilities) error {
+	if c == nil {
+		return nil
+	}
+	for _, capability := range c.Add {
+		name := corev1.Capability(strings.TrimPrefix(strings.ToUpper(string(capability)), "CAP_"))
+		if _, ok := baselineCapabilities[name]; !ok {
+			return fmt.Errorf("securityContext.capabilities.add: %s is not allowed%s", capability, privilegedHint)
+		}
+	}
+	return nil
+}
+
+func checkPodSecurityContext(psc *corev1.PodSecurityContext) error {
+	if psc == nil {
+		return nil
+	}
+	if err := checkSELinux("pod.securityContext", psc.SELinuxOptions); err != nil {
+		return err
+	}
+	if err := checkConfinement("pod.securityContext", psc.SeccompProfile, psc.AppArmorProfile); err != nil {
+		return err
+	}
+	for _, s := range psc.Sysctls {
+		if _, ok := baselineSysctls[s.Name]; !ok {
+			return fmt.Errorf("pod.securityContext.sysctls: %s is not allowed%s", s.Name, privilegedHint)
+		}
+	}
+	return nil
+}
+
 func checkSELinux(field string, o *corev1.SELinuxOptions) error {
 	if o == nil {
 		return nil
 	}
 	if _, ok := baselineSELinuxTypes[o.Type]; !ok || o.User != "" || o.Role != "" {
-		return fmt.Errorf("%s.seLinuxOptions: only the baseline types without user or role are allowed", field)
+		return fmt.Errorf("%s.seLinuxOptions: only the baseline types without user or role are allowed%s", field, privilegedHint)
 	}
 	return nil
 }
 
 func checkConfinement(field string, seccomp *corev1.SeccompProfile, apparmor *corev1.AppArmorProfile) error {
 	if seccomp != nil && seccomp.Type == corev1.SeccompProfileTypeUnconfined {
-		return fmt.Errorf("%s.seccompProfile: Unconfined is not allowed", field)
+		return fmt.Errorf("%s.seccompProfile: Unconfined is not allowed%s", field, privilegedHint)
 	}
 	if apparmor != nil && apparmor.Type == corev1.AppArmorProfileTypeUnconfined {
-		return fmt.Errorf("%s.appArmorProfile: Unconfined is not allowed", field)
-	}
-	return nil
-}
-
-// checkPodSecurity refuses, on the final pod, the other fields that the baseline Pod Security Standard forbids:
-// SELinux types and users, Unconfined seccomp and AppArmor, and unsafe sysctls.
-func (g securityGate) checkPodSecurity(spec *corev1.PodSpec) error {
-	if g.allowPrivilegedContainers {
-		return nil
-	}
-	const hint = "; an administrator allows it with ALLOW_PRIVILEGED_CONTAINERS"
-	if psc := spec.SecurityContext; psc != nil {
-		if err := checkSELinux("pod.securityContext", psc.SELinuxOptions); err != nil {
-			return errors.New(err.Error() + hint)
-		}
-		if err := checkConfinement("pod.securityContext", psc.SeccompProfile, psc.AppArmorProfile); err != nil {
-			return errors.New(err.Error() + hint)
-		}
-		for _, s := range psc.Sysctls {
-			if _, ok := baselineSysctls[s.Name]; !ok {
-				return fmt.Errorf("pod.securityContext.sysctls: %s is not allowed%s", s.Name, hint)
-			}
-		}
-	}
-	for _, c := range append(slices.Clone(spec.InitContainers), spec.Containers...) {
-		if sc := c.SecurityContext; sc != nil {
-			if err := checkSELinux("securityContext", sc.SELinuxOptions); err != nil {
-				return errors.New(err.Error() + hint)
-			}
-			if err := checkConfinement("securityContext", sc.SeccompProfile, sc.AppArmorProfile); err != nil {
-				return errors.New(err.Error() + hint)
-			}
-		}
+		return fmt.Errorf("%s.appArmorProfile: Unconfined is not allowed%s", field, privilegedHint)
 	}
 	return nil
 }
@@ -226,8 +244,8 @@ var internalEnvGroups = map[string]struct{}{"00": {}, "01": {}, "02": {}, "03": 
 // deniedEnvPrefixes and deniedEnvNames are workflow env that a container with the token never gets: they can point
 // the toolkit at another API server, CA, binary or control plane, or make it log its requests (GODEBUG=http2debug=1
 // prints the Authorization header). This list is only the first layer: init gives a toolkit step with the token the
-// remaining workflow env as data only (TK_WORKFLOW_ENV), never in its process environment. Runner-wide env (TRANSFER_ENV_VARS) is not scoped
-// to a step and stays.
+// remaining workflow env as data only (TK_WORKFLOW_ENV), never in its process environment. Runner-wide env
+// (TRANSFER_ENV_VARS) is not scoped to a step and stays.
 var (
 	deniedEnvPrefixes = []string{"KUBERNETES_", "TK_", "TKI_", "TESTKUBE_", "LD_", "SSL_CERT_"}
 	deniedEnvNames    = map[string]struct{}{
@@ -238,8 +256,8 @@ var (
 )
 
 // systemPaths are the paths of the toolkit image that a workflow volume may not cover in a container with the token.
-var systemPaths = []string{"/toolkit", "/init", "/.tktw-bin", imageinspector.PullSecretsMountPath, "/etc", "/usr", "/bin", "/sbin", "/lib", "/lib64",
-	"/proc", "/sys", "/dev", "/var/run/secrets"}
+var systemPaths = []string{"/toolkit", "/init", "/.tktw-bin", imageinspector.PullSecretsMountPath, "/etc", "/usr", "/bin",
+	"/sbin", "/lib", "/lib64", "/proc", "/sys", "/dev", "/var/run/secrets"}
 
 // processorEnvNames are the env that the processor itself gives to the toolkit steps. The processor appends them after
 // the workflow env, so its values win over a workflow env with the same name.
@@ -252,82 +270,77 @@ func deniedEnv(name string) bool {
 	if _, ok := deniedEnvNames[name]; ok {
 		return true
 	}
-	for _, prefix := range deniedEnvPrefixes {
-		if strings.HasPrefix(strings.ToUpper(name), prefix) {
-			return true
-		}
+	return slices.ContainsFunc(deniedEnvPrefixes, func(prefix string) bool { return strings.HasPrefix(strings.ToUpper(name), prefix) })
+}
+
+// stepScoped reports whether an env name (or envFrom prefix) belongs to a step, and returns the name it gets.
+func stepScoped(name string) (string, bool) {
+	m := scopedEnvName.FindStringSubmatch(name)
+	if m == nil {
+		return "", false
 	}
-	return false
+	_, internal := internalEnvGroups[m[1]]
+	return m[2], !internal
 }
 
 // overlapsSystemPath reports whether a mount at p hides or replaces a path of the toolkit image.
 func overlapsSystemPath(p string) bool {
 	p = path.Clean(p)
-	if p == "/" {
-		return true
-	}
-	for _, sp := range systemPaths {
-		if p == sp || strings.HasPrefix(p, sp+"/") || strings.HasPrefix(sp, p+"/") {
-			return true
-		}
-	}
-	return false
+	return p == "/" || slices.ContainsFunc(systemPaths, func(sp string) bool {
+		return p == sp || strings.HasPrefix(p, sp+"/") || strings.HasPrefix(sp, p+"/")
+	})
 }
 
-// isolateKubernetesContainers refuses a mount of the token volume that the processor did not add, and keeps from a
-// container with the token only what the workflow cannot use against the toolkit: it drops the step env with a denied
-// name, every envFrom of a step, and every mount over a path of the toolkit image or the in-cluster token path. A user
-// step may still mount its own token at that path (the opt-in).
-func isolateKubernetesContainers(containers []corev1.Container, kubernetesAccess []bool, internalVolumes map[string]struct{}) error {
-	for i := range containers {
-		for _, m := range containers[i].VolumeMounts {
-			if m.Name == ServiceAccountTokenVolumeName {
-				return fmt.Errorf("volumeMounts: the volume %q is reserved for Testkube", ServiceAccountTokenVolumeName)
-			}
-		}
-		if i >= len(kubernetesAccess) || !kubernetesAccess[i] {
-			continue
-		}
-		c := &containers[i]
+// insideInternalPath reports whether a mount at p is in the shared /.tktw tree, which holds the state and the binaries.
+func insideInternalPath(p string) bool {
+	p = path.Clean(p)
+	return p == constants.DefaultInternalPath || strings.HasPrefix(p, constants.DefaultInternalPath+"/")
+}
 
-		env := c.Env[:0]
-		for _, e := range c.Env {
-			if m := scopedEnvName.FindStringSubmatch(e.Name); m != nil {
-				if _, internal := internalEnvGroups[m[1]]; !internal && deniedEnv(m[2]) {
-					continue
-				}
-			}
-			env = append(env, e)
+// kubernetesContainers returns the containers that run a toolkit step with the token, in the order of initContainers
+// followed by containers, as kubernetesAccess flags them.
+func kubernetesContainers(spec *corev1.PodSpec, kubernetesAccess []bool) []*corev1.Container {
+	var result []*corev1.Container
+	for i := range spec.InitContainers {
+		if i < len(kubernetesAccess) && kubernetesAccess[i] {
+			result = append(result, &spec.InitContainers[i])
 		}
-		c.Env = env
+	}
+	for i := range spec.Containers {
+		if j := len(spec.InitContainers) + i; j < len(kubernetesAccess) && kubernetesAccess[j] {
+			result = append(result, &spec.Containers[i])
+		}
+	}
+	return result
+}
 
-		envFrom := c.EnvFrom[:0]
-		for _, e := range c.EnvFrom {
-			if m := scopedEnvName.FindStringSubmatch(e.Prefix); m != nil {
-				if _, internal := internalEnvGroups[m[1]]; !internal {
-					continue
-				}
-			}
-			envFrom = append(envFrom, e)
+// checkReservedMounts refuses a mount of the token volume that the processor did not add.
+func checkReservedMounts(spec *corev1.PodSpec) error {
+	for _, c := range append(slices.Clone(spec.InitContainers), spec.Containers...) {
+		if slices.ContainsFunc(c.VolumeMounts, func(m corev1.VolumeMount) bool { return m.Name == ServiceAccountTokenVolumeName }) {
+			return fmt.Errorf("volumeMounts: the volume %q is reserved for Testkube", ServiceAccountTokenVolumeName)
 		}
-		c.EnvFrom = envFrom
-
-		mounts := c.VolumeMounts[:0]
-		for _, m := range c.VolumeMounts {
-			if overlapsSystemPath(m.MountPath) {
-				continue
-			}
-			// The shared /.tktw tree holds the state and the binaries: only the processor's own volumes go there.
-			if p := path.Clean(m.MountPath); p == constants.DefaultInternalPath || strings.HasPrefix(p, constants.DefaultInternalPath+"/") {
-				if _, ok := internalVolumes[m.Name]; !ok {
-					continue
-				}
-			}
-			mounts = append(mounts, m)
-		}
-		c.VolumeMounts = mounts
 	}
 	return nil
+}
+
+// isolateKubernetesContainer keeps from a container with the token only what the workflow cannot use against the
+// toolkit: it drops the step env with a denied name, every envFrom of a step, every mount over a path of the toolkit
+// image or the in-cluster token path, and every workflow volume inside /.tktw. A user step may still mount its own token
+// at the in-cluster path (the opt-in).
+func isolateKubernetesContainer(c *corev1.Container, internalVolumes map[string]struct{}) {
+	c.Env = slices.DeleteFunc(c.Env, func(e corev1.EnvVar) bool {
+		name, step := stepScoped(e.Name)
+		return step && deniedEnv(name)
+	})
+	c.EnvFrom = slices.DeleteFunc(c.EnvFrom, func(e corev1.EnvFromSource) bool {
+		_, step := stepScoped(e.Prefix)
+		return step
+	})
+	c.VolumeMounts = slices.DeleteFunc(c.VolumeMounts, func(m corev1.VolumeMount) bool {
+		_, internal := internalVolumes[m.Name]
+		return overlapsSystemPath(m.MountPath) || (insideInternalPath(m.MountPath) && !internal)
+	})
 }
 
 // collectPullSecretNames returns the static names of every imagePullSecrets in the workflow spec (the pod, and the
@@ -341,42 +354,48 @@ func collectPullSecretNames(spec any) []string {
 	if err := json.Unmarshal(raw, &tree); err != nil {
 		return nil
 	}
+	names := pullSecretNamesIn(tree)
+	slices.Sort(names)
+	return slices.Compact(names)
+}
+
+func pullSecretNamesIn(node any) []string {
 	var names []string
-	var walk func(node any)
-	walk = func(node any) {
-		switch v := node.(type) {
-		case map[string]any:
-			for key, child := range v {
-				if key == "imagePullSecrets" {
-					if refs, ok := child.([]any); ok {
-						for _, ref := range refs {
-							if m, ok := ref.(map[string]any); ok {
-								if name, ok := m["name"].(string); ok && name != "" && !strings.Contains(name, "{{") && !slices.Contains(names, name) {
-									names = append(names, name)
-								}
-							}
-						}
-					}
-					continue
-				}
-				walk(child)
-			}
-		case []any:
-			for _, child := range v {
-				walk(child)
+	switch v := node.(type) {
+	case map[string]any:
+		for key, child := range v {
+			if key == "imagePullSecrets" {
+				names = append(names, pullSecretRefNames(child)...)
+			} else {
+				names = append(names, pullSecretNamesIn(child)...)
 			}
 		}
+	case []any:
+		for _, child := range v {
+			names = append(names, pullSecretNamesIn(child)...)
+		}
 	}
-	walk(tree)
-	slices.Sort(names)
+	return names
+}
+
+func pullSecretRefNames(refs any) []string {
+	list, _ := refs.([]any)
+	var names []string
+	for _, ref := range list {
+		m, _ := ref.(map[string]any)
+		name, _ := m["name"].(string)
+		if name != "" && !strings.Contains(name, "{{") {
+			names = append(names, name)
+		}
+	}
 	return names
 }
 
 // mountPullSecrets mounts the pull secrets into the containers with the token, read-only, at
 // PullSecretsMountPath/<name>. The toolkit reads them there to inspect the images of parallel workers and services,
 // so the execution service account needs no right on Secrets. Missing secrets do not block the pod.
-func mountPullSecrets(spec *corev1.PodSpec, kubernetesAccess []bool, names []string) {
-	if len(names) == 0 || !slices.Contains(kubernetesAccess, true) {
+func mountPullSecrets(spec *corev1.PodSpec, containers []*corev1.Container, names []string) {
+	if len(names) == 0 || len(containers) == 0 {
 		return
 	}
 	mounts := make([]corev1.VolumeMount, 0, len(names))
@@ -391,15 +410,8 @@ func mountPullSecrets(spec *corev1.PodSpec, kubernetesAccess []bool, names []str
 		})
 		mounts = append(mounts, corev1.VolumeMount{Name: volume, MountPath: path.Join(PullSecretsMountPath, name), ReadOnly: true})
 	}
-	for i := range spec.InitContainers {
-		if i < len(kubernetesAccess) && kubernetesAccess[i] {
-			spec.InitContainers[i].VolumeMounts = append(spec.InitContainers[i].VolumeMounts, mounts...)
-		}
-	}
-	for i := range spec.Containers {
-		if j := len(spec.InitContainers) + i; j < len(kubernetesAccess) && kubernetesAccess[j] {
-			spec.Containers[i].VolumeMounts = append(spec.Containers[i].VolumeMounts, mounts...)
-		}
+	for _, c := range containers {
+		c.VolumeMounts = append(c.VolumeMounts, mounts...)
 	}
 }
 
@@ -432,34 +444,72 @@ func serviceAccountTokenVolume() corev1.Volume {
 }
 
 // applyServiceAccountToken turns off the automatic token of the pod and mounts the token only in the containers
-// that run toolkit steps calling the Kubernetes API. kubernetesAccess holds one flag per container, in the order
-// of initContainers followed by containers.
-func (g securityGate) applyServiceAccountToken(spec *corev1.PodSpec, kubernetesAccess []bool) {
+// that run toolkit steps calling the Kubernetes API.
+func (g securityGate) applyServiceAccountToken(spec *corev1.PodSpec, containers []*corev1.Container) {
 	if g.allowStepServiceAccountToken {
 		return
 	}
 	spec.AutomountServiceAccountToken = common.Ptr(false)
-	mounted := false
-	mount := func(c *corev1.Container) {
+	if len(containers) == 0 {
+		return
+	}
+	for _, c := range containers {
 		c.VolumeMounts = append(c.VolumeMounts, corev1.VolumeMount{
 			Name:      ServiceAccountTokenVolumeName,
 			MountPath: ServiceAccountTokenMountPath,
 			ReadOnly:  true,
 		})
-		mounted = true
 	}
-	for i := range spec.InitContainers {
-		if i < len(kubernetesAccess) && kubernetesAccess[i] {
-			mount(&spec.InitContainers[i])
+	spec.Volumes = append(spec.Volumes, serviceAccountTokenVolume())
+}
+
+// secureBundle applies the security gate (TKC-8236) to the pod of a bundle: it checks the service account, the
+// volumes and the privileges the workflow asks for, isolates the containers with the token from the workflow, and gives
+// them the token and the pull secrets. actionGroups holds one group per container; workflowPod is the pod config of the
+// workflow itself, whose volumes are the only ones that are not the processor's.
+func secureBundle(options BundleOptions, spec *corev1.PodSpec, actionGroups actiontypes.ActionGroups, workflow testworkflowsv1.TestWorkflowSpec) error {
+	gate := newSecurityGate(options)
+	if err := gate.checkServiceAccount(spec.ServiceAccountName); err != nil {
+		return err
+	}
+	if err := gate.checkVolumes(spec.Volumes, spec.ServiceAccountName); err != nil {
+		return err
+	}
+	if err := gate.checkPrivileged(spec); err != nil {
+		return err
+	}
+	if err := checkReservedMounts(spec); err != nil {
+		return err
+	}
+
+	kubernetesAccess := make([]bool, len(actionGroups))
+	for i := range actionGroups {
+		kubernetesAccess[i] = action.HasKubernetesAccess(actionGroups[i])
+	}
+	containers := kubernetesContainers(spec, kubernetesAccess)
+	internalVolumes := internalVolumeNames(spec.Volumes, workflow.Pod)
+	for _, c := range containers {
+		isolateKubernetesContainer(c, internalVolumes)
+	}
+	gate.applyServiceAccountToken(spec, containers)
+	mountPullSecrets(spec, containers, collectPullSecretNames(struct {
+		Secrets []corev1.LocalObjectReference
+		Spec    testworkflowsv1.TestWorkflowSpec
+	}{spec.ImagePullSecrets, workflow}))
+	return nil
+}
+
+// internalVolumeNames returns the volumes of the pod that the processor added, not the workflow.
+func internalVolumeNames(volumes []corev1.Volume, workflowPod *testworkflowsv1.PodConfig) map[string]struct{} {
+	var workflowVolumes []corev1.Volume
+	if workflowPod != nil {
+		workflowVolumes = workflowPod.Volumes
+	}
+	names := map[string]struct{}{}
+	for _, v := range volumes {
+		if !slices.ContainsFunc(workflowVolumes, func(u corev1.Volume) bool { return u.Name == v.Name }) {
+			names[v.Name] = struct{}{}
 		}
 	}
-	for i := range spec.Containers {
-		j := len(spec.InitContainers) + i
-		if j < len(kubernetesAccess) && kubernetesAccess[j] {
-			mount(&spec.Containers[i])
-		}
-	}
-	if mounted {
-		spec.Volumes = append(spec.Volumes, serviceAccountTokenVolume())
-	}
+	return names
 }

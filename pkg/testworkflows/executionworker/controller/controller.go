@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"slices"
 	"time"
 
 	"github.com/pkg/errors"
@@ -69,7 +70,6 @@ func New(parentCtx context.Context, clientSet kubernetes.Interface, namespace, i
 	var expectedRunnerId string
 	var workflowLogsInsecureSkipTLSVerifyBackend bool
 	var tlsRetry TLSRetryConfig
-	var skipSecretsCleanup bool
 	for _, opt := range opts {
 		if opt.Signature != nil {
 			signature = opt.Signature
@@ -79,9 +79,6 @@ func New(parentCtx context.Context, clientSet kubernetes.Interface, namespace, i
 		}
 		if opt.WorkflowLogsInsecureSkipTLSVerifyBackend {
 			workflowLogsInsecureSkipTLSVerifyBackend = true
-		}
-		if opt.SkipSecretsCleanup {
-			skipSecretsCleanup = true
 		}
 		if opt.TLSRetry.MaxAttempts > 0 || opt.TLSRetry.InitialDelay > 0 || opt.TLSRetry.MaxDelay > 0 {
 			tlsRetry = opt.TLSRetry
@@ -141,7 +138,7 @@ func New(parentCtx context.Context, clientSet kubernetes.Interface, namespace, i
 		watcher:                                  watcher,
 		workflowLogsInsecureSkipTLSVerifyBackend: workflowLogsInsecureSkipTLSVerifyBackend,
 		tlsRetry:                                 tlsRetry,
-		skipSecretsCleanup:                       skipSecretsCleanup,
+		skipSecretsCleanup:                       skipsSecretsCleanup(opts),
 	}, nil
 }
 
@@ -294,4 +291,9 @@ func (c *controller) Logs(parentCtx context.Context, follow bool) io.Reader {
 		}
 	}()
 	return reader
+}
+
+// skipsSecretsCleanup reports whether any of the options leaves the Secrets alone in Cleanup.
+func skipsSecretsCleanup(opts []ControllerOptions) bool {
+	return slices.ContainsFunc(opts, func(o ControllerOptions) bool { return o.SkipSecretsCleanup })
 }

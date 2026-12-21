@@ -78,6 +78,14 @@ func kubernetesAccess(actions actiontypes.ActionList) (kubernetes, other bool) {
 	return
 }
 
+// mustStayApart reports whether two groups may not share a container: one runs a step with the service account token
+// and the other runs any other step, so a user step could read the token or replace the binaries that use it.
+func mustStayApart(g1, g2 actiontypes.ActionList) bool {
+	k1, o1 := kubernetesAccess(g1)
+	k2, o2 := kubernetesAccess(g2)
+	return (k1 && o2) || (k2 && o1)
+}
+
 // HasKubernetesAccess reports whether a container group runs a step that needs the service account token.
 func HasKubernetesAccess(actions actiontypes.ActionList) bool {
 	kubernetes, _ := kubernetesAccess(actions)
@@ -148,11 +156,8 @@ merging:
 			continue
 		}
 
-		// A step with the service account token never shares a container with another step,
-		// so a user step cannot read the token or replace the binaries that use it.
-		k1, o1 := kubernetesAccess(groups[i])
-		k2, o2 := kubernetesAccess(groups[i+1])
-		if (k1 && o2) || (k2 && o1) {
+		// A step with the service account token never shares a container with another step (TKC-8236)
+		if mustStayApart(groups[i], groups[i+1]) {
 			continue merging
 		}
 

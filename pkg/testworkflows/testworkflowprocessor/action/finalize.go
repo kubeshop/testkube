@@ -98,24 +98,7 @@ func Finalize(groups actiontypes.ActionGroups, isolatedContainers bool) actionty
 		}
 	}
 
-	// A container with the service account token runs the toolkit of its own image, never the copy in the shared
-	// volume, which an earlier user step could have replaced.
-	for i := range groups {
-		if !HasKubernetesAccess(groups[i]) {
-			continue
-		}
-		for j := range groups[i] {
-			if groups[i][j].Type() != lite.ActionTypeContainerTransition || groups[i][j].Container.Config.Image != constants.DefaultToolkitImage {
-				continue
-			}
-			if groups[i][j].Container.Config.Command == nil || len(*groups[i][j].Container.Config.Command) == 0 {
-				continue
-			}
-			if (*groups[i][j].Container.Config.Command)[0] == constants.DefaultToolkitPath {
-				(*groups[i][j].Container.Config.Command)[0] = "/toolkit"
-			}
-		}
-	}
+	useImageToolkit(groups)
 
 	// Build the setup action
 	setup := actiontypes.ActionList{{Setup: &lite.ActionSetup{
@@ -139,4 +122,25 @@ func Finalize(groups actiontypes.ActionGroups, isolatedContainers bool) actionty
 	}
 
 	return append(actiontypes.ActionGroups{setup}, groups...)
+}
+
+// useImageToolkit makes a container with the service account token run the toolkit of its own image, never the copy
+// in the shared volume, which an earlier user step could have replaced (TKC-8236).
+func useImageToolkit(groups actiontypes.ActionGroups) {
+	for i := range groups {
+		if HasKubernetesAccess(groups[i]) {
+			useImageToolkitIn(groups[i])
+		}
+	}
+}
+
+func useImageToolkitIn(group actiontypes.ActionList) {
+	for j := range group {
+		if group[j].Type() != lite.ActionTypeContainerTransition || group[j].Container.Config.Image != constants.DefaultToolkitImage {
+			continue
+		}
+		if cmd := group[j].Container.Config.Command; cmd != nil && len(*cmd) > 0 && (*cmd)[0] == constants.DefaultToolkitPath {
+			(*cmd)[0] = "/toolkit"
+		}
+	}
 }
