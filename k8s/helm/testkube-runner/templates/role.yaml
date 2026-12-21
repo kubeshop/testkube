@@ -216,7 +216,7 @@ metadata:
     {{- end }}
 rules:
 # Narrowed (TKC-8236): workflow pods run as the execution service account, so it cannot create pods
-# (the Job controller does) nor list, watch or update secrets.
+# (the Job controller does) nor touch secrets (the toolkit reads pull secrets from mounted files).
 - apiGroups:
     - "batch"
   resources:
@@ -266,15 +266,6 @@ rules:
 - apiGroups:
     - ""
   resources:
-    - secrets
-  verbs:
-    - get
-    - create
-    - delete
-    - deletecollection
-- apiGroups:
-    - ""
-  resources:
     - pods/log
     - events
   verbs:
@@ -304,7 +295,7 @@ metadata:
     {{- end }}
 rules:
 # Narrowed (TKC-8236): workflow pods run as the execution service account, so it cannot create pods
-# (the Job controller does) nor list, watch or update secrets.
+# (the Job controller does) nor touch secrets (the toolkit reads pull secrets from mounted files).
 - apiGroups:
   - "batch"
   resources:
@@ -348,15 +339,6 @@ rules:
   - get
   - watch
   - list
-  - create
-  - delete
-  - deletecollection
-- apiGroups:
-  - ""
-  resources:
-  - secrets
-  verbs:
-  - get
   - create
   - delete
   - deletecollection

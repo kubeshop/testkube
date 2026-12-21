@@ -8,5 +8,5 @@
 {{- range .Values.executionNamespaces }}
 {{- $entries = append $entries (dict "namespace" .namespace "serviceAccount" .jobServiceAccountName "allowed" (default (list) .allowedServiceAccounts)) }}
 {{- end }}
-{{ include "testkube-api.executionAdmissionPolicy" (dict "root" . "entries" $entries) }}
+{{ include "testkube-api.executionAdmissionPolicy" (dict "root" . "entries" $entries "agentNamespace" .Release.Namespace "agentServiceAccount" (include "testkube-api.serviceAccountName" .)) }}
 {{- end }}

@@ -246,6 +246,11 @@ spec:
               value: "{{ .Values.allowHostPathVolumes }}"
             - name: "ALLOW_STEP_SERVICE_ACCOUNT_TOKEN"
               value: "{{ .Values.allowStepServiceAccountToken }}"
+            # The agent's own service account: "*" in an allow list never covers it (TKC-8236)
+            - name: "TESTKUBE_AGENT_SERVICE_ACCOUNT"
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.serviceAccountName
             {{- if .Values.emptyDirSizeLimit }}
             - name: "TESTKUBE_EMPTYDIR_SIZE_LIMIT"
               value: "{{ .Values.emptyDirSizeLimit }}"

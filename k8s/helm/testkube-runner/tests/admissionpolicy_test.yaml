@@ -23,9 +23,13 @@ tests:
           path: kind
           value: ValidatingAdmissionPolicy
         documentIndex: 0
-      - equal:
+      - matchRegex:
           path: spec.matchConditions[0].expression
-          value: 'request.userInfo.username in ["system:serviceaccount:testkube-dev:exec-sa-tk","system:serviceaccount:ns1:exec-sa-tk"]'
+          pattern: 'request.userInfo.username in \["system:serviceaccount:testkube-dev:exec-sa-tk","system:serviceaccount:testkube-dev:kube-tests","system:serviceaccount:ns1:exec-sa-tk"\]'
+        documentIndex: 0
+      - matchRegex:
+          path: spec.matchConditions[0].expression
+          pattern: '\["ns1"\]\.exists.*!= "system:serviceaccount:testkube-dev:agent-sa-tk"'
         documentIndex: 0
       - equal:
           path: spec.variables[1].expression
@@ -33,7 +37,16 @@ tests:
         documentIndex: 0
       - lengthEqual:
           path: spec.validations
-          count: 5
+          count: 7
+        documentIndex: 0
+
+  - it: adds no username for a namespace without a job service account
+    set:
+      execution.default.serviceAccount.autoCreate: false
+    asserts:
+      - matchRegex:
+          path: spec.matchConditions[0].expression
+          pattern: 'request.userInfo.username in \[\]'
         documentIndex: 0
       - equal:
           path: spec.policyName
@@ -49,6 +62,16 @@ tests:
       - lengthEqual:
           path: spec.validations
           count: 2
+        documentIndex: 0
+
+  - it: uses a hashed name when the name is too long
+    release:
+      name: a-very-long-release-name-for-the-runner-chart
+      namespace: a-long-namespace-name
+    asserts:
+      - matchRegex:
+          path: metadata.name
+          pattern: '^[a-z0-9-]{1,54}-[0-9a-f]{8}$'
         documentIndex: 0
 
   - it: can be turned off

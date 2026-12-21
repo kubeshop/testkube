@@ -17,9 +17,9 @@ tests:
           generateTestJobRBAC: true
           allowedServiceAccounts: [irsa]
     asserts:
-      - equal:
+      - matchRegex:
           path: spec.matchConditions[0].expression
-          value: 'request.userInfo.username in ["system:serviceaccount:testkube:testkube-testkube-api-tests-job","system:serviceaccount:other:other-job"]'
+          pattern: 'request.userInfo.username in \["system:serviceaccount:testkube:testkube-testkube-api-tests-job","system:serviceaccount:testkube:kube-tests","system:serviceaccount:other:other-job","system:serviceaccount:other:irsa"\]'
         documentIndex: 0
       - equal:
           path: spec.variables[1].expression

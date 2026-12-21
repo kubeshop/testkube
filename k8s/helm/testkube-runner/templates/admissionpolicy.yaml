@@ -19,5 +19,6 @@
 {{- end }}
 {{- $entries = append $entries (dict "namespace" $ns "serviceAccount" $sa "allowed" $allowed) }}
 {{- end }}
-{{ include "testkube-runner.executionAdmissionPolicy" (dict "root" . "entries" $entries) }}
+{{- $agentSA := .Values.pod.serviceAccount.name | default (printf "agent-sa-%s" .Release.Name) }}
+{{ include "testkube-runner.executionAdmissionPolicy" (dict "root" . "entries" $entries "agentNamespace" .Release.Namespace "agentServiceAccount" $agentSA) }}
 {{- end }}

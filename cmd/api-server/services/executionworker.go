@@ -7,6 +7,7 @@ import (
 	"os"
 	"strings"
 
+	"go.uber.org/zap"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/client-go/kubernetes"
 
@@ -132,4 +133,20 @@ func clusterDomainFromResolvConf(r io.Reader, namespace string) string {
 		}
 	}
 	return defaultClusterDomain
+}
+
+// WarnWithoutExecutionAdmissionPolicy logs when the cluster cannot serve the ValidatingAdmissionPolicy that the
+// charts install for the execution service accounts (Kubernetes 1.30+, TKC-8236). Without it nothing stops the
+// toolkit token from creating a Job with any pod template, so the operator should know.
+func WarnWithoutExecutionAdmissionPolicy(clientSet kubernetes.Interface, logger *zap.SugaredLogger) {
+	resources, err := clientSet.Discovery().ServerResourcesForGroupVersion("admissionregistration.k8s.io/v1")
+	if err == nil {
+		for _, r := range resources.APIResources {
+			if r.Name == "validatingadmissionpolicies" {
+				return
+			}
+		}
+	}
+	logger.Warnw("the cluster does not serve admissionregistration.k8s.io/v1 ValidatingAdmissionPolicy (Kubernetes 1.30+): "+
+		"the Jobs that the execution service accounts create are only checked by the runner, not at admission", "error", err)
 }

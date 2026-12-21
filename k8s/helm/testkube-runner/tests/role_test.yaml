@@ -350,17 +350,14 @@ tests:
           path: metadata.name
           value: watchers-role-tk
 
-  - it: exec-role (execution service account) cannot create pods nor list, watch, patch or update secrets
+  - it: exec-role (execution service account) cannot create pods nor touch secrets
     documentSelector:
       path: metadata.name
       value: exec-role-tk
     asserts:
-      - contains:
-          path: rules
-          content:
-            apiGroups: [""]
-            resources: [secrets]
-            verbs: [get, create, delete, deletecollection]
+      - notMatchRegex:
+          path: rules[*].resources[0]
+          pattern: ^secrets$
       - contains:
           path: rules
           content:

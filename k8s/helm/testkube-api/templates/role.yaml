@@ -898,7 +898,7 @@ metadata:
   {{- end }}
 rules:
   # Narrowed on purpose (TKC-8236): workflow pods run under this role, so it must not allow
-  # creating pods (the Job controller does that) or listing/watching/updating secrets.
+  # creating pods (the Job controller does that) or touching secrets (pull secrets are mounted files).
   - apiGroups:
       - batch
     resources:
@@ -942,15 +942,6 @@ rules:
       - get
       - list
       - watch
-      - create
-      - delete
-      - deletecollection
-  - apiGroups:
-      - ""
-    resources:
-      - secrets
-    verbs:
-      - get
       - create
       - delete
       - deletecollection
@@ -1178,7 +1169,7 @@ metadata:
   {{- end }}
 rules:
   # Narrowed on purpose (TKC-8236): workflow pods run under this role, so it must not allow
-  # creating pods (the Job controller does that) or listing/watching/updating secrets.
+  # creating pods (the Job controller does that) or touching secrets (pull secrets are mounted files).
   - apiGroups:
       - batch
     resources:
@@ -1222,15 +1213,6 @@ rules:
       - get
       - list
       - watch
-      - create
-      - delete
-      - deletecollection
-  - apiGroups:
-      - ""
-    resources:
-      - secrets
-    verbs:
-      - get
       - create
       - delete
       - deletecollection

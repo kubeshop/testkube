@@ -1,25 +1,38 @@
 {{- /*
 ValidatingAdmissionPolicy for the Jobs that the execution service accounts create (TKC-8236).
-The toolkit containers of parallel steps and services hold the execution service account token and create Jobs.
-RBAC cannot restrict the pod template of a Job, so this policy applies the same gate as the runner: the service
-account allow list, privileged containers, capabilities, procMount, hostPath, host namespaces and the token mount.
-$entries: list of dicts {namespace, serviceAccount, allowed (list)}.
+The toolkit containers of parallel steps and services hold the token of the pod's service account and create Jobs.
+RBAC cannot restrict the pod template of a Job, so this policy applies the runner gate at admission: the service
+account allow list, the token mount, privileged containers and the baseline Pod Security fields, hostPath and the
+host namespaces.
+.entries: list of dicts {namespace, serviceAccount (the job SA, may be empty), allowed (list)}.
+.agentNamespace, .agentServiceAccount: the agent, which "*" never covers.
 */ -}}
 {{- define "testkube-runner.executionAdmissionPolicy" -}}
 {{- $root := .root -}}
-{{- $entries := .entries -}}
-{{- $name := printf "testkube-exec-%s-%s" $root.Release.Name $root.Release.Namespace | trunc 63 | trimSuffix "-" -}}
+{{- $agent := printf "system:serviceaccount:%s:%s" .agentNamespace .agentServiceAccount -}}
+{{- $name := printf "testkube-exec-%s-%s" $root.Release.Name $root.Release.Namespace -}}
+{{- if gt (len $name) 63 }}{{ $name = printf "%s-%s" ($name | trunc 54 | trimSuffix "-") ($name | sha256sum | trunc 8) }}{{ end -}}
 {{- $usernames := list -}}
+{{- $wildcardNamespaces := list -}}
 {{- $allowed := dict -}}
-{{- range $entries -}}
-{{- $sa := default "default" .serviceAccount -}}
-{{- $usernames = append $usernames (printf "system:serviceaccount:%s:%s" .namespace $sa) -}}
-{{- $_ := set $allowed .namespace (concat (list $sa) (default (list) .allowed) | uniq) -}}
+{{- $jobServiceAccounts := dict -}}
+{{- range .entries -}}
+{{- $ns := .namespace -}}
+{{- $list := default (list) .allowed -}}
+{{- if .serviceAccount }}{{ $usernames = append $usernames (printf "system:serviceaccount:%s:%s" $ns .serviceAccount) }}{{ end -}}
+{{- range $list }}{{ if ne . "*" }}{{ $usernames = append $usernames (printf "system:serviceaccount:%s:%s" $ns .) }}{{ end }}{{ end -}}
+{{- if has "*" $list }}{{ $wildcardNamespaces = append $wildcardNamespaces $ns }}{{ end -}}
+{{- $_ := set $allowed $ns (concat (list (default "default" .serviceAccount)) $list | uniq) -}}
+{{- $_ := set $jobServiceAccounts $ns (default "default" .serviceAccount) -}}
 {{- end -}}
+{{- $usernames = without (uniq $usernames) $agent -}}
 {{- $low := $root.Values.allowLowSecurityFields -}}
+{{- $privileged := or $low $root.Values.allowPrivilegedContainers -}}
 {{- $baseline := list "AUDIT_WRITE" "CHOWN" "DAC_OVERRIDE" "FOWNER" "FSETID" "KILL" "MKNOD" "NET_BIND_SERVICE" "SETFCAP" "SETGID" "SETPCAP" "SETUID" "SYS_CHROOT" -}}
 {{- $caps := list -}}
 {{- range $baseline }}{{ $caps = append $caps . }}{{ $caps = append $caps (printf "CAP_%s" .) }}{{ end -}}
+{{- $seLinuxTypes := list "" "container_t" "container_init_t" "container_kvm_t" "container_engine_t" -}}
+{{- $sysctls := list "kernel.shm_rmid_forced" "net.ipv4.ip_local_port_range" "net.ipv4.ip_unprivileged_port_start" "net.ipv4.tcp_syncookies" "net.ipv4.ping_group_range" "net.ipv4.ip_local_reserved_ports" "net.ipv4.tcp_keepalive_time" "net.ipv4.tcp_fin_timeout" "net.ipv4.tcp_keepalive_intvl" "net.ipv4.tcp_keepalive_probes" -}}
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -38,32 +51,58 @@ spec:
       resources: ["jobs"]
   matchConditions:
   - name: created-by-execution-service-account
-    expression: 'request.userInfo.username in {{ toJson (uniq $usernames) }}'
+    expression: >-
+      request.userInfo.username in {{ toJson $usernames }} ||
+      ({{ toJson $wildcardNamespaces }}.exists(n, request.userInfo.username.startsWith("system:serviceaccount:" + n + ":")) &&
+      request.userInfo.username != {{ toJson $agent }})
   variables:
   - name: pod
     expression: 'object.spec.template.spec'
   - name: allowed
     expression: '{{ toJson $allowed }}'
+  - name: jobServiceAccounts
+    expression: '{{ toJson $jobServiceAccounts }}'
+  - name: serviceAccount
+    expression: 'has(variables.pod.serviceAccountName) && variables.pod.serviceAccountName != "" ? variables.pod.serviceAccountName : "default"'
   - name: containers
     expression: 'variables.pod.containers + (has(variables.pod.initContainers) ? variables.pod.initContainers : [])'
   validations:
   - expression: >-
       request.namespace in variables.allowed &&
-      ("*" in variables.allowed[request.namespace] ||
-      (has(variables.pod.serviceAccountName) && variables.pod.serviceAccountName != "" ? variables.pod.serviceAccountName : "default") in variables.allowed[request.namespace])
+      (variables.serviceAccount in variables.allowed[request.namespace] ||
+      ("*" in variables.allowed[request.namespace] &&
+      !(request.namespace == {{ toJson .agentNamespace }} && variables.serviceAccount == {{ toJson .agentServiceAccount }})))
     message: "Testkube: the service account of this Job is not in the allowed service accounts of the runner"
   {{- if not $root.Values.allowStepServiceAccountToken }}
   - expression: 'has(variables.pod.automountServiceAccountToken) && !variables.pod.automountServiceAccountToken'
     message: "Testkube: Jobs of the execution service account must set automountServiceAccountToken: false"
+  - expression: >-
+      !has(variables.pod.volumes) || variables.pod.volumes.all(v, v.name == "tktw-kube-api-access" ||
+      !has(v.projected) || !has(v.projected.sources) || v.projected.sources.all(s, !has(s.serviceAccountToken))) ||
+      (request.namespace in variables.jobServiceAccounts && variables.serviceAccount != variables.jobServiceAccounts[request.namespace])
+    message: "Testkube: a service account token volume needs an explicit, allowed service account"
   {{- end }}
-  {{- if not (or $low $root.Values.allowPrivilegedContainers) }}
+  {{- if not $privileged }}
   - expression: >-
       variables.containers.all(c, !has(c.securityContext) || (
       (!has(c.securityContext.privileged) || !c.securityContext.privileged) &&
       (!has(c.securityContext.capabilities) || !has(c.securityContext.capabilities.add) ||
       c.securityContext.capabilities.add.all(x, x in {{ toJson $caps }})) &&
-      (!has(c.securityContext.procMount) || c.securityContext.procMount != "Unmasked")))
-    message: "Testkube: privileged containers, extra capabilities and an unmasked /proc are not allowed (allowPrivilegedContainers)"
+      (!has(c.securityContext.procMount) || c.securityContext.procMount != "Unmasked") &&
+      (!has(c.securityContext.seLinuxOptions) || ((!has(c.securityContext.seLinuxOptions.type) || c.securityContext.seLinuxOptions.type in {{ toJson $seLinuxTypes }}) &&
+      !has(c.securityContext.seLinuxOptions.user) && !has(c.securityContext.seLinuxOptions.role))) &&
+      (!has(c.securityContext.seccompProfile) || c.securityContext.seccompProfile.type != "Unconfined") &&
+      (!has(c.securityContext.appArmorProfile) || c.securityContext.appArmorProfile.type != "Unconfined")))
+    message: "Testkube: privileged containers, extra capabilities, unmasked /proc, SELinux overrides and Unconfined profiles are not allowed (allowPrivilegedContainers)"
+  - expression: >-
+      !has(variables.pod.securityContext) || (
+      (!has(variables.pod.securityContext.seLinuxOptions) || ((!has(variables.pod.securityContext.seLinuxOptions.type) ||
+      variables.pod.securityContext.seLinuxOptions.type in {{ toJson $seLinuxTypes }}) &&
+      !has(variables.pod.securityContext.seLinuxOptions.user) && !has(variables.pod.securityContext.seLinuxOptions.role))) &&
+      (!has(variables.pod.securityContext.seccompProfile) || variables.pod.securityContext.seccompProfile.type != "Unconfined") &&
+      (!has(variables.pod.securityContext.appArmorProfile) || variables.pod.securityContext.appArmorProfile.type != "Unconfined") &&
+      (!has(variables.pod.securityContext.sysctls) || variables.pod.securityContext.sysctls.all(s, s.name in {{ toJson $sysctls }})))
+    message: "Testkube: SELinux overrides, Unconfined profiles and unsafe sysctls are not allowed (allowPrivilegedContainers)"
   {{- end }}
   {{- if not (or $low $root.Values.allowHostPathVolumes) }}
   - expression: '!has(variables.pod.volumes) || variables.pod.volumes.all(v, !has(v.hostPath))'
