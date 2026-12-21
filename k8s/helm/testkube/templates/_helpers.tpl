@@ -247,15 +247,16 @@ MongoDB is no longer supported and will be removed in a future Testkube release.
 Switch this installation to PostgreSQL and move its data with the convert Job.
 Testkube is unavailable from step 1 until step 3 completes:
 
-  1. Wait until no executions are running, then stop the API, deploy PostgreSQL
-     and wait for the API pods to go. With the API stopped, no execution is
+  1. Wait until no executions are running, then stop the API and deploy
+     PostgreSQL; --wait holds until PostgreSQL is ready, so the convert Job can
+     connect. Then wait for the API pods to go. With the API stopped, no execution is
      submitted, no cron or trigger fires and nothing is written to MongoDB
      (with testkube-api.autoscaling.enabled, also set it to false for steps 1 and 2):
        helm upgrade {{ .Release.Name }} kubeshop/testkube -n {{ .Release.Namespace }} -f <your values> \
          --set global.database.type=mongodb --set testkube-api.replicaCount=0 \
          --set mongodb.enabled=true --set testkube-api.mongodb.enabled=true \
          --set postgresql.enabled=true --set testkube-api.postgresql.enabled=true \
-         --set convert.enabled=false
+         --set convert.enabled=false --wait --timeout=10m
        kubectl wait --for=delete pod -n {{ .Release.Namespace }} --timeout=10m \
          -l app.kubernetes.io/name={{ $apiName }},app.kubernetes.io/instance={{ .Release.Name }}
   2. Copy the data, with the API still stopped:
@@ -265,7 +266,7 @@ Testkube is unavailable from step 1 until step 3 completes:
          --set postgresql.enabled=true --set testkube-api.postgresql.enabled=true \
          --set convert.enabled=true
        kubectl wait --for=condition=complete job -n {{ .Release.Namespace }} \
-         -l app.kubernetes.io/name=testkube-convert --timeout=1h
+         -l app.kubernetes.io/name=testkube-convert,app.kubernetes.io/instance={{ .Release.Name }} --timeout=1h
   3. Start the API on PostgreSQL:
        helm upgrade {{ .Release.Name }} kubeshop/testkube -n {{ .Release.Namespace }} -f <your values> \
          --set global.database.type=postgresql \
