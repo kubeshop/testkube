@@ -211,7 +211,7 @@ jobs:
         with:
           distribution: goreleaser-pro
           version: 'v2.18.3' # 2.4.4 fails with "no such file or directory"
-          args: release -f .release-config/.goreleaser.yml --skip=validate${{ steps.release-check.outputs.skip_publish == 'true' && ',publish' || '' }}
+          args: release -f .release-config/.goreleaser.yml --skip=validate${{ steps.release-check.outputs.skip_publish == 'true' && ',publish,sign' || '' }}
         env:
           GITHUB_TOKEN: ${{ steps.app-token.outputs.token }}
           ANALYTICS_TRACKING_ID: "${{secrets.TESTKUBE_CLI_GA_MEASUREMENT_ID}}"
@@ -219,6 +219,18 @@ jobs:
           SLACK_BOT_CLIENT_ID: "${{secrets.TESTKUBE_SLACK_BOT_CLIENT_ID}}"
           SLACK_BOT_CLIENT_SECRET: "${{secrets.TESTKUBE_SLACK_BOT_CLIENT_SECRET}}"
           GORELEASER_KEY: ${{ secrets.GORELEASER_KEY }}
+      # The release is immutable once published: give apt the published,
+      # checksummed packages, not the ones rebuilt by this re-run.
+      - name: Use the published .deb packages
+        if: steps.release-check.outputs.skip_publish == 'true'
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          pub="$RUNNER_TEMP/published"
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern '*.deb' --pattern checksums.txt --dir "$pub" --clobber
+          (cd "$pub" && sha256sum --check --ignore-missing --strict checksums.txt)
+          cp "$pub"/*.deb dist/
       - name: Publish package
         env:
           USERNAME: "aptly"
@@ -245,3 +257,15 @@ jobs:
 
           ### Publish repo with new snapshot (ForceOverwrite handles conflicts in published pool)
           curl --fail-with-body -u "${USERNAME}:${PASSWORD}" -X PUT -H 'Content-Type: application/json' --data '{"Snapshots": [{"Component": "main", "Name": "'"${SNAPSHOT_NAME}"'"}], "ForceOverwrite": true}' "http://${APTLY_URL}/api/publish/:linux/linux"
+      # Publish was skipped, and with it the Homebrew tap bump. Fail the run if the
+      # tap does not have this version, so a failed tap push is not hidden.
+      - name: Check the Homebrew tap
+        if: steps.release-check.outputs.skip_publish == 'true'
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          if ! gh api -H 'Accept: application/vnd.github.raw' repos/kubeshop/homebrew-testkube/contents/testkube.rb | grep -q "version \"${TAG}\""; then
+            echo "::error::kubeshop/homebrew-testkube is not at ${TAG}. Publish was skipped because the release is already published, so bump testkube.rb by hand with the sha256 values from the published checksums.txt."
+            exit 1
+          fi
