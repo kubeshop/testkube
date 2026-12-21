@@ -119,6 +119,10 @@ func TestServiceAccountToken_OnlyInKubernetesToolkitContainers(t *testing.T) {
 				assert.Equalf(t, "/toolkit", c, "container %d: toolkit from the image", i)
 			}
 			assert.Containsf(t, containers[i].Env, envInternal, "container %d: internal config from the pod annotation", i)
+			for _, p := range []string{"/.tktw", "/data", "/tmp"} {
+				assert.Truef(t, slices.ContainsFunc(containers[i].VolumeMounts, func(m corev1.VolumeMount) bool { return m.MountPath == p }),
+					"container %d keeps the internal %s volume", i, p)
+			}
 		}
 		if user {
 			userContainers++
@@ -589,6 +593,8 @@ spec:
 		if kubernetes {
 			assert.ElementsMatch(t, []string{"/.tktw-pull-secrets/root-registry", "/.tktw-pull-secrets/worker-registry"}, pullMounts)
 			assert.False(t, evil, "container %d: no workflow volume inside /.tktw", i)
+			assert.True(t, slices.ContainsFunc(containers[i].VolumeMounts, func(m corev1.VolumeMount) bool { return m.MountPath == "/.tktw" }),
+				"container %d keeps the internal /.tktw volume", i)
 		}
 		if user {
 			assert.Empty(t, pullMounts, "container %d", i)

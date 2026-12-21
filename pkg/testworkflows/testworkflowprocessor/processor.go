@@ -514,9 +514,14 @@ func (p *processor) Bundle(ctx context.Context, workflow *testworkflowsv1.TestWo
 	if err = gate.checkPrivileged(containers); err != nil {
 		return nil, err
 	}
+	// The layer's pod config holds the processor's volumes too, so the workflow's own volumes come from its spec.
+	var userVolumes []corev1.Volume
+	if workflow.Spec.Pod != nil {
+		userVolumes = workflow.Spec.Pod.Volumes
+	}
 	internalVolumes := map[string]struct{}{}
 	for _, v := range volumes {
-		if !slices.ContainsFunc(podConfig.Volumes, func(u corev1.Volume) bool { return u.Name == v.Name }) {
+		if !slices.ContainsFunc(userVolumes, func(u corev1.Volume) bool { return u.Name == v.Name }) {
 			internalVolumes[v.Name] = struct{}{}
 		}
 	}
