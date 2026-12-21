@@ -590,12 +590,11 @@ func prepareCommonHelmArgs(options HelmOptions) ([]string, map[string]string) {
 		{"multi-namespace", "testkube-api.multinamespace.enabled", fmt.Sprintf("%t", options.MultiNamespace)},
 		{"no-minio", "testkube-api.minio.enabled", fmt.Sprintf("%t", !options.NoMinio)},
 		{"no-crds", "testkube-operator.installCRD", fmt.Sprintf("%t", !options.NoCRDs)},
-		// the API subchart picks its database from its own flags, so each bundled database is
-		// sent with the matching testkube-api setting
+		// these only provision the bundled databases; which database the API uses stays with
+		// testkube-api.mongodb / testkube-api.postgresql and global.database.type in the values,
+		// so an external database configured there is never overridden
 		{"no-mongo", "mongodb.enabled", fmt.Sprintf("%t", !options.NoMongo)},
-		{"no-mongo", "testkube-api.mongodb.enabled", fmt.Sprintf("%t", !options.NoMongo)},
 		{"no-postgres", "postgresql.enabled", fmt.Sprintf("%t", !options.NoPostgres)},
-		{"no-postgres", "testkube-api.postgresql.enabled", fmt.Sprintf("%t", !options.NoPostgres)},
 	}
 	for _, s := range flagSettings {
 		if options.sendsFlag(s.flag) {

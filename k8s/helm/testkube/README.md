@@ -164,6 +164,10 @@ kubectl label --overwrite crds scripts.tests.testkube.io app.kubernetes.io/manag
 | global.affinity | object | `{}` | Affinity rules to add to all deployed Pods |
 | global.annotations | object | `{}` | Annotations to add to all deployed objects |
 | global.database.markerName | string | `""` | Optional override for the database marker ConfigMap name. Defaults to "<release>-db-marker" when empty. |
+| global.database.preserve.annotations | object | `{}` | Extra annotations added to the marker ConfigMap. |
+| global.database.preserve.enabled | bool | `true` | Detect the database in use (deployed API, marker ConfigMap, bundled workloads), persist it in the marker and run the preflight guard. When false, the API uses global.database.type or else its own testkube-api.mongodb / postgresql flags. |
+| global.database.preserve.failOnMismatch | bool | `true` | Fail the upgrade instead of silently switching a detected MongoDB install to PostgreSQL. |
+| global.database.preserve.useArgoHooks | bool | `false` | Use Argo CD hook annotations on the marker ConfigMap instead of Helm hook annotations. |
 | global.database.type | string | `""` | Explicit database selector: "" (auto-detect and keep the database in use), "postgresql", or "mongodb" (deprecated; it will be removed in a future release). Set it to migrate, and under helm template / Argo CD, where cluster lookup is unavailable. |
 | global.features.logsV2 | bool | `false` | Toggle whether to enable V2 log support |
 | global.features.whitelistedContainers | string | `"init,logs,scraper"` | Comma-separated array of containers which should get scraped for logs |
@@ -238,7 +242,7 @@ kubectl label --overwrite crds scripts.tests.testkube.io app.kubernetes.io/manag
 | postgresql.primary.persistence.size | string | `1Gi` | Size for PostgreSQL volume |
 | postgresql.primary.persistence.storageClass | string | `""` | Storage Class for PostgreSQL |
 | postgresql.primary.podSecurityContext | object | `{}` | PostgreSQL Pod Security Context |
-| postgresql.primary.service | object | `{"clusterIP":"","ports":{"postgresql": 5432},"type":"NodePort"}` | PostgreSQL service settings |
+| postgresql.primary.service | object | `{"clusterIP":"","ports":{"postgresql": 5432},"type":"ClusterIP"}` | PostgreSQL service settings. ClusterIP keeps the database, enabled by default, off the nodes; set NodePort or LoadBalancer only to reach it from outside the cluster on purpose. |
 | preUpgradeHook | object | `{"annotations":{},"enabled":true,"image":{"pullPolicy":"IfNotPresent","pullSecrets":[],"registry":"docker.io","repository":"bitnami/kubectl","tag":"1.28.2"},"labels":{},"name":"mongodb-upgrade","nodeSelector":{},"podAnnotations":{},"podSecurityContext":{},"resources":{},"securityContext":{},"serviceAccount":{"create":true},"tolerations":[],"ttlSecondsAfterFinished":100}` | MongoDB pre-upgrade parameters |
 | preUpgradeHook.enabled | bool | `true` | Upgrade hook is enabled |
 | preUpgradeHook.image | object | `{"pullPolicy":"IfNotPresent","pullSecrets":[],"registry":"docker.io","repository":"bitnami/kubectl","tag":"1.28.2"}` | Specify image |

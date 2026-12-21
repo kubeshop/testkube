@@ -12,7 +12,7 @@ pass before any hook runs, so the value written here is what this release
 resolved, and `testkube.effectiveDatabase` reads it on the *next* render. The
 deployed API server's DSN takes precedence over this record; it is what remains
 when the API Deployment is gone. `resource-policy: keep` protects the record if
-databasePreserve is later disabled or the release is uninstalled.
+global.database.preserve is later disabled or the release is uninstalled.
 */}}
 apiVersion: v1
 kind: ConfigMap

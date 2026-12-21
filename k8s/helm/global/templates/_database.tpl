@@ -38,6 +38,30 @@ Usage: {{ include "testkube.databaseMarkerName" . }}
 {{- end -}}
 
 {{/*
+global.database.preserve with the chart defaults filled in. Both chart scopes read
+it, so the testkube-api subchart honours the toggle as well. An upgrade with
+--reuse-values keeps the values of a release installed before this setting
+existed, so it can be missing or partial: a key the operator set, false
+included, is kept; a missing or null one takes the default.
+Returned as YAML. Usage: {{ $dp := include "testkube.databasePreserve" . | fromYaml }}
+*/}}
+{{- define "testkube.databasePreserve" -}}
+{{- $global := .Values.global | default dict -}}
+{{- $dbCfg := $global.database | default dict -}}
+{{- $given := $dbCfg.preserve | default dict -}}
+{{- $defaults := dict "enabled" true "failOnMismatch" true "useArgoHooks" false "annotations" (dict) -}}
+{{- $out := dict -}}
+{{- range $key, $value := $defaults -}}
+{{- if and (hasKey $given $key) (not (kindIs "invalid" (get $given $key))) -}}
+{{- $_ := set $out $key (get $given $key) -}}
+{{- else -}}
+{{- $_ := set $out $key $value -}}
+{{- end -}}
+{{- end -}}
+{{- toYaml $out -}}
+{{- end -}}
+
+{{/*
 The API's database settings: the `testkube-api` block in the umbrella scope, the
 chart's own values in the leaf scope. Returned as YAML; use with fromYaml.
 Usage: {{ $api := include "testkube.apiDatabaseValues" . | fromYaml }}
@@ -60,6 +84,9 @@ Priority:
      (helm template / Argo CD). Any other non-empty value fails the render: a
      typo must not count as a choice, or it would pass the preflight guard
      while resolution fell through to detection.
+  Steps 2-4 read the cluster and run only while global.database.preserve.enabled
+  is true; with it false, the configured engine (step 1, then step 5) decides.
+
   2. The DSN the deployed API server uses: a Deployment of this release (Helm's
      meta.helm.sh/release-name annotation) whose containers set API_POSTGRES_DSN
      or API_MONGO_DSN (postgres wins, as in the Go server). Matching on the env
@@ -90,6 +117,7 @@ Usage: {{ include "testkube.effectiveDatabase" . | trim }}
 {{- $global := .Values.global | default dict -}}
 {{- $dbCfg := $global.database | default dict -}}
 {{- $result := "" -}}
+{{- $discover := (include "testkube.databasePreserve" . | fromYaml).enabled -}}
 {{/* 1. explicit sentinel; anything else non-empty is an error */}}
 {{- $sentinel := $dbCfg.type | default "" | toString | trim -}}
 {{- if or (eq $sentinel "mongodb") (eq $sentinel "postgresql") -}}
@@ -98,7 +126,7 @@ Usage: {{ include "testkube.effectiveDatabase" . | trim }}
 {{- fail (printf "global.database.type=%q is not supported: use \"postgresql\", \"mongodb\" or leave it empty to keep the database in use" $sentinel) -}}
 {{- end -}}
 {{/* 2. the deployed API server's DSN env, this release only (postgres wins) */}}
-{{- if not $result -}}
+{{- if and (not $result) $discover -}}
 {{- $hasPg := false -}}
 {{- $hasMongo := false -}}
 {{- $deployments := lookup "apps/v1" "Deployment" $ns "" | default dict -}}
@@ -120,7 +148,7 @@ Usage: {{ include "testkube.effectiveDatabase" . | trim }}
 {{- end -}}
 {{- end -}}
 {{/* 3. persisted marker */}}
-{{- if not $result -}}
+{{- if and (not $result) $discover -}}
 {{- $marker := lookup "v1" "ConfigMap" $ns (include "testkube.databaseMarkerName" .) -}}
 {{- if and $marker $marker.data -}}
 {{- $stored := trim (default "" (get $marker.data "database")) -}}
@@ -130,7 +158,7 @@ Usage: {{ include "testkube.effectiveDatabase" . | trim }}
 {{- end -}}
 {{- end -}}
 {{/* 4. bundled engine workloads of this release (mongodb wins: a migration in progress) */}}
-{{- if not $result -}}
+{{- if and (not $result) $discover -}}
 {{- $owned := dict -}}
 {{- range $engine := list "mongodb" "postgresql" -}}
 {{- range $kind := list "StatefulSet" "Deployment" -}}

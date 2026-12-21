@@ -57,8 +57,10 @@
 // # Database defaults
 //
 // PostgreSQL is the default database (--no-mongo defaults to true, --no-postgres to false) and
-// MongoDB is deprecated. Each flag sends the bundled database setting together with the matching
-// testkube-api one, because the API subchart picks its DSN from its own flags. An upgrade that
+// MongoDB is deprecated. The flags only provision the bundled databases (mongodb.enabled,
+// postgresql.enabled). They never send testkube-api.mongodb or testkube-api.postgresql: which
+// database the API uses is configured in the values (those keys and global.database.type), and a
+// flag must not override an external database configured there. An upgrade that
 // would remove the MongoDB of an existing release is stopped by the chart's preflight guard
 // (k8s/helm/testkube/templates/database-preflight.yaml), whose message gives the migration steps.
 package common

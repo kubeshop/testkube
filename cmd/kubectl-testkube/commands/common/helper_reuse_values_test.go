@@ -22,9 +22,8 @@ func TestPrepareTestkubeHelmArgs_ReuseValues(t *testing.T) {
 
 		assert.NotContains(t, args, "--reuse-values")
 		assert.Contains(t, args, "postgresql.enabled=true")
-		assert.Contains(t, args, "testkube-api.postgresql.enabled=true")
 		assert.Contains(t, args, "mongodb.enabled=false")
-		assert.Contains(t, args, "testkube-api.mongodb.enabled=false")
+		assertNoAPIDatabaseSetting(t, args)
 		assert.Contains(t, args, "testkube-api.logs.storage=minio")
 	})
 
@@ -48,7 +47,7 @@ func TestPrepareTestkubeHelmArgs_ReuseValues(t *testing.T) {
 
 		assert.Contains(t, args, "--reuse-values")
 		assert.Contains(t, args, "postgresql.enabled=true")
-		assert.Contains(t, args, "testkube-api.postgresql.enabled=true")
+		assertNoAPIDatabaseSetting(t, args)
 		assert.NotContains(t, args, "mongodb.enabled=false", "the default of --no-mongo would remove the MongoDB of the release")
 	})
 
@@ -183,5 +182,15 @@ func TestPrepareTestkubeProHelmArgs_ReuseValuesWithParsedFlags(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// The database flags provision the bundled databases only: a testkube-api setting would override
+// the database the values file configures for the API, such as an external MongoDB.
+func assertNoAPIDatabaseSetting(t *testing.T, args []string) {
+	t.Helper()
+	for _, arg := range args {
+		assert.NotContains(t, arg, "testkube-api.mongodb.", "a database flag must not choose the API's database")
+		assert.NotContains(t, arg, "testkube-api.postgresql.", "a database flag must not choose the API's database")
 	}
 }

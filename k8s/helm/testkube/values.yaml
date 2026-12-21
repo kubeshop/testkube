@@ -91,19 +91,20 @@ global:
     # -- Optional override for the database marker ConfigMap name.
     # -- Defaults to "<release>-db-marker" when empty.
     markerName: ""
-
-# Database preservation across upgrades / default changes.
-# Prevents an existing installation from silently switching database engines when
-# the chart default changes. See global.database.type to force a specific engine.
-databasePreserve:
-  # -- Enable the detection helper, the persisted marker ConfigMap and the preflight guard.
-  enabled: true
-  # -- Fail the upgrade instead of silently switching a detected MongoDB install to PostgreSQL.
-  failOnMismatch: true
-  # -- Use Argo CD hook annotations on the marker ConfigMap instead of Helm hook annotations.
-  useArgoHooks: false
-  # -- Extra annotations added to the marker ConfigMap.
-  annotations: {}
+    # Preservation across upgrades and default changes: keeps an existing installation on the
+    # database it uses when the chart default changes. Under `global` so the testkube-api
+    # subchart honours it too.
+    preserve:
+      # -- Detect the database in use (deployed API, marker ConfigMap, bundled workloads),
+      # -- persist it in the marker and run the preflight guard. When false, the API uses
+      # -- global.database.type or else its own testkube-api.mongodb / postgresql flags.
+      enabled: true
+      # -- Fail the upgrade instead of silently switching a detected MongoDB install to PostgreSQL.
+      failOnMismatch: true
+      # -- Use Argo CD hook annotations on the marker ConfigMap instead of Helm hook annotations.
+      useArgoHooks: false
+      # -- Extra annotations added to the marker ConfigMap.
+      annotations: {}
 
 # MongoDB parameters
 # For more configuration parameters of MongoDB chart please look here: https://github.com/bitnami/charts/tree/master/bitnami/mongodb#parameters
@@ -313,9 +314,10 @@ postgresql:
       max_connections = 100
       shared_buffers = 128MB
  
-    # -- PostgreSQL service settings
+    # -- PostgreSQL service settings. ClusterIP keeps the database, enabled by default, off the
+    # -- nodes; set NodePort or LoadBalancer only to reach it from outside the cluster on purpose.
     service:
-      type: NodePort
+      type: ClusterIP
       ports:
         postgresql: 5432
       clusterIP: ""

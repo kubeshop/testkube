@@ -236,8 +236,14 @@ submitted and no cron, trigger or webhook fires. A second convert run resumes
 after its checkpoint, so it copies only what changed since the first run, and
 it copies again every execution the first run saw unfinished and MongoDB now
 holds finished (pkg/convert/doc.go).
+
+Stopping the API and the final copy are two upgrades: scaling to zero is
+asynchronous, so a Job created in the same upgrade could finish while API pods
+were still writing to MongoDB. The final copy starts only once every API pod is
+gone (kubectl wait --for=delete on the API's selector labels).
 */}}
 {{- define "testkube.mongodbMigrationSteps" -}}
+{{- $apiName := (index .Values "testkube-api" | default dict).nameOverride | default "testkube-api" -}}
 MongoDB is no longer supported and will be removed in a future Testkube release.
 Switch this installation to PostgreSQL and move its data with the convert Job:
 
@@ -249,9 +255,17 @@ Switch this installation to PostgreSQL and move its data with the convert Job:
          --set convert.enabled=true
        kubectl wait --for=condition=complete job -n {{ .Release.Namespace }} \
          -l app.kubernetes.io/name=testkube-convert --timeout=1h
-  2. Wait until no executions are running, then stop the API and copy the rest.
+  2. Wait until no executions are running, then stop the API and wait for its pods to go.
      With the API stopped, no execution is submitted and no cron or trigger fires
-     (with testkube-api.autoscaling.enabled, also set it to false for this step):
+     (with testkube-api.autoscaling.enabled, also set it to false for steps 2 and 3):
+       helm upgrade {{ .Release.Name }} kubeshop/testkube -n {{ .Release.Namespace }} -f <your values> \
+         --set global.database.type=mongodb --set testkube-api.replicaCount=0 \
+         --set mongodb.enabled=true --set testkube-api.mongodb.enabled=true \
+         --set postgresql.enabled=true --set testkube-api.postgresql.enabled=true \
+         --set convert.enabled=false
+       kubectl wait --for=delete pod -n {{ .Release.Namespace }} --timeout=10m \
+         -l app.kubernetes.io/name={{ $apiName }},app.kubernetes.io/instance={{ .Release.Name }}
+  3. Copy the rest, with the API still stopped:
        helm upgrade {{ .Release.Name }} kubeshop/testkube -n {{ .Release.Namespace }} -f <your values> \
          --set global.database.type=mongodb --set testkube-api.replicaCount=0 \
          --set mongodb.enabled=true --set testkube-api.mongodb.enabled=true \
@@ -259,13 +273,13 @@ Switch this installation to PostgreSQL and move its data with the convert Job:
          --set convert.enabled=true
        kubectl wait --for=condition=complete job -n {{ .Release.Namespace }} \
          -l app.kubernetes.io/name=testkube-convert --timeout=1h
-  3. Start the API on PostgreSQL:
+  4. Start the API on PostgreSQL:
        helm upgrade {{ .Release.Name }} kubeshop/testkube -n {{ .Release.Namespace }} -f <your values> \
          --set global.database.type=postgresql \
          --set mongodb.enabled=true --set testkube-api.mongodb.enabled=true \
          --set postgresql.enabled=true --set testkube-api.postgresql.enabled=true \
          --set convert.enabled=false
-  4. Once Testkube works on PostgreSQL, remove MongoDB:
+  5. Once Testkube works on PostgreSQL, remove MongoDB:
        helm upgrade {{ .Release.Name }} kubeshop/testkube -n {{ .Release.Namespace }} -f <your values> \
          --set global.database.type=postgresql \
          --set mongodb.enabled=false --set testkube-api.mongodb.enabled=false \
@@ -274,25 +288,4 @@ Switch this installation to PostgreSQL and move its data with the convert Job:
 With an external MongoDB or PostgreSQL, set testkube-api.mongodb.dsn or
 testkube-api.postgresql.dsn (or their secretName/secretKey) instead of enabling
 the bundled one; the convert Job reads both from there.
-{{- end }}
-
-{{/*
-databasePreserve settings with the chart defaults filled in. An upgrade with
---reuse-values keeps the values of a release installed before databasePreserve
-existed, so .Values.databasePreserve can be missing or partial. A key the
-operator set, false included, is kept; a missing or null one takes the default.
-Returned as YAML. Usage: {{ $dp := include "testkube.databasePreserve" . | fromYaml }}
-*/}}
-{{- define "testkube.databasePreserve" -}}
-{{- $given := .Values.databasePreserve | default dict -}}
-{{- $defaults := dict "enabled" true "failOnMismatch" true "useArgoHooks" false "annotations" (dict) -}}
-{{- $out := dict -}}
-{{- range $key, $value := $defaults -}}
-{{- if and (hasKey $given $key) (not (kindIs "invalid" (get $given $key))) -}}
-{{- $_ := set $out $key (get $given $key) -}}
-{{- else -}}
-{{- $_ := set $out $key $value -}}
-{{- end -}}
-{{- end -}}
-{{- toYaml $out -}}
 {{- end }}
