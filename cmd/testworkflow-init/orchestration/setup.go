@@ -19,6 +19,7 @@ import (
 	"github.com/kubeshop/testkube/pkg/executiondata"
 	"github.com/kubeshop/testkube/pkg/expressions"
 	"github.com/kubeshop/testkube/pkg/expressions/libs"
+	"github.com/kubeshop/testkube/pkg/testworkflows/protectedpaths"
 	"github.com/kubeshop/testkube/pkg/testworkflows/testworkflowconfig"
 	"github.com/kubeshop/testkube/pkg/testworkflows/testworkflowprocessor/action/actiontypes/lite"
 )
@@ -312,7 +313,7 @@ func (c *setup) UseEnv(ctx context.Context, group string) error {
 	// Compute dynamic environment variables
 	// StepMachine gives the outputs and the status of earlier steps. An environment variable is
 	// the safe way to give an untrusted output to a shell, because the shell does not parse it.
-	addonMachine := expressions.CombinedMachines(data.RefSuccessMachine, data.AliasMachine, data.StateMachine, data.StepMachine, libs.NewFsMachine(os.DirFS("/"), cwd),
+	addonMachine := expressions.CombinedMachines(data.RefSuccessMachine, data.AliasMachine, data.StateMachine, data.StepMachine, libs.NewFsMachine(protectedpaths.RootFS(), cwd),
 		data.ExecutionDataMachine(),
 		credentials.NewCredentialMachine(data.Credentials(), func(_ string, value string) {
 			c.AddRuntimeSensitiveWords(value)

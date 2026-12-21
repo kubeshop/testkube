@@ -6,6 +6,7 @@ import (
 
 	"github.com/kubeshop/testkube/pkg/expressions"
 	"github.com/kubeshop/testkube/pkg/expressions/libs"
+	"github.com/kubeshop/testkube/pkg/testworkflows/protectedpaths"
 	"github.com/kubeshop/testkube/pkg/testworkflows/testworkflowconfig"
 )
 
@@ -15,7 +16,7 @@ func GetBaseTestWorkflowMachine() expressions.Machine {
 		fmt.Printf("warn: problem reading working directory: %s\n", err.Error())
 		wd = "/"
 	}
-	fileMachine := libs.NewFsMachine(os.DirFS("/"), wd)
+	fileMachine := libs.NewFsMachine(protectedpaths.RootFS(), wd)
 	GetState() // load state
 	return expressions.CombinedMachines(EnvMachine, StepMachine, StateMachine, fileMachine)
 }

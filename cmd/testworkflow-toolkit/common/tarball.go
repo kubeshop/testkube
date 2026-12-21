@@ -16,6 +16,7 @@ import (
 	"github.com/pkg/errors"
 
 	"github.com/kubeshop/testkube/cmd/testworkflow-toolkit/artifacts"
+	"github.com/kubeshop/testkube/pkg/testworkflows/protectedpaths"
 )
 
 // copyBufferSize is the unit an entry is read and written in.
@@ -83,7 +84,7 @@ func WriteTarballFrom(stream io.Writer, dirPath string, files []string, mounts [
 		return 0, err
 	}
 	buffer := make([]byte, copyBufferSize)
-	err = walker.Walk(os.DirFS("/"), func(path string, file fs.File, stat fs.FileInfo, err error) error {
+	err = walker.Walk(protectedpaths.RootFS(), func(path string, file fs.File, stat fs.FileInfo, err error) error {
 		if err != nil {
 			fmt.Printf("Warning: '%s' has been ignored, as there was a problem reading it: %s\n", path, err.Error())
 			return nil

@@ -8,11 +8,13 @@ import (
 	"strings"
 
 	corev1 "k8s.io/api/core/v1"
+
+	"github.com/kubeshop/testkube/pkg/testworkflows/protectedpaths"
 )
 
 // PullSecretsMountPath is where the processor mounts the pull secrets of a workflow in the toolkit containers that
 // start parallel workers and services (one directory per secret, TKC-8236).
-const PullSecretsMountPath = "/.tktw-pull-secrets"
+const PullSecretsMountPath = protectedpaths.PullSecretsPath
 
 type fileSecretFetcher struct {
 	dir string

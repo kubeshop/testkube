@@ -13,6 +13,7 @@ import (
 	"sigs.k8s.io/yaml"
 
 	testworkflowsv1 "github.com/kubeshop/testkube/api/testworkflows/v1"
+	"github.com/kubeshop/testkube/internal/common"
 	"github.com/kubeshop/testkube/pkg/testworkflows/testworkflowconfig"
 	"github.com/kubeshop/testkube/pkg/testworkflows/testworkflowprocessor"
 	"github.com/kubeshop/testkube/pkg/testworkflows/testworkflowprocessor/action/actiontypes/lite"
@@ -119,6 +120,12 @@ func TestServiceAccountToken_OnlyInKubernetesToolkitContainers(t *testing.T) {
 				assert.Equalf(t, "/toolkit", c, "container %d: toolkit from the image", i)
 			}
 			assert.Containsf(t, containers[i].Env, envInternal, "container %d: internal config from the pod annotation", i)
+			sc := containers[i].SecurityContext
+			require.NotNilf(t, sc, "container %d: security context", i)
+			assert.Equal(t, common.Ptr(true), sc.RunAsNonRoot)
+			assert.Equal(t, common.Ptr(true), sc.ReadOnlyRootFilesystem)
+			assert.Equal(t, common.Ptr(false), sc.AllowPrivilegeEscalation)
+			assert.Equal(t, []corev1.Capability{"ALL"}, sc.Capabilities.Drop)
 			for _, p := range []string{"/.tktw", "/data", "/tmp"} {
 				assert.Truef(t, slices.ContainsFunc(containers[i].VolumeMounts, func(m corev1.VolumeMount) bool { return m.MountPath == p }),
 					"container %d keeps the internal %s volume", i, p)
@@ -573,6 +580,7 @@ spec:
 		if v.Secret != nil && strings.HasPrefix(v.Name, testworkflowprocessor.PullSecretVolumePrefix) {
 			secretVolumes[v.Name] = v.Secret.SecretName
 			assert.True(t, *v.Secret.Optional)
+			assert.Len(t, v.Secret.Items, 2, "only the docker config keys")
 		}
 	}
 	assert.ElementsMatch(t, []string{"root-registry", "worker-registry"}, slices.Collect(maps.Values(secretVolumes)))
@@ -605,4 +613,31 @@ spec:
 	_, err = bundleFor(t, "\nspec:\n  pod:\n    volumes: [{name: tktw-pull-secret-0, emptyDir: {}}]\n  steps:\n  - shell: echo hello\n",
 		testworkflowprocessor.BundleOptions{Config: configWith(nil)})
 	require.Error(t, err)
+}
+
+// A token container never runs as root, whatever the workflow asks for.
+func TestServiceAccountToken_TokenContainerNeverRoot(t *testing.T) {
+	bundle, err := bundleFor(t, `
+spec:
+  pod:
+    securityContext:
+      runAsUser: 0
+  steps:
+  - shell: echo user
+  - parallel:
+      count: 1
+      shell: echo child
+`, testworkflowprocessor.BundleOptions{Config: configWith(nil)})
+	require.NoError(t, err)
+	spec := bundle.Job.Spec.Template.Spec
+	containers := append(slices.Clone(spec.InitContainers), spec.Containers...)
+	for i, group := range bundle.LiteActions() {
+		if kubernetes, _, _ := groupKinds(group); kubernetes {
+			assert.Equal(t, common.Ptr(int64(1001)), containers[i].SecurityContext.RunAsUser, "container %d", i)
+		}
+	}
+	_, err = bundleFor(t, "\nspec:\n  container:\n    volumeMounts: [{name: tktw-pull-secret-0, mountPath: /x}]\n  steps:\n  - shell: echo hello\n",
+		testworkflowprocessor.BundleOptions{Config: configWith(nil)})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "reserved for Testkube")
 }

@@ -39,6 +39,7 @@ import (
 	"github.com/kubeshop/testkube/pkg/testworkflows/executionworker/controller"
 	"github.com/kubeshop/testkube/pkg/testworkflows/executionworker/executionworkertypes"
 	"github.com/kubeshop/testkube/pkg/testworkflows/executionworker/kubernetesworker"
+	"github.com/kubeshop/testkube/pkg/testworkflows/protectedpaths"
 	"github.com/kubeshop/testkube/pkg/testworkflows/testworkflowconfig"
 	"github.com/kubeshop/testkube/pkg/testworkflows/testworkflowprocessor/constants"
 	"github.com/kubeshop/testkube/pkg/testworkflows/testworkflowprocessor/presets"
@@ -188,6 +189,10 @@ func ProcessTransfer(transferSrv transfer.Server, transfer []testworkflowsv1.Ste
 			}
 		}
 
+		// The toolkit may hold the service account token: it never packs a secret or system path (TKC-8236).
+		if protectedpaths.OverlapsSystem(from) {
+			return nil, &ExpressionError{Err: fmt.Errorf("%d.from: %q is a protected path and cannot be transferred", ti, from)}
+		}
 		entry, err := transferSrv.Include(from, patterns)
 		if err != nil {
 			return nil, errors.Wrapf(err, "%d", ti)
@@ -353,7 +358,7 @@ func CreateBaseMachineWithoutEnv() expressions.Machine {
 	if err != nil {
 		wd = "/"
 	}
-	fileMachine := libs.NewFsMachine(os.DirFS("/"), wd)
+	fileMachine := libs.NewFsMachine(protectedpaths.RootFS(), wd)
 
 	// Load state to ensure StateMachine is populated
 	data.GetState()
@@ -390,7 +395,7 @@ func createBaseMachineWithoutEnv(
 	if err != nil {
 		wd = "/"
 	}
-	fileMachine := libs.NewFsMachine(os.DirFS("/"), wd)
+	fileMachine := libs.NewFsMachine(protectedpaths.RootFS(), wd)
 
 	// Create base machines list
 	machines := []expressions.Machine{
@@ -554,6 +559,10 @@ func ParallelProcessFetch(cfg *config.ConfigV2, transferSrv transfer.Server, fet
 			}
 		}
 
+		// Fetched files land in the container of the toolkit, which may hold the service account token (TKC-8236).
+		if protectedpaths.OverlapsSystem(to) {
+			return nil, &ExpressionError{Err: fmt.Errorf("%d.to: %q is a protected path and cannot receive fetched files", ti, to)}
+		}
 		req := transferSrv.Request(to)
 		result = append(result, fmt.Sprintf("%s:%s=%s", from, strings.Join(patterns, ","), req.Url))
 	}

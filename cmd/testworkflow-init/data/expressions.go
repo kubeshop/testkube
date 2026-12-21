@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"sync"
 
 	"github.com/kubeshop/testkube/cmd/testworkflow-init/constants"
 	"github.com/kubeshop/testkube/cmd/testworkflow-init/output"
@@ -118,10 +119,22 @@ func workflowEnv() map[string]string {
 	if raw == "" {
 		return nil
 	}
-	env := map[string]string{}
-	_ = json.Unmarshal([]byte(raw), &env)
-	return env
+	workflowEnvMu.Lock()
+	defer workflowEnvMu.Unlock()
+	if raw != workflowEnvRaw {
+		workflowEnvParsed = map[string]string{}
+		_ = json.Unmarshal([]byte(raw), &workflowEnvParsed)
+		workflowEnvRaw = raw
+	}
+	return workflowEnvParsed
 }
+
+// The parsed TK_WORKFLOW_ENV, kept until the variable changes.
+var (
+	workflowEnvMu     sync.Mutex
+	workflowEnvRaw    string
+	workflowEnvParsed map[string]string
+)
 
 var EnvMachine = expressions.NewMachine().
 	RegisterAccessor(func(name string) (interface{}, bool) {

@@ -21,6 +21,7 @@ import (
 	"github.com/kubeshop/testkube/cmd/testworkflow-toolkit/common"
 	"github.com/kubeshop/testkube/cmd/testworkflow-toolkit/env"
 	"github.com/kubeshop/testkube/pkg/mapper/cdevents"
+	"github.com/kubeshop/testkube/pkg/testworkflows/protectedpaths"
 	"github.com/kubeshop/testkube/pkg/ui"
 )
 
@@ -129,7 +130,7 @@ func NewArtifactsCmd() *cobra.Command {
 
 			handler := artifacts.NewHandler(uploader, processor, handlerOpts...)
 
-			run(handler, walker, os.DirFS("/"))
+			run(handler, walker, protectedpaths.RootFS())
 		},
 	}
 

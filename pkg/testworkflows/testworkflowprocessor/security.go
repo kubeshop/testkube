@@ -14,6 +14,7 @@ import (
 	testworkflowsv1 "github.com/kubeshop/testkube/api/testworkflows/v1"
 	"github.com/kubeshop/testkube/internal/common"
 	"github.com/kubeshop/testkube/pkg/imageinspector"
+	"github.com/kubeshop/testkube/pkg/testworkflows/protectedpaths"
 	"github.com/kubeshop/testkube/pkg/testworkflows/testworkflowprocessor/action"
 	"github.com/kubeshop/testkube/pkg/testworkflows/testworkflowprocessor/action/actiontypes"
 	"github.com/kubeshop/testkube/pkg/testworkflows/testworkflowprocessor/constants"
@@ -255,10 +256,6 @@ var (
 	}
 )
 
-// systemPaths are the paths of the toolkit image that a workflow volume may not cover in a container with the token.
-var systemPaths = []string{"/toolkit", "/init", "/.tktw-bin", imageinspector.PullSecretsMountPath, "/etc", "/usr", "/bin",
-	"/sbin", "/lib", "/lib64", "/proc", "/sys", "/dev", "/var/run/secrets"}
-
 // processorEnvNames are the env that the processor itself gives to the toolkit steps. The processor appends them after
 // the workflow env, so its values win over a workflow env with the same name.
 var processorEnvNames = map[string]struct{}{"TK_IP": {}, "TK_REF": {}, "TK_SVC_REF": {}, "TK_TC_SECURITY": {}, "TK_TC_PURE": {}}
@@ -285,10 +282,7 @@ func stepScoped(name string) (string, bool) {
 
 // overlapsSystemPath reports whether a mount at p hides or replaces a path of the toolkit image.
 func overlapsSystemPath(p string) bool {
-	p = path.Clean(p)
-	return p == "/" || slices.ContainsFunc(systemPaths, func(sp string) bool {
-		return p == sp || strings.HasPrefix(p, sp+"/") || strings.HasPrefix(sp, p+"/")
-	})
+	return protectedpaths.Overlaps(p, protectedpaths.System)
 }
 
 // insideInternalPath reports whether a mount at p is in the shared /.tktw tree, which holds the state and the binaries.
@@ -317,8 +311,10 @@ func kubernetesContainers(spec *corev1.PodSpec, kubernetesAccess []bool) []*core
 // checkReservedMounts refuses a mount of the token volume that the processor did not add.
 func checkReservedMounts(spec *corev1.PodSpec) error {
 	for _, c := range append(slices.Clone(spec.InitContainers), spec.Containers...) {
-		if slices.ContainsFunc(c.VolumeMounts, func(m corev1.VolumeMount) bool { return m.Name == ServiceAccountTokenVolumeName }) {
-			return fmt.Errorf("volumeMounts: the volume %q is reserved for Testkube", ServiceAccountTokenVolumeName)
+		if i := slices.IndexFunc(c.VolumeMounts, func(m corev1.VolumeMount) bool {
+			return m.Name == ServiceAccountTokenVolumeName || strings.HasPrefix(m.Name, PullSecretVolumePrefix)
+		}); i >= 0 {
+			return fmt.Errorf("volumeMounts: the volume %q is reserved for Testkube", c.VolumeMounts[i].Name)
 		}
 	}
 	return nil
@@ -341,6 +337,37 @@ func isolateKubernetesContainer(c *corev1.Container, internalVolumes map[string]
 		_, internal := internalVolumes[m.Name]
 		return overlapsSystemPath(m.MountPath) || (insideInternalPath(m.MountPath) && !internal)
 	})
+}
+
+// toolkitUser is the user of the toolkit image.
+const toolkitUser = int64(1001)
+
+// hardenKubernetesContainer gives a container with the token a fixed security context, whatever the workflow asks
+// for: not root (the toolkit user when the workflow asks for root), no privilege escalation, no capabilities and a
+// read-only root filesystem, so neither a fetched file nor the workflow can replace the binaries that use the token.
+// The toolkit writes only to its emptyDir volumes (/.tktw, /tmp, /data).
+func hardenKubernetesContainer(c *corev1.Container, pod *corev1.PodSecurityContext) {
+	sc := c.SecurityContext
+	if sc == nil {
+		sc = &corev1.SecurityContext{}
+	}
+	if runsAsRoot(sc, pod) {
+		sc.RunAsUser = common.Ptr(toolkitUser)
+	}
+	sc.RunAsNonRoot = common.Ptr(true)
+	sc.Privileged = common.Ptr(false)
+	sc.AllowPrivilegeEscalation = common.Ptr(false)
+	sc.ReadOnlyRootFilesystem = common.Ptr(true)
+	sc.Capabilities = &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}}
+	c.SecurityContext = sc
+}
+
+// runsAsRoot reports whether the container would run as user 0 by its own or the pod's settings.
+func runsAsRoot(sc *corev1.SecurityContext, pod *corev1.PodSecurityContext) bool {
+	if sc.RunAsUser != nil {
+		return *sc.RunAsUser == 0
+	}
+	return pod != nil && pod.RunAsUser != nil && *pod.RunAsUser == 0
 }
 
 // collectPullSecretNames returns the static names of every imagePullSecrets in the workflow spec (the pod, and the
@@ -406,6 +433,11 @@ func mountPullSecrets(spec *corev1.PodSpec, containers []*corev1.Container, name
 			VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{
 				SecretName: name,
 				Optional:   common.Ptr(true),
+				// Only the docker config keys, which the image inspector reads.
+				Items: []corev1.KeyToPath{
+					{Key: corev1.DockerConfigJsonKey, Path: corev1.DockerConfigJsonKey},
+					{Key: corev1.DockerConfigKey, Path: corev1.DockerConfigKey},
+				},
 			}},
 		})
 		mounts = append(mounts, corev1.VolumeMount{Name: volume, MountPath: path.Join(PullSecretsMountPath, name), ReadOnly: true})
@@ -490,6 +522,7 @@ func secureBundle(options BundleOptions, spec *corev1.PodSpec, actionGroups acti
 	internalVolumes := internalVolumeNames(spec.Volumes, workflow.Pod)
 	for _, c := range containers {
 		isolateKubernetesContainer(c, internalVolumes)
+		hardenKubernetesContainer(c, spec.SecurityContext)
 	}
 	gate.applyServiceAccountToken(spec, containers)
 	mountPullSecrets(spec, containers, collectPullSecretNames(struct {

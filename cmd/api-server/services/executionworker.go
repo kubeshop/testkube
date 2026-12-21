@@ -13,6 +13,7 @@ import (
 
 	"github.com/kubeshop/testkube/cmd/api-server/commons"
 	"github.com/kubeshop/testkube/internal/config"
+	"github.com/kubeshop/testkube/pkg/log"
 	"github.com/kubeshop/testkube/pkg/testworkflows/executionworker"
 	"github.com/kubeshop/testkube/pkg/testworkflows/executionworker/controller"
 	"github.com/kubeshop/testkube/pkg/testworkflows/executionworker/executionworkertypes"
@@ -34,6 +35,12 @@ func CreateExecutionWorker(
 	defaultNamespace string,
 ) executionworkertypes.Worker {
 	allowedServiceAccounts := kubernetesworker.ParseAllowedServiceAccounts(defaultNamespace, cfg.JobAllowedServiceAccounts, cfg.TestkubeExecutionAllowedServiceAccounts)
+	agentServiceAccount, err := ResolveAgentServiceAccount(cfg.AgentServiceAccountName, cfg.TestkubeNamespace, InClusterTokenPath)
+	if err != nil {
+		// Without the name, "*" could cover the agent service account, so it allows nothing then.
+		log.DefaultLogger.Errorw("the agent service account is unknown, so \"*\" in the allowed service accounts is ignored", "error", err)
+		allowedServiceAccounts = withoutWildcard(allowedServiceAccounts)
+	}
 	namespacesConfig := map[string]kubernetesworker.NamespaceConfig{}
 	for n, s := range serviceAccountNames {
 		namespacesConfig[n] = kubernetesworker.NamespaceConfig{
@@ -73,7 +80,7 @@ func CreateExecutionWorker(
 		AllowPrivilegedContainers:                cfg.AllowPrivilegedContainers,
 		AllowHostPathVolumes:                     cfg.AllowHostPathVolumes,
 		AllowStepServiceAccountToken:             cfg.AllowStepServiceAccountToken,
-		AgentServiceAccountName:                  cfg.AgentServiceAccountName,
+		AgentServiceAccountName:                  agentServiceAccount,
 		WorkflowLogsInsecureSkipTLSVerifyBackend: cfg.WorkflowLogsInsecureSkipTLSVerifyBackend,
 		TLSRetry: controller.TLSRetryConfig{
 			MaxAttempts:  cfg.WorkflowLogsTLSRetryMaxAttempts,
