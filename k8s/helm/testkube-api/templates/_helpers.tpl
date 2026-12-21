@@ -221,7 +221,9 @@ leave the endpoint to the operator:
     chart still injects the DSN the API needs.
 When the API resolves to MongoDB but extraEnvVars set a PostgreSQL DSN, the
 render fails: the server prefers PostgreSQL when both are set, so the API would
-not use the MongoDB that was resolved or requested.
+not use the MongoDB that was resolved or requested. When it resolves to PostgreSQL
+but extraEnvVars still set a MongoDB DSN, it fails as well: the server connects
+to MongoDB first and would stop starting once MongoDB is removed.
 */}}
 {{- define "testkube-api.env-standalone-mode" -}}
 {{- $db := include "testkube.effectiveDatabase" . | trim -}}
@@ -230,6 +232,9 @@ not use the MongoDB that was resolved or requested.
 {{- $extra := include "testkube.apiDatabaseValues" . | fromYaml -}}
 {{- if and (eq $db "mongodb") $extra.extraPostgres }}
 {{- fail "\n\nThe API resolves to MongoDB, but extraEnvVars set API_POSTGRES_DSN. The server prefers PostgreSQL when both DSNs are set, so it would not use MongoDB.\nRemove API_POSTGRES_DSN from extraEnvVars, or set global.database.type=postgresql.\n" }}
+{{- end }}
+{{- if and (eq $db "postgresql") $extra.extraMongo }}
+{{- fail "\n\nThe API resolves to PostgreSQL, but extraEnvVars still set API_MONGO_DSN. The server connects to MongoDB before PostgreSQL, so it would fail to start once MongoDB is removed.\nRemove API_MONGO_DSN from extraEnvVars, or set global.database.type=mongodb (deprecated) to stay on MongoDB.\n" }}
 {{- end }}
 {{- if and (eq $db "mongodb") (not $optOut) }}
 {{- if not $extra.extraMongo }}

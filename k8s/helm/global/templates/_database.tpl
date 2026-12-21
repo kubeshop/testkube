@@ -221,8 +221,12 @@ Priority:
      follows the API that runs. While a rollout is unfinished, for example a
      stalled PostgreSQL cutover while the old MongoDB pods still serve, the
      marker decides; when the two disagree the render fails and asks for
-     global.database.type rather than guess. With no marker, the API decides
-     even mid-rollout.
+     global.database.type rather than guess. With no marker either (the first
+     upgrade from a chart without markers, after a cutover that failed under
+     --wait, so the marker hook never ran), nothing verified says which
+     database the serving pods use, so the render fails and asks for
+     global.database.type too: trusting the requested DSN could let a later
+     upgrade remove MongoDB while MongoDB-backed pods still serve.
   3. Bundled engine workloads of this release by fixed name. MongoDB wins when
      both run: that is a migration in progress, and the data still lives in
      MongoDB. Workloads of another release are ignored.
@@ -258,7 +262,7 @@ Usage: {{ include "testkube.effectiveDatabase" . | trim }}
 {{- else if $markerDb -}}
 {{- $result = $markerDb -}}
 {{- else if $depDb -}}
-{{- $result = $depDb -}}
+{{- fail (printf "\n\nTestkube cannot tell which database this release uses: the API Deployment requests %q but its rollout has not completed (or it is scaled to zero), and no verified database is recorded yet (ConfigMap %q).\nThe pods still serving may use another database. Finish or roll back that rollout (helm rollback), or set global.database.type to the database the API should use.\n" $depDb (include "testkube.databaseMarkerName" .)) -}}
 {{- end -}}
 {{- end -}}
 {{/* 3. bundled engine workloads of this release (mongodb wins: a migration in progress) */}}
