@@ -89,7 +89,9 @@ Priority:
 
   2. The DSN the deployed API server uses: a Deployment of this release (Helm's
      meta.helm.sh/release-name annotation) whose containers set API_POSTGRES_DSN
-     or API_MONGO_DSN (postgres wins, as in the Go server). Matching on the env
+     or API_MONGO_DSN (postgres wins, as in the Go server). A DSN counts only
+     with a non-empty value or a valueFrom reference: the Go server ignores an
+     empty one, so API_POSTGRES_DSN="" next to a MongoDB DSN means MongoDB. Matching on the env
      vars rather than a name finds the API whatever fullnameOverride it was
      given; the release filter keeps another Testkube release in the same
      namespace out. It comes before the marker so a rolled-back upgrade follows
@@ -135,8 +137,9 @@ Usage: {{ include "testkube.effectiveDatabase" . | trim }}
 {{- if eq (get $annotations "meta.helm.sh/release-name") $release -}}
 {{- range $c := $dep.spec.template.spec.containers | default list -}}
 {{- range $e := $c.env | default list -}}
-{{- if eq $e.name "API_POSTGRES_DSN" -}}{{- $hasPg = true -}}{{- end -}}
-{{- if eq $e.name "API_MONGO_DSN" -}}{{- $hasMongo = true -}}{{- end -}}
+{{- $set := or (ne (toString ($e.value | default "")) "") (not (empty $e.valueFrom)) -}}
+{{- if and $set (eq $e.name "API_POSTGRES_DSN") -}}{{- $hasPg = true -}}{{- end -}}
+{{- if and $set (eq $e.name "API_MONGO_DSN") -}}{{- $hasMongo = true -}}{{- end -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}

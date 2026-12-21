@@ -289,3 +289,17 @@ With an external MongoDB or PostgreSQL, set testkube-api.mongodb.dsn or
 testkube-api.postgresql.dsn (or their secretName/secretKey) instead of enabling
 the bundled one; the convert Job reads both from there.
 {{- end }}
+
+{{/*
+"true" when the API runs as a cloud agent, else empty: the same test the
+testkube-api Deployment makes (cloud.key or cloud.existingSecret.key). An agent
+stores nothing in a local database, so the database guard and notes skip it.
+Missing keys, as in a release upgraded with --reuse-values, count as unset.
+Usage: {{ if include "testkube.agentMode" . }}
+*/}}
+{{- define "testkube.agentMode" -}}
+{{- $api := index .Values "testkube-api" | default dict -}}
+{{- $cloud := $api.cloud | default dict -}}
+{{- $existing := $cloud.existingSecret | default dict -}}
+{{- if or $cloud.key $existing.key -}}true{{- end -}}
+{{- end }}

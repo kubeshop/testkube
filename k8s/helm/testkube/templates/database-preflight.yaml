@@ -1,5 +1,5 @@
 {{- $dp := include "testkube.databasePreserve" . | fromYaml }}
-{{- if and $dp.enabled $dp.failOnMismatch }}
+{{- if and $dp.enabled $dp.failOnMismatch (not (include "testkube.agentMode" .)) }}
 {{/*
 Fail-fast guards against database subchart / sentinel mismatches.
 
