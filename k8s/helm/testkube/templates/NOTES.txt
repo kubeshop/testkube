@@ -2,26 +2,9 @@
 {{- if $agent }}
 Testkube agent installed successfully. We're initialising your connection to Testkube Cloud. This can take up to 5 minutes.
 {{- end }}
-{{- if not $agent }}
-{{- $db := include "testkube.effectiveDatabase" . | trim }}
-{{- if (include "testkube.databasePreserve" . | fromYaml).enabled }}
-{{- $pg := .Values.postgresql | default dict }}
-{{- $pgOp := index .Values "postgresqlOperatorCluster" | default dict }}
+{{- if and (not $agent) (or (include "testkube.apiOnMongo" .) .Values.mongodb.enabled .Values.convert.enabled) }}
 
-Database in use: {{ $db }}
-(the last database seen working is kept in ConfigMap "{{ include "testkube.databaseMarkerName" . }}"; override with global.database.type)
-{{- if and (eq $db "postgresql") (not $pg.enabled) (not $pgOp.enabled) }}
-
-WARNING: Effective database is "postgresql" but no PostgreSQL subchart is enabled
-(postgresql.enabled=false, postgresqlOperatorCluster.enabled=false).
-Verify you have an external PostgreSQL configured (testkube-api.postgresql.dsn)
-or enable a PostgreSQL subchart.
-{{- end }}
-{{- end }}
-{{- if eq $db "mongodb" }}
-
-WARNING: DEPRECATED DATABASE
+WARNING: MONGODB IS NO LONGER SUPPORTED
 {{ include "testkube.mongodbMigrationSteps" . }}
-{{- end }}
 {{- end }}
 Enjoy testing with Testkube!

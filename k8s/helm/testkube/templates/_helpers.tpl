@@ -224,64 +224,106 @@ the Job is always built from the same Testkube release as the API.
 {{- end }}
 
 {{/*
-MongoDB deprecation notice and the steps that move an installation to PostgreSQL.
+The MongoDB notice and the steps that move an installation's data to PostgreSQL.
 Shared by NOTES.txt and the preflight guard so both give the same instructions.
 
-The copy runs in a single pass with the API stopped (testkube-api.replicaCount=0)
-for its whole duration. A standalone installation has no maintenance mode, and
-with no API no execution is submitted, no cron, trigger or webhook fires and no
-record is edited. A pass made while the API runs is not safe even if a second
-pass follows: the converter resumes after its checkpoint and revisits only
-unfinished executions (pkg/convert/doc.go), so an edit to a finished execution,
-such as a tag update, made after the first pass would be lost at cutover.
-
-Stopping the API and the copy are two upgrades: scaling to zero is asynchronous,
-so a Job created in the same upgrade could start while API pods still write to
-MongoDB. The copy starts only once every API pod is gone (kubectl wait
---for=delete on the API's selector labels). The API stays on MongoDB
-(global.database.type=mongodb) until the copy completes.
+The API runs on PostgreSQL only. The copy runs with the API stopped
+(testkube-api.replicaCount=0) for its whole duration: a standalone installation
+has no maintenance mode, and with no API no execution is submitted, no cron,
+trigger or webhook fires and no record is edited, so nothing written to MongoDB
+during the copy is lost. Stopping the API and the copy are two upgrades: scaling
+to zero is asynchronous, so a Job created in the same upgrade could start while
+API pods still write to MongoDB.
 */}}
 {{- define "testkube.mongodbMigrationSteps" -}}
 {{- $apiName := (index .Values "testkube-api" | default dict).nameOverride | default "testkube-api" -}}
-MongoDB is no longer supported and will be removed in a future Testkube release.
-Switch this installation to PostgreSQL and move its data with the convert Job.
+{{- $upgrade := printf "helm upgrade %s kubeshop/testkube -n %s -f <your values>" .Release.Name .Release.Namespace -}}
+MongoDB is no longer supported: the Testkube API stores its data in PostgreSQL only.
+Move this installation's data from MongoDB to PostgreSQL with the convert Job.
 Testkube is unavailable from step 1 until step 3 completes:
 
   1. Wait until no executions are running, then stop the API and deploy
-     PostgreSQL; --wait holds until PostgreSQL is ready, so the convert Job can
-     connect. Then wait for the API pods to go. With the API stopped, no execution is
-     submitted, no cron or trigger fires and nothing is written to MongoDB
-     (with testkube-api.autoscaling.enabled, also set it to false for steps 1 and 2):
-       helm upgrade {{ .Release.Name }} kubeshop/testkube -n {{ .Release.Namespace }} -f <your values> \
-         --set global.database.type=mongodb --set testkube-api.replicaCount=0 \
-         --set mongodb.enabled=true --set testkube-api.mongodb.enabled=true \
+     PostgreSQL next to MongoDB; --wait holds until PostgreSQL is ready, so the
+     convert Job can connect. Then wait for the API pods to go. With the API
+     stopped, nothing is written to MongoDB (with testkube-api.autoscaling.enabled,
+     also set it to false for steps 1 and 2):
+       {{ $upgrade }} \
+         --set testkube-api.replicaCount=0 --set mongodb.enabled=true \
          --set postgresql.enabled=true --set testkube-api.postgresql.enabled=true \
-         --set convert.enabled=false --wait --timeout=10m
+         --wait --timeout=10m
        kubectl wait --for=delete pod -n {{ .Release.Namespace }} --timeout=10m \
          -l app.kubernetes.io/name={{ $apiName }},app.kubernetes.io/instance={{ .Release.Name }}
   2. Copy the data, with the API still stopped:
-       helm upgrade {{ .Release.Name }} kubeshop/testkube -n {{ .Release.Namespace }} -f <your values> \
-         --set global.database.type=mongodb --set testkube-api.replicaCount=0 \
-         --set mongodb.enabled=true --set testkube-api.mongodb.enabled=true \
+       {{ $upgrade }} \
+         --set testkube-api.replicaCount=0 --set mongodb.enabled=true \
          --set postgresql.enabled=true --set testkube-api.postgresql.enabled=true \
          --set convert.enabled=true
-       kubectl wait --for=condition=complete job -n {{ .Release.Namespace }} \
-         -l app.kubernetes.io/name=testkube-convert,app.kubernetes.io/instance={{ .Release.Name }} --timeout=1h
-  3. Start the API on PostgreSQL:
-       helm upgrade {{ .Release.Name }} kubeshop/testkube -n {{ .Release.Namespace }} -f <your values> \
-         --set global.database.type=postgresql \
-         --set mongodb.enabled=true --set testkube-api.mongodb.enabled=true \
-         --set postgresql.enabled=true --set testkube-api.postgresql.enabled=true \
-         --set convert.enabled=false
-  4. Once Testkube works on PostgreSQL, remove MongoDB:
-       helm upgrade {{ .Release.Name }} kubeshop/testkube -n {{ .Release.Namespace }} -f <your values> \
-         --set global.database.type=postgresql \
-         --set mongodb.enabled=false --set testkube-api.mongodb.enabled=false \
+       kubectl wait --for=condition=complete job -n {{ .Release.Namespace }} --timeout=1h \
+         -l app.kubernetes.io/name=testkube-convert,app.kubernetes.io/instance={{ .Release.Name }}
+  3. Start the API on PostgreSQL, keeping MongoDB until you have checked the data:
+       {{ $upgrade }} \
+         --set mongodb.enabled=true \
+         --set postgresql.enabled=true --set testkube-api.postgresql.enabled=true
+  4. Remove MongoDB:
+       {{ $upgrade }} \
+         --set mongodb.enabled=false \
          --set postgresql.enabled=true --set testkube-api.postgresql.enabled=true
 
-With an external MongoDB or PostgreSQL, set testkube-api.mongodb.dsn or
-testkube-api.postgresql.dsn (or their secretName/secretKey) instead of enabling
-the bundled one; the convert Job reads both from there.
+With an external MongoDB, leave mongodb.enabled off and set testkube-api.mongodb.dsn
+(or secretName/secretKey): the convert Job reads it there. With an external
+PostgreSQL, leave postgresql.enabled off and set testkube-api.postgresql.dsn (or
+secretName/secretKey).
+{{- end }}
+
+{{/*
+"true" when the API Deployment of this release still runs on MongoDB, else empty:
+a container sets API_MONGO_DSN and no API_POSTGRES_DSN (a DSN counts with a
+non-empty value or a valueFrom reference). The API is found by its DSN env,
+whatever its name, among the Deployments of this release (Helm's
+meta.helm.sh/release-name annotation). `lookup` reads the cluster as the
+previous release left it, and is empty under helm template, Argo CD and dry
+runs, where this is always empty.
+Usage: {{ if include "testkube.apiOnMongo" . }}
+*/}}
+{{- define "testkube.apiOnMongo" -}}
+{{- $release := .Release.Name -}}
+{{- $onMongo := false -}}
+{{- $deployments := lookup "apps/v1" "Deployment" .Release.Namespace "" | default dict -}}
+{{- range $dep := $deployments.items | default list -}}
+{{- $annotations := $dep.metadata.annotations | default dict -}}
+{{- if eq (get $annotations "meta.helm.sh/release-name") $release -}}
+{{- $hasPg := false -}}
+{{- $hasMongo := false -}}
+{{- range $c := $dep.spec.template.spec.containers | default list -}}
+{{- range $e := $c.env | default list -}}
+{{- $set := or (ne (toString ($e.value | default "")) "") (not (empty $e.valueFrom)) -}}
+{{- if and $set (eq $e.name "API_POSTGRES_DSN") -}}{{- $hasPg = true -}}{{- end -}}
+{{- if and $set (eq $e.name "API_MONGO_DSN") -}}{{- $hasMongo = true -}}{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- if and $hasMongo (not $hasPg) -}}{{- $onMongo = true -}}{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- if $onMongo -}}true{{- end -}}
+{{- end }}
+
+{{/*
+"true" when the bundled MongoDB of this release (the testkube-mongodb StatefulSet
+or Deployment) is in the cluster, else empty. Like testkube.apiOnMongo it reads
+the cluster through `lookup`, and is empty where lookup is.
+Usage: {{ if include "testkube.bundledMongo" . }}
+*/}}
+{{- define "testkube.bundledMongo" -}}
+{{- $release := .Release.Name -}}
+{{- $found := false -}}
+{{- range $kind := list "StatefulSet" "Deployment" -}}
+{{- $w := lookup "apps/v1" $kind $.Release.Namespace "testkube-mongodb" -}}
+{{- if $w -}}
+{{- $annotations := $w.metadata.annotations | default dict -}}
+{{- if eq (get $annotations "meta.helm.sh/release-name") $release -}}{{- $found = true -}}{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- if $found -}}true{{- end -}}
 {{- end }}
 
 {{/*

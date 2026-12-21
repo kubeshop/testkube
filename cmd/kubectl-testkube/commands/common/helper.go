@@ -590,10 +590,10 @@ func prepareCommonHelmArgs(options HelmOptions) ([]string, map[string]string) {
 		{"multi-namespace", "testkube-api.multinamespace.enabled", fmt.Sprintf("%t", options.MultiNamespace)},
 		{"no-minio", "testkube-api.minio.enabled", fmt.Sprintf("%t", !options.NoMinio)},
 		{"no-crds", "testkube-operator.installCRD", fmt.Sprintf("%t", !options.NoCRDs)},
-		// these only provision the bundled databases; which database the API uses stays with
-		// testkube-api.mongodb / testkube-api.postgresql and global.database.type in the values,
-		// so an external database configured there is never overridden
-		{"no-mongo", "mongodb.enabled", fmt.Sprintf("%t", !options.NoMongo)},
+		// --no-mongo is deprecated and never installs MongoDB: the API no longer supports it. It
+		// still turns the bundled MongoDB off when sent (a runner, or a passed flag). Neither flag
+		// sets testkube-api.*, so an external database configured in the values is kept.
+		{"no-mongo", "mongodb.enabled", "false"},
 		{"no-postgres", "postgresql.enabled", fmt.Sprintf("%t", !options.NoPostgres)},
 	}
 	for _, s := range flagSettings {
@@ -635,7 +635,8 @@ func PopulateHelmFlags(cmd *cobra.Command, options *HelmOptions) {
 	cmd.Flags().StringVar(&options.Values, "values", "", "path to Helm values file")
 
 	cmd.Flags().BoolVar(&options.NoMinio, "no-minio", false, "don't install MinIO")
-	cmd.Flags().BoolVar(&options.NoMongo, "no-mongo", true, "don't install MongoDB (deprecated: MongoDB will be removed in a future release, use PostgreSQL)")
+	cmd.Flags().BoolVar(&options.NoMongo, "no-mongo", true, "don't install MongoDB (deprecated: MongoDB is never installed)")
+	cmd.Flags().MarkDeprecated("no-mongo", "MongoDB is no longer supported and is never installed; Testkube uses PostgreSQL")
 	cmd.Flags().BoolVar(&options.NoPostgres, "no-postgres", false, "don't install PostgreSQL")
 	cmd.Flags().BoolVar(&options.NoConfirm, "no-confirm", false, "don't ask for confirmation - unatended installation mode")
 	cmd.Flags().BoolVar(&options.DryRun, "dry-run", false, "dry run mode - only print commands that would be executed")

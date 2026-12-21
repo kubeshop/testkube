@@ -51,6 +51,17 @@ func TestPrepareTestkubeHelmArgs_ReuseValues(t *testing.T) {
 		assert.NotContains(t, args, "mongodb.enabled=false", "the default of --no-mongo would remove the MongoDB of the release")
 	})
 
+	t.Run("never installs MongoDB, even with --no-mongo=false", func(t *testing.T) {
+		options := upgradeOptions()
+		options.NoMongo = false
+		options.ExplicitFlags = map[string]bool{"no-mongo": true}
+
+		args := prepareTestkubeHelmArgs(options)
+
+		assert.Contains(t, args, "mongodb.enabled=false")
+		assert.NotContains(t, args, "mongodb.enabled=true")
+	})
+
 	t.Run("keeps the --set options of the user", func(t *testing.T) {
 		options := upgradeOptions()
 		options.ReuseValues = true

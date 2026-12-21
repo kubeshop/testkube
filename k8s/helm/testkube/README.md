@@ -163,12 +163,6 @@ kubectl label --overwrite crds scripts.tests.testkube.io app.kubernetes.io/manag
 | global | object | `{"affinity":{},"annotations":{},"features":{"logsV2":false,"whitelistedContainers":"init,logs,scraper"},"imagePullSecrets":[],"imageRegistry":"","labels":{},"nodeSelector":{},"testWorkflows":{"createOfficialTemplates":true,"createServiceAccountTemplates":true,"globalTemplate":{"enabled":false,"name":"global-template","spec":{}}},"tls":{"caCertPath":""},"tolerations":[{"effect":"NoSchedule","key":"kubernetes.io/arch","operator":"Equal","value":"arm64"}],"volumes":{"additionalVolumeMounts":[],"additionalVolumes":[]}}` | Important! Please, note that this will override sub-chart image parameters. |
 | global.affinity | object | `{}` | Affinity rules to add to all deployed Pods |
 | global.annotations | object | `{}` | Annotations to add to all deployed objects |
-| global.database.markerName | string | `""` | Optional override for the database marker ConfigMap name. Defaults to "<release>-db-marker" when empty. |
-| global.database.preserve.annotations | object | `{}` | Extra annotations added to the marker ConfigMap. |
-| global.database.preserve.enabled | bool | `true` | Detect the database in use (deployed API, marker ConfigMap, bundled workloads), persist it in the marker and run the preflight guard. When false, the API uses global.database.type or else its own testkube-api.mongodb / postgresql flags. |
-| global.database.preserve.failOnMismatch | bool | `true` | Fail the upgrade instead of silently switching a detected MongoDB install to PostgreSQL. |
-| global.database.preserve.useArgoHooks | bool | `false` | Use Argo CD hook annotations on the marker ConfigMap instead of Helm hook annotations. |
-| global.database.type | string | `""` | Explicit database selector: "" (auto-detect and keep the database in use), "postgresql", or "mongodb" (deprecated; it will be removed in a future release). Set it to migrate, and under helm template / Argo CD, where cluster lookup is unavailable. |
 | global.features.logsV2 | bool | `false` | Toggle whether to enable V2 log support |
 | global.features.whitelistedContainers | string | `"init,logs,scraper"` | Comma-separated array of containers which should get scraped for logs |
 | global.imagePullSecrets | list | `[]` | Global Docker registry secret names as an array |
@@ -190,7 +184,7 @@ kubectl label --overwrite crds scripts.tests.testkube.io app.kubernetes.io/manag
 | global.volumes.additionalVolumes | list | `[]` | Additional volumes to be added to the Testkube API container and Test Jobs containers |
 | mongodb.auth.enabled | bool | `false` | Toggle whether to enable MongoDB authentication |
 | mongodb.containerSecurityContext | object | `{}` | Security Context for MongoDB container |
-| mongodb.enabled | bool | `false` | Toggle whether to install MongoDB. Deprecated: MongoDB will be removed in a future release. |
+| mongodb.enabled | bool | `false` | Toggle whether to install MongoDB. Only as the source of the convert Job: the API no longer uses it. |
 | mongodb.fullnameOverride | string | `"testkube-mongodb"` | MongoDB fullname override |
 | mongodb.image.pullSecrets | list | `[]` | MongoDB image pull Secret |
 | mongodb.image.registry | string | `"docker.io"` | MongoDB image registry |
@@ -352,7 +346,7 @@ kubectl label --overwrite crds scripts.tests.testkube.io app.kubernetes.io/manag
 | testkube-api.minio.tolerations | list | `[]` | Tolerations to schedule a workload to nodes with any architecture type. Required for deployment to GKE cluster. |
 | testkube-api.mongodb.allowDiskUse | bool | `true` | Allow or prohibit writing temporary files on disk when a pipeline stage exceeds the 100 megabyte limit. |
 | testkube-api.mongodb.dsn | string | `"mongodb://testkube-mongodb:27017"` | MongoDB DSN |
-| testkube-api.mongodb.enabled | bool | `false` | Enable MongoDB. Deprecated: MongoDB will be removed in a future release. |
+| testkube-api.mongodb.enabled | bool | `false` | Ignored: the API no longer uses MongoDB. The DSN settings below are read by the convert Job. |
 | testkube-api.multinamespace.enabled | bool | `false` |  |
 | testkube-api.nameOverride | string | `"api-server"` | Testkube API name override |
 | testkube-api.nats.embedded | bool | `false` | Start NATS embedded server in api binary instead of separate deployment |
@@ -494,7 +488,7 @@ kubectl label --overwrite crds scripts.tests.testkube.io app.kubernetes.io/manag
 | testkube-operator.podLabels | object | `{}` |  |
 | testkube-operator.podSecurityContext | object | `{}` | Testkube Operator Pod Security Context |
 | testkube-api.postgresql.dsn | string | `"postgres://testkube:postgres5432@testkube-postgresql:5432/backend?sslmode=disable"` | PostgreSQL DSN |
-| testkube-api.postgresql.enabled | bool | `true` | Enable PostgreSQL |
+| testkube-api.postgresql.enabled | bool | `true` | Give the API the PostgreSQL DSN below; turn off only to set API_POSTGRES_DSN through extraEnvVars |
 | testkube-api.postgresql.secretKey | string | `""` | Secret key for PostgreSQL DSN |
 | testkube-api.postgresql.secretName | string | `""` | Secret name with PostgreSQL DSN |
 | testkube-operator.preUpgrade.annotations | object | `{}` |  |

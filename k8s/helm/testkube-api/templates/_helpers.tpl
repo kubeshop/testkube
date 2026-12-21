@@ -209,105 +209,13 @@ Define API environment in agent mode
 {{/*
 Define API environment in standalone mode
 
-The chart injects the DSN of the effective database, with two exceptions that
-leave the endpoint to the operator:
-  * with both mongodb.enabled and postgresql.enabled off and no
-    global.database.type, it injects no database env at all, as it always did,
-    so a database configured entirely through extraEnvVars keeps working;
-  * a DSN that extraEnvVars already sets, with a non-empty value or a valueFrom
-    reference, is not emitted again: extraEnvVars come first in the container
-    env, and a later entry with the same name would override them. An empty one
-    does not count, as in the resolver (testkube.apiDatabaseValues), so the
-    chart still injects the DSN the API needs.
-When the API resolves to MongoDB but extraEnvVars set a PostgreSQL DSN, the
-render fails: the server prefers PostgreSQL when both are set, so the API would
-not use the MongoDB that was resolved or requested. When it resolves to PostgreSQL
-but extraEnvVars still set a MongoDB DSN, it fails as well: the server connects
-to MongoDB first and would stop starting once MongoDB is removed.
+The API stores its data in PostgreSQL only: MongoDB is no longer supported, so
+no MongoDB env is set (the testkube chart's convert Job reads mongodb.* to move
+the data). With postgresql.enabled off, no database env is set either, and the
+DSN comes from extraEnvVars.
 */}}
 {{- define "testkube-api.env-standalone-mode" -}}
-{{- $db := include "testkube.effectiveDatabase" . | trim -}}
-{{- $selector := include "testkube.databaseSelector" . -}}
-{{- $optOut := and (not .Values.mongodb.enabled) (not .Values.postgresql.enabled) (eq $selector "") -}}
-{{- $extra := include "testkube.apiDatabaseValues" . | fromYaml -}}
-{{- if and (eq $db "mongodb") $extra.extraPostgres }}
-{{- fail "\n\nThe API resolves to MongoDB, but extraEnvVars set API_POSTGRES_DSN. The server prefers PostgreSQL when both DSNs are set, so it would not use MongoDB.\nRemove API_POSTGRES_DSN from extraEnvVars, or set global.database.type=postgresql.\n" }}
-{{- end }}
-{{- if and (eq $db "postgresql") $extra.extraMongo }}
-{{- fail "\n\nThe API resolves to PostgreSQL, but extraEnvVars still set API_MONGO_DSN. The server connects to MongoDB before PostgreSQL, so it would fail to start once MongoDB is removed.\nRemove API_MONGO_DSN from extraEnvVars, or set global.database.type=mongodb (deprecated) to stay on MongoDB.\n" }}
-{{- end }}
-{{- if and (eq $db "mongodb") (not $optOut) }}
-{{- if not $extra.extraMongo }}
-- name: API_MONGO_DSN
-  {{- if .Values.mongodb.secretName }}
-  valueFrom:
-    secretKeyRef:
-      name: {{ .Values.mongodb.secretName }}
-      key: {{ .Values.mongodb.secretKey }}
-  {{- else }}
-  value: "{{ .Values.mongodb.dsn }}"
-  {{- end }}
-{{- end }}
-{{- if .Values.mongodb.sslCertSecret }}
-- name: API_MONGO_SSL_CERT
-  value: {{ .Values.mongodb.sslCertSecret }}
-  {{- else }}
-  {{- if .Values.mongodb.sslCertSecretSecretName }}
-- name: API_MONGO_SSL_CERT
-  valueFrom:
-    secretKeyRef:
-      name: {{ .Values.mongodb.sslCertSecretSecretName }}
-      key: {{ .Values.mongodb.sslCertSecretSecretKey }}
-{{- end }}
-{{- end }}
-{{- if .Values.mongodb.sslCAFileKey }}
-- name: API_MONGO_SSL_CA_FILE_KEY
-  value: {{ .Values.mongodb.sslCAFileKey }}
-  {{- else }}
-  {{- if .Values.mongodb.sslCAFileKeySecretName }}
-- name: API_MONGO_SSL_CA_FILE_KEY
-  valueFrom:
-    secretKeyRef:
-      name: {{ .Values.mongodb.sslCAFileKeySecretName }}
-      key: {{ .Values.mongodb.sslCAFileKeySecretKey }}
-  {{- end }}
-{{- end }}
-{{- if .Values.mongodb.sslClientFileKey }}
-- name: API_MONGO_SSL_CLIENT_FILE_KEY
-  value: {{ .Values.mongodb.sslClientFileKey }}
-  {{- else }}
-{{- if .Values.mongodb.sslClientFileKeySecretName }}
-- name: API_MONGO_SSL_CLIENT_FILE_KEY
-  valueFrom:
-    secretKeyRef:
-      name: {{ .Values.mongodb.sslClientFileKeySecretName }}
-      key: {{ .Values.mongodb.sslClientFileKeySecretKey }}
-{{- end }}
-{{- end }}
-{{- if .Values.mongodb.sslClientFilePassKey }}
-- name: API_MONGO_SSL_CLIENT_FILE_PASS_KEY
-  value: {{ .Values.mongodb.sslClientFilePassKey }}
-  {{- else }}
-{{- if .Values.mongodb.sslClientFilePassKeySecretName }}
-- name: API_MONGO_SSL_CLIENT_FILE_PASS_KEY
-  valueFrom:
-    secretKeyRef:
-      name: {{ .Values.mongodb.sslClientFilePassKeySecretName }}
-      key: {{ .Values.mongodb.sslClientFilePassKeySecretKey }}
-  {{- end }}
-{{- end }}
-{{- if .Values.mongodb.dbType }}
-- name: API_MONGO_DB_TYPE
-  value: {{ .Values.mongodb.dbType }}
-{{- end }}
-{{- if .Values.mongodb.allowTLS }}
-- name: API_MONGO_ALLOW_TLS
-  value: "{{ .Values.mongodb.allowTLS }}"
-{{- end }}
-- name: API_MONGO_ALLOW_DISK_USE
-  value: "{{ .Values.mongodb.allowDiskUse }}"
-{{- end }}
-{{- if and (eq $db "postgresql") (not $optOut) (not $extra.extraPostgres) }}
+{{- if .Values.postgresql.enabled }}
 - name: API_POSTGRES_DSN
   {{- if .Values.postgresql.secretName }}
   valueFrom:

@@ -1,45 +1,30 @@
-{{- $dp := include "testkube.databasePreserve" . | fromYaml }}
-{{- if and $dp.enabled $dp.failOnMismatch (not (include "testkube.agentMode" .)) }}
+{{- if not (include "testkube.agentMode" .) }}
 {{/*
-Fail-fast guards against database subchart / sentinel mismatches.
+Guards that stop an upgrade from cutting a MongoDB installation off its data. The
+API runs on PostgreSQL only, so an upgrade of a release whose API still runs on
+MongoDB would start it on an empty PostgreSQL, and with the chart default
+mongodb.enabled=false it would also uninstall the bundled MongoDB that holds
+the data.
 
-Guard 1 — silent MongoDB removal:
-  Fires when an existing MongoDB installation is detected but the merged values
-  disable the bundled MongoDB (mongodb.enabled=false, the chart default since
-  PostgreSQL became the default) and the operator has made no explicit choice in
-  global.database.type. This converts a silent removal of the bundled MongoDB into
-  a loud, actionable stop that also tells the operator MongoDB is deprecated and
-  how to migrate.
+Guard 1 — API still on MongoDB: fails unless the upgrade stops the API
+  (testkube-api.replicaCount=0, autoscaling off), which is step 1 of the
+  migration (testkube.mongodbMigrationSteps).
+Guard 2 — bundled MongoDB still needed: fails when the bundled MongoDB of this
+  release would be uninstalled while its data is not yet moved (the API still
+  on MongoDB) or is being moved (convert.enabled).
 
-  An explicit global.database.type passes the guard: "postgresql" is a deliberate
-  migration, "mongodb" keeps an external MongoDB (mongodb.enabled=false with
-  testkube-api.mongodb.dsn) until it is migrated. `lookup` is empty under
-  helm template / Argo CD, so those paths rely on the sentinel instead: without it
-  they render the new PostgreSQL default.
-
-Guard 2 — PostgreSQL sentinel with no PostgreSQL subchart enabled:
-  Fires when global.database.type=postgresql is explicitly set but neither the
-  bundled PostgreSQL subchart (postgresql.enabled) nor the CloudNativePG cluster
-  subchart (postgresqlOperatorCluster.enabled) is enabled. Without a bundled or
-  in-cluster PostgreSQL the API server cannot connect and the release would be broken.
-
-  If you are using an EXTERNAL PostgreSQL instance (i.e. you supply your own DSN
-  via testkube-api.postgresql.dsn / testkube-api.postgresql.secretName), this guard
-  is a false positive — suppress it with global.database.preserve.failOnMismatch=false.
-
-NOTE: Helm subchart conditions (Chart.yaml `condition:` fields) are evaluated from
-static values before template rendering, so the enabled flags cannot be derived
-automatically from global.database.type via template helpers. Set the flags that
-match your chosen engine together with global.database.type.
+Both read the cluster through `lookup`, which is empty under helm template,
+Argo CD and dry runs: there the guards never fire, and an installation still on
+MongoDB has to follow the migration steps itself.
 */}}
-{{- $db := include "testkube.effectiveDatabase" . | trim -}}
-{{- $optIn := include "testkube.databaseSelector" . -}}
-{{- if and (eq $db "mongodb") (not .Values.mongodb.enabled) (eq $optIn "") -}}
-{{- fail (printf "\n\nTestkube database preservation guard:\n\nThis installation uses MongoDB, but the bundled MongoDB is disabled in the merged\nvalues (mongodb.enabled=false, the chart default now that PostgreSQL is the default)\nand global.database.type does not say which database to use. If MongoDB is bundled\nwith this release, upgrading now would uninstall it and risk losing its data.\n\nTo upgrade and keep MongoDB for now, add:\n  * Bundled MongoDB:\n      --set global.database.type=mongodb\n      --set mongodb.enabled=true --set testkube-api.mongodb.enabled=true\n      --set postgresql.enabled=false --set testkube-api.postgresql.enabled=false\n  * External MongoDB (testkube-api.mongodb.dsn or secretName):\n      --set global.database.type=mongodb\n      --set postgresql.enabled=false --set testkube-api.postgresql.enabled=false\n\n%s\n\nTo bypass this guard (NOT recommended): set global.database.preserve.failOnMismatch=false.\n" (include "testkube.mongodbMigrationSteps" .)) -}}
+{{- $api := index .Values "testkube-api" | default dict -}}
+{{- $autoscaling := ($api.autoscaling | default dict).enabled -}}
+{{- $stopped := and (hasKey $api "replicaCount") (eq (int $api.replicaCount) 0) (not $autoscaling) -}}
+{{- $onMongo := include "testkube.apiOnMongo" . -}}
+{{- if and $onMongo (not $stopped) -}}
+{{- fail (printf "\n\nTestkube database guard:\n\nThe API of this release still stores its data in MongoDB. Upgrading it now would\nstart it on an empty PostgreSQL, and with the default mongodb.enabled=false it would\nuninstall the bundled MongoDB that holds the data.\n\n%s\n" (include "testkube.mongodbMigrationSteps" .)) -}}
 {{- end -}}
-{{- $pg := .Values.postgresql | default dict -}}
-{{- $pgOp := index .Values "postgresqlOperatorCluster" | default dict -}}
-{{- if and (eq $optIn "postgresql") (not $pg.enabled) (not $pgOp.enabled) -}}
-{{- fail (printf "\n\nTestkube database configuration mismatch:\n\nglobal.database.type=postgresql is set but no PostgreSQL subchart is enabled\n(postgresql.enabled=false and postgresqlOperatorCluster.enabled=false).\nWithout a bundled or in-cluster PostgreSQL the API server will not be able to connect.\n\n  * To use the bundled PostgreSQL (Bitnami): set postgresql.enabled=true.\n  * To use CloudNativePG: set postgresqlOperatorCluster.enabled=true (and\n    cloudnative-pg.enabled=true if no shared operator exists in the cluster).\n  * If using an EXTERNAL PostgreSQL: configure the DSN via\n    testkube-api.postgresql.dsn or testkube-api.postgresql.secretName, and\n    suppress this guard with global.database.preserve.failOnMismatch=false.\n") -}}
+{{- if and (include "testkube.bundledMongo" .) (not .Values.mongodb.enabled) (or $onMongo .Values.convert.enabled) -}}
+{{- fail (printf "\n\nTestkube database guard:\n\nThis upgrade would uninstall the bundled MongoDB (mongodb.enabled=false) while its data\nis %s. Keep --set mongodb.enabled=true until the convert Job has completed.\n\n%s\n" (ternary "still used by the API" "being copied by the convert Job" (ne $onMongo "")) (include "testkube.mongodbMigrationSteps" .)) -}}
 {{- end -}}
-{{- end -}}
+{{- end }}

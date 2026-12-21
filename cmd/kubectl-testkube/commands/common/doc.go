@@ -44,7 +44,7 @@
 // `testkube upgrade --reuse-values` passes Helm's --reuse-values. Helm applies --set over reused
 // values, so in that mode prepareCommonHelmArgs sends only the settings of flags the user passed
 // (HelmOptions.ExplicitFlags, sendsFlag and sendsAnyFlag in helper.go): a flag default such as
-// --no-mongo=true would otherwise silently turn off the MongoDB the release still uses. A new
+// --no-postgres=false would otherwise silently override what the release had set. A new
 // flag-derived Helm setting must go through sendsFlag.
 //
 // Never gate on a value being non-empty: ProcessMasterFlags composes a runner's control plane
@@ -56,11 +56,13 @@
 //
 // # Database defaults
 //
-// PostgreSQL is the default database (--no-mongo defaults to true, --no-postgres to false) and
-// MongoDB is deprecated. The flags only provision the bundled databases (mongodb.enabled,
-// postgresql.enabled). They never send testkube-api.mongodb or testkube-api.postgresql: which
-// database the API uses is configured in the values (those keys and global.database.type), and a
-// flag must not override an external database configured there. An upgrade that
-// would remove the MongoDB of an existing release is stopped by the chart's preflight guard
-// (k8s/helm/testkube/templates/database-preflight.yaml), whose message gives the migration steps.
+// The API server stores its data in PostgreSQL only: MongoDB is no longer supported, and an
+// installation still on it moves its data with the testkube chart's convert Job. The CLI
+// installs PostgreSQL unless --no-postgres is passed (for an external database configured in
+// the values). --no-mongo is deprecated: MongoDB is never installed, and when the flag is sent
+// it only turns the bundled MongoDB off (mongodb.enabled=false). Neither flag sends
+// testkube-api.mongodb or testkube-api.postgresql, so a database configured in the values is
+// kept. An upgrade of a release whose API still runs on MongoDB is stopped by the chart's
+// preflight guard (k8s/helm/testkube/templates/database-preflight.yaml), whose message gives
+// the migration steps.
 package common

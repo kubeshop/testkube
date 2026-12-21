@@ -644,32 +644,12 @@ service:
   ## Service labels
   labels: {}
 
-## Database engine selection
-## The API's database is resolved by the shared "testkube.effectiveDatabase" helper:
-##   1. global.database.type ("mongodb" | "postgresql") when set explicitly
-##   2. the deployed API server of this release (found by its DSN env, not its name)
-##      once its rollout has completed, else the marker ConfigMap written after the
-##      last successful install or upgrade; when they disagree mid-rollout, or the
-##      rollout is unfinished and no marker exists yet, the render fails and asks
-##      for global.database.type
-##   3. the bundled database workloads of this release (mongodb when both run)
-##   4. a DSN set in extraEnvVars (API_POSTGRES_DSN first), else the enabled flags
-##      below: mongodb when only mongodb.enabled is set, postgresql otherwise; both
-##      set fails the render and asks for global.database.type. The testkube chart
-##      resolves with these same settings (testkube-api.*), so both charts agree.
-## This preserves the database an existing installation already uses when the chart
-## default changes. Set global.database.type to force a specific engine (required
-## under `helm template` / Argo CD, where cluster detection is unavailable).
-## With mongodb.enabled and postgresql.enabled both false and no global.database.type,
-## no database env is injected, so a DSN set through extraEnvVars is used as is; a
-## DSN that extraEnvVars sets is never injected again. A DSN in extraEnvVars for the
-## engine the API does not resolve to fails the render: the server would use it.
-
 ##MongoDB parameters
-## Deprecated: MongoDB is no longer supported and will be removed in a future release.
-## Switch to PostgreSQL and move the data with the testkube chart's `convert` Job.
+## MongoDB is no longer supported: the API stores its data in PostgreSQL only and is never
+## given these settings. They are kept so the testkube chart's `convert` Job can read an
+## existing MongoDB and move its data to PostgreSQL.
 mongodb:
-  ## Deploy MongoDB server to the cluster
+  ## Ignored: the API no longer uses MongoDB
   enabled: false
   dsn: "mongodb://testkube-mongodb:27017"
   ## or use dsn in secrets
@@ -708,7 +688,7 @@ mongodb:
 
 ##PostgreSQL parameters
 postgresql:
-  ## Deploy PostgreSQL server to the cluster
+  ## Give the API this PostgreSQL DSN; turn off only to set API_POSTGRES_DSN through extraEnvVars
   enabled: true
   ## Define PostgreSQL DSN connection string
   dsn: "postgres://testkube:postgres5432@testkube-postgresql:5432/backend?sslmode=disable"
