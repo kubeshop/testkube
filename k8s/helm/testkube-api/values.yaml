@@ -652,10 +652,10 @@ service:
 ##      last successful install or upgrade; when they disagree mid-rollout, the
 ##      render fails and asks for global.database.type
 ##   3. the bundled database workloads of this release (mongodb when both run)
-##   4. the mongodb.enabled flag below: mongodb when it is set (even next to
-##      postgresql.enabled), postgresql otherwise. The testkube chart resolves
-##      with these same flags (testkube-api.mongodb / testkube-api.postgresql),
-##      so both charts pick the same database.
+##   4. a DSN set in extraEnvVars (API_POSTGRES_DSN first), else the enabled flags
+##      below: mongodb when only mongodb.enabled is set, postgresql otherwise; both
+##      set fails the render and asks for global.database.type. The testkube chart
+##      resolves with these same settings (testkube-api.*), so both charts agree.
 ## This preserves the database an existing installation already uses when the chart
 ## default changes. Set global.database.type to force a specific engine (required
 ## under `helm template` / Argo CD, where cluster detection is unavailable).

@@ -1,6 +1,6 @@
 {{- $dp := include "testkube.databasePreserve" . | fromYaml }}
 {{- $verified := "" }}
-{{- if $dp.enabled }}{{ $verified = include "testkube.verifiedDatabase" . | trim }}{{ end }}
+{{- if and $dp.enabled (not (include "testkube.agentMode" .)) }}{{ $verified = include "testkube.verifiedDatabase" . | trim }}{{ end }}
 {{- if $verified }}
 {{/*
 Persist the database this release is known to use (mongodb|postgresql) so that

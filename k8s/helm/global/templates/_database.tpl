@@ -64,14 +64,32 @@ Returned as YAML. Usage: {{ $dp := include "testkube.databasePreserve" . | fromY
 {{/*
 The API's database settings: the `testkube-api` block in the umbrella scope, the
 chart's own values in the leaf scope. Returned as YAML; use with fromYaml.
+  mongodb, postgresql: the enabled flags.
+  extraMongo, extraPostgres: whether extraEnvVars set API_MONGO_DSN or
+    API_POSTGRES_DSN, with a non-empty value or a valueFrom reference. Such a DSN
+    is an explicit choice of endpoint that the chart neither repeats nor
+    contradicts.
 Usage: {{ $api := include "testkube.apiDatabaseValues" . | fromYaml }}
 */}}
 {{- define "testkube.apiDatabaseValues" -}}
 {{- $api := index .Values "testkube-api" | default .Values -}}
 {{- $mongo := $api.mongodb | default dict -}}
 {{- $pg := $api.postgresql | default dict -}}
+{{- $extraMongo := false -}}
+{{- $extraPg := false -}}
+{{- with $api.extraEnvVars -}}
+{{- range $e := (include "global.tplvalues.render" (dict "value" . "context" $) | fromYamlArray) -}}
+{{- if kindIs "map" $e -}}
+{{- $set := or (ne (toString ($e.value | default "")) "") (not (empty $e.valueFrom)) -}}
+{{- if and $set (eq (toString $e.name) "API_MONGO_DSN") -}}{{- $extraMongo = true -}}{{- end -}}
+{{- if and $set (eq (toString $e.name) "API_POSTGRES_DSN") -}}{{- $extraPg = true -}}{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
 mongodb: {{ $mongo.enabled | default false }}
 postgresql: {{ $pg.enabled | default false }}
+extraMongo: {{ $extraMongo }}
+extraPostgres: {{ $extraPg }}
 {{- end -}}
 
 {{/*
@@ -201,13 +219,18 @@ Priority:
   3. Bundled engine workloads of this release by fixed name. MongoDB wins when
      both run: that is a migration in progress, and the data still lives in
      MongoDB. Workloads of another release are ignored.
-  4. Fallback to the API's enabled flags — this covers fresh installs and
-     lookup-empty renders. MongoDB when testkube-api.mongodb.enabled is set, even
-     next to PostgreSQL: with PostgreSQL now enabled by default, a values file
-     that keeps MongoDB enabled belongs to an existing MongoDB installation, and
-     picking PostgreSQL would move it onto an empty database. PostgreSQL
-     otherwise, so a fresh install never lands on the deprecated MongoDB. A
-     migration states its choice in global.database.type.
+  4. Fallback to the API's own configuration — this covers fresh installs and
+     lookup-empty renders (helm template, Argo CD):
+     - a DSN set in testkube-api.extraEnvVars (non-empty value or valueFrom)
+       decides, PostgreSQL first as in the Go server, so the chart never adds a
+       default DSN next to an explicit one;
+     - otherwise the enabled flags. Both on is ambiguous and fails the render:
+       on main both DSNs were emitted and the server preferred PostgreSQL,
+       while an existing MongoDB installation upgraded with the new PostgreSQL
+       default looks the same, so the operator must say which in
+       global.database.type rather than have the chart guess;
+     - MongoDB when only its flag is on, PostgreSQL otherwise, so a fresh
+       install never lands on the deprecated MongoDB.
 
 Usage: {{ include "testkube.effectiveDatabase" . | trim }}
 */}}
@@ -251,10 +274,16 @@ Usage: {{ include "testkube.effectiveDatabase" . | trim }}
 {{- $result = "postgresql" -}}
 {{- end -}}
 {{- end -}}
-{{/* 4. fallback to the API's enabled flags (mongodb when enabled), defaulting to postgresql */}}
+{{/* 4. fallback: DSNs set in extraEnvVars, then the API's enabled flags; both flags on is ambiguous */}}
 {{- if not $result -}}
 {{- $api := include "testkube.apiDatabaseValues" . | fromYaml -}}
-{{- if $api.mongodb -}}
+{{- if $api.extraPostgres -}}
+{{- $result = "postgresql" -}}
+{{- else if $api.extraMongo -}}
+{{- $result = "mongodb" -}}
+{{- else if and $api.mongodb $api.postgresql -}}
+{{- fail "\n\nTestkube cannot tell which database the API should use: both testkube-api.mongodb.enabled and testkube-api.postgresql.enabled are true, and global.database.type is not set (nor could the database in use be read from the cluster, as under helm template or Argo CD).\nSet global.database.type to postgresql or mongodb (deprecated), or turn off the flag of the database the API does not use.\n" -}}
+{{- else if $api.mongodb -}}
 {{- $result = "mongodb" -}}
 {{- else -}}
 {{- $result = "postgresql" -}}
