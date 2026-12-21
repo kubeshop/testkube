@@ -4,7 +4,7 @@ Testkube agent installed successfully. We're initialising your connection to Tes
 {{- end }}
 {{- if not $agent }}
 {{- $db := include "testkube.effectiveDatabase" . | trim }}
-{{- if .Values.databasePreserve.enabled }}
+{{- if (include "testkube.databasePreserve" . | fromYaml).enabled }}
 {{- $pg := .Values.postgresql | default dict }}
 {{- $pgOp := index .Values "postgresqlOperatorCluster" | default dict }}
 

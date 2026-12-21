@@ -1,4 +1,5 @@
-{{- if .Values.databasePreserve.enabled }}
+{{- $dp := include "testkube.databasePreserve" . | fromYaml }}
+{{- if $dp.enabled }}
 {{/*
 Persist the database currently in use (mongodb|postgresql) so that a later change
 of the chart default cannot silently switch an existing installation.
@@ -22,7 +23,7 @@ metadata:
     app.kubernetes.io/component: database-marker
   annotations:
     "helm.sh/resource-policy": keep
-    {{- if .Values.databasePreserve.useArgoHooks }}
+    {{- if $dp.useArgoHooks }}
     argocd.argoproj.io/hook: PostSync
     argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
     {{- else }}
@@ -30,7 +31,7 @@ metadata:
     "helm.sh/hook-weight": "-5"
     "helm.sh/hook-delete-policy": before-hook-creation
     {{- end }}
-    {{- with .Values.databasePreserve.annotations }}
+    {{- with $dp.annotations }}
     {{- toYaml . | nindent 4 }}
     {{- end }}
 data:

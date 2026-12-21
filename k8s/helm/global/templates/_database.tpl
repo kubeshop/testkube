@@ -57,18 +57,23 @@ Priority:
   1. Explicit sentinel global.database.type ("mongodb" | "postgresql").
      The empty default lets us distinguish a real user choice from a chart
      default, and it is the only signal that works where `lookup` is empty
-     (helm template / Argo CD).
-  2. The DSN the deployed API server uses: any Deployment in the namespace whose
-     containers set API_POSTGRES_DSN or API_MONGO_DSN (postgres wins, as in the
-     Go server). Matching on the env vars rather than a name finds the API
-     whatever fullnameOverride it was given. It comes before the marker so a
-     rolled-back upgrade follows the API that actually runs.
+     (helm template / Argo CD). Any other non-empty value fails the render: a
+     typo must not count as a choice, or it would pass the preflight guard
+     while resolution fell through to detection.
+  2. The DSN the deployed API server uses: a Deployment of this release (Helm's
+     meta.helm.sh/release-name annotation) whose containers set API_POSTGRES_DSN
+     or API_MONGO_DSN (postgres wins, as in the Go server). Matching on the env
+     vars rather than a name finds the API whatever fullnameOverride it was
+     given; the release filter keeps another Testkube release in the same
+     namespace out. It comes before the marker so a rolled-back upgrade follows
+     the API that actually runs.
   3. Persisted marker ConfigMap. It is written only after an install or upgrade
      succeeds (post-install / post-upgrade hook), so a failed migration never
      records a database the API did not move to. It matters when the API
      Deployment is gone, e.g. after a reinstall.
-  4. Bundled engine workloads by fixed name. MongoDB wins when both run: that is
-     a migration in progress, and the data still lives in MongoDB.
+  4. Bundled engine workloads of this release by fixed name. MongoDB wins when
+     both run: that is a migration in progress, and the data still lives in
+     MongoDB. Workloads of another release are ignored.
   5. Fallback to the API's enabled flags — this covers fresh installs and
      lookup-empty renders. MongoDB when testkube-api.mongodb.enabled is set, even
      next to PostgreSQL: with PostgreSQL now enabled by default, a values file
@@ -81,24 +86,30 @@ Usage: {{ include "testkube.effectiveDatabase" . | trim }}
 */}}
 {{- define "testkube.effectiveDatabase" -}}
 {{- $ns := .Release.Namespace -}}
+{{- $release := .Release.Name -}}
 {{- $global := .Values.global | default dict -}}
 {{- $dbCfg := $global.database | default dict -}}
 {{- $result := "" -}}
-{{/* 1. explicit sentinel */}}
-{{- $sentinel := $dbCfg.type | default "" -}}
+{{/* 1. explicit sentinel; anything else non-empty is an error */}}
+{{- $sentinel := $dbCfg.type | default "" | toString | trim -}}
 {{- if or (eq $sentinel "mongodb") (eq $sentinel "postgresql") -}}
 {{- $result = $sentinel -}}
+{{- else if $sentinel -}}
+{{- fail (printf "global.database.type=%q is not supported: use \"postgresql\", \"mongodb\" or leave it empty to keep the database in use" $sentinel) -}}
 {{- end -}}
-{{/* 2. the deployed API server's DSN env (postgres wins) */}}
+{{/* 2. the deployed API server's DSN env, this release only (postgres wins) */}}
 {{- if not $result -}}
 {{- $hasPg := false -}}
 {{- $hasMongo := false -}}
 {{- $deployments := lookup "apps/v1" "Deployment" $ns "" | default dict -}}
 {{- range $dep := $deployments.items | default list -}}
+{{- $annotations := $dep.metadata.annotations | default dict -}}
+{{- if eq (get $annotations "meta.helm.sh/release-name") $release -}}
 {{- range $c := $dep.spec.template.spec.containers | default list -}}
 {{- range $e := $c.env | default list -}}
 {{- if eq $e.name "API_POSTGRES_DSN" -}}{{- $hasPg = true -}}{{- end -}}
 {{- if eq $e.name "API_MONGO_DSN" -}}{{- $hasMongo = true -}}{{- end -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
@@ -118,11 +129,23 @@ Usage: {{ include "testkube.effectiveDatabase" . | trim }}
 {{- end -}}
 {{- end -}}
 {{- end -}}
-{{/* 4. bundled engine workloads (mongodb wins: a migration in progress) */}}
+{{/* 4. bundled engine workloads of this release (mongodb wins: a migration in progress) */}}
 {{- if not $result -}}
-{{- if or (lookup "apps/v1" "StatefulSet" $ns "testkube-mongodb") (lookup "apps/v1" "Deployment" $ns "testkube-mongodb") -}}
+{{- $owned := dict -}}
+{{- range $engine := list "mongodb" "postgresql" -}}
+{{- range $kind := list "StatefulSet" "Deployment" -}}
+{{- $w := lookup "apps/v1" $kind $ns (printf "testkube-%s" $engine) -}}
+{{- if $w -}}
+{{- $annotations := $w.metadata.annotations | default dict -}}
+{{- if eq (get $annotations "meta.helm.sh/release-name") $release -}}
+{{- $_ := set $owned $engine true -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- if hasKey $owned "mongodb" -}}
 {{- $result = "mongodb" -}}
-{{- else if or (lookup "apps/v1" "StatefulSet" $ns "testkube-postgresql") (lookup "apps/v1" "Deployment" $ns "testkube-postgresql") -}}
+{{- else if hasKey $owned "postgresql" -}}
 {{- $result = "postgresql" -}}
 {{- end -}}
 {{- end -}}
