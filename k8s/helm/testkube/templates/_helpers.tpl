@@ -226,38 +226,31 @@ the Job is always built from the same Testkube release as the API.
 {{/*
 MongoDB deprecation notice and the steps that move an installation to PostgreSQL.
 Shared by NOTES.txt and the preflight guard so both give the same instructions.
-The steps keep the API on MongoDB (global.database.type=mongodb) while the
-convert Job copies the bulk of the data, then stop the API so nothing new is
-written, copy the rest, start the API on PostgreSQL and finally remove MongoDB.
 
-The API is stopped (testkube-api.replicaCount=0) for the final copy because a
-standalone installation has no maintenance mode: with no API, no execution is
-submitted and no cron, trigger or webhook fires. A second convert run resumes
-after its checkpoint, so it copies only what changed since the first run, and
-it copies again every execution the first run saw unfinished and MongoDB now
-holds finished (pkg/convert/doc.go).
+The copy runs in a single pass with the API stopped (testkube-api.replicaCount=0)
+for its whole duration. A standalone installation has no maintenance mode, and
+with no API no execution is submitted, no cron, trigger or webhook fires and no
+record is edited. A pass made while the API runs is not safe even if a second
+pass follows: the converter resumes after its checkpoint and revisits only
+unfinished executions (pkg/convert/doc.go), so an edit to a finished execution,
+such as a tag update, made after the first pass would be lost at cutover.
 
-Stopping the API and the final copy are two upgrades: scaling to zero is
-asynchronous, so a Job created in the same upgrade could finish while API pods
-were still writing to MongoDB. The final copy starts only once every API pod is
-gone (kubectl wait --for=delete on the API's selector labels).
+Stopping the API and the copy are two upgrades: scaling to zero is asynchronous,
+so a Job created in the same upgrade could start while API pods still write to
+MongoDB. The copy starts only once every API pod is gone (kubectl wait
+--for=delete on the API's selector labels). The API stays on MongoDB
+(global.database.type=mongodb) until the copy completes.
 */}}
 {{- define "testkube.mongodbMigrationSteps" -}}
 {{- $apiName := (index .Values "testkube-api" | default dict).nameOverride | default "testkube-api" -}}
 MongoDB is no longer supported and will be removed in a future Testkube release.
-Switch this installation to PostgreSQL and move its data with the convert Job:
+Switch this installation to PostgreSQL and move its data with the convert Job.
+Testkube is unavailable from step 1 until step 3 completes:
 
-  1. Deploy PostgreSQL next to MongoDB and copy the data so far (the API stays on MongoDB):
-       helm upgrade {{ .Release.Name }} kubeshop/testkube -n {{ .Release.Namespace }} -f <your values> \
-         --set global.database.type=mongodb \
-         --set mongodb.enabled=true --set testkube-api.mongodb.enabled=true \
-         --set postgresql.enabled=true --set testkube-api.postgresql.enabled=true \
-         --set convert.enabled=true
-       kubectl wait --for=condition=complete job -n {{ .Release.Namespace }} \
-         -l app.kubernetes.io/name=testkube-convert --timeout=1h
-  2. Wait until no executions are running, then stop the API and wait for its pods to go.
-     With the API stopped, no execution is submitted and no cron or trigger fires
-     (with testkube-api.autoscaling.enabled, also set it to false for steps 2 and 3):
+  1. Wait until no executions are running, then stop the API, deploy PostgreSQL
+     and wait for the API pods to go. With the API stopped, no execution is
+     submitted, no cron or trigger fires and nothing is written to MongoDB
+     (with testkube-api.autoscaling.enabled, also set it to false for steps 1 and 2):
        helm upgrade {{ .Release.Name }} kubeshop/testkube -n {{ .Release.Namespace }} -f <your values> \
          --set global.database.type=mongodb --set testkube-api.replicaCount=0 \
          --set mongodb.enabled=true --set testkube-api.mongodb.enabled=true \
@@ -265,7 +258,7 @@ Switch this installation to PostgreSQL and move its data with the convert Job:
          --set convert.enabled=false
        kubectl wait --for=delete pod -n {{ .Release.Namespace }} --timeout=10m \
          -l app.kubernetes.io/name={{ $apiName }},app.kubernetes.io/instance={{ .Release.Name }}
-  3. Copy the rest, with the API still stopped:
+  2. Copy the data, with the API still stopped:
        helm upgrade {{ .Release.Name }} kubeshop/testkube -n {{ .Release.Namespace }} -f <your values> \
          --set global.database.type=mongodb --set testkube-api.replicaCount=0 \
          --set mongodb.enabled=true --set testkube-api.mongodb.enabled=true \
@@ -273,13 +266,13 @@ Switch this installation to PostgreSQL and move its data with the convert Job:
          --set convert.enabled=true
        kubectl wait --for=condition=complete job -n {{ .Release.Namespace }} \
          -l app.kubernetes.io/name=testkube-convert --timeout=1h
-  4. Start the API on PostgreSQL:
+  3. Start the API on PostgreSQL:
        helm upgrade {{ .Release.Name }} kubeshop/testkube -n {{ .Release.Namespace }} -f <your values> \
          --set global.database.type=postgresql \
          --set mongodb.enabled=true --set testkube-api.mongodb.enabled=true \
          --set postgresql.enabled=true --set testkube-api.postgresql.enabled=true \
          --set convert.enabled=false
-  5. Once Testkube works on PostgreSQL, remove MongoDB:
+  4. Once Testkube works on PostgreSQL, remove MongoDB:
        helm upgrade {{ .Release.Name }} kubeshop/testkube -n {{ .Release.Namespace }} -f <your values> \
          --set global.database.type=postgresql \
          --set mongodb.enabled=false --set testkube-api.mongodb.enabled=false \

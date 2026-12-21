@@ -208,10 +208,28 @@ Define API environment in agent mode
 
 {{/*
 Define API environment in standalone mode
+
+The chart injects the DSN of the effective database, with two exceptions that
+leave the endpoint to the operator:
+  * with both mongodb.enabled and postgresql.enabled off and no
+    global.database.type, it injects no database env at all, as it always did,
+    so a database configured entirely through extraEnvVars keeps working;
+  * a DSN that extraEnvVars already sets is not emitted again: extraEnvVars
+    come first in the container env, and a later entry with the same name
+    would override them.
 */}}
 {{- define "testkube-api.env-standalone-mode" -}}
 {{- $db := include "testkube.effectiveDatabase" . | trim -}}
-{{- if eq $db "mongodb" }}
+{{- $selector := include "testkube.databaseSelector" . -}}
+{{- $optOut := and (not .Values.mongodb.enabled) (not .Values.postgresql.enabled) (eq $selector "") -}}
+{{- $extraNames := dict -}}
+{{- with .Values.extraEnvVars }}
+{{- range $e := (include "global.tplvalues.render" (dict "value" . "context" $) | fromYamlArray) }}
+{{- if kindIs "map" $e }}{{- $_ := set $extraNames (toString $e.name) true }}{{- end }}
+{{- end }}
+{{- end }}
+{{- if and (eq $db "mongodb") (not $optOut) }}
+{{- if not (hasKey $extraNames "API_MONGO_DSN") }}
 - name: API_MONGO_DSN
   {{- if .Values.mongodb.secretName }}
   valueFrom:
@@ -221,6 +239,7 @@ Define API environment in standalone mode
   {{- else }}
   value: "{{ .Values.mongodb.dsn }}"
   {{- end }}
+{{- end }}
 {{- if .Values.mongodb.sslCertSecret }}
 - name: API_MONGO_SSL_CERT
   value: {{ .Values.mongodb.sslCertSecret }}
@@ -280,7 +299,7 @@ Define API environment in standalone mode
 - name: API_MONGO_ALLOW_DISK_USE
   value: "{{ .Values.mongodb.allowDiskUse }}"
 {{- end }}
-{{- if eq $db "postgresql" }}
+{{- if and (eq $db "postgresql") (not $optOut) (not (hasKey $extraNames "API_POSTGRES_DSN")) }}
 - name: API_POSTGRES_DSN
   {{- if .Values.postgresql.secretName }}
   valueFrom:

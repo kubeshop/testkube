@@ -647,16 +647,21 @@ service:
 ## Database engine selection
 ## The API's database is resolved by the shared "testkube.effectiveDatabase" helper:
 ##   1. global.database.type ("mongodb" | "postgresql") when set explicitly
-##   2. the DSN env of the deployed API server, found by its env vars, not its name
-##   3. a marker ConfigMap written after the last successful install or upgrade
-##   4. the bundled database workloads (mongodb when both run)
-##   5. the mongodb.enabled flag below: mongodb when it is set (even next to
+##   2. the deployed API server of this release (found by its DSN env, not its name)
+##      once its rollout has completed, else the marker ConfigMap written after the
+##      last successful install or upgrade; when they disagree mid-rollout, the
+##      render fails and asks for global.database.type
+##   3. the bundled database workloads of this release (mongodb when both run)
+##   4. the mongodb.enabled flag below: mongodb when it is set (even next to
 ##      postgresql.enabled), postgresql otherwise. The testkube chart resolves
 ##      with these same flags (testkube-api.mongodb / testkube-api.postgresql),
 ##      so both charts pick the same database.
 ## This preserves the database an existing installation already uses when the chart
 ## default changes. Set global.database.type to force a specific engine (required
 ## under `helm template` / Argo CD, where cluster detection is unavailable).
+## With mongodb.enabled and postgresql.enabled both false and no global.database.type,
+## no database env is injected, so a DSN set through extraEnvVars is used as is; a
+## DSN that extraEnvVars sets is never injected again.
 
 ##MongoDB parameters
 ## Deprecated: MongoDB is no longer supported and will be removed in a future release.

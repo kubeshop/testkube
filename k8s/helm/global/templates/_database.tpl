@@ -75,35 +75,57 @@ postgresql: {{ $pg.enabled | default false }}
 {{- end -}}
 
 {{/*
+The operator's database selector, global.database.type, trimmed. Empty when
+unset or blank; "mongodb" or "postgresql" when chosen; any other value fails the
+render. The resolver, the preflight guard and the API env all read it here, so
+a blank or mistyped value means the same everywhere: a typo must never count as
+a choice, or it would pass the guard while resolution fell through to detection.
+Usage: {{ $selector := include "testkube.databaseSelector" . }}
+*/}}
+{{- define "testkube.databaseSelector" -}}
+{{- $global := .Values.global | default dict -}}
+{{- $dbCfg := $global.database | default dict -}}
+{{- $selector := $dbCfg.type | default "" | toString | trim -}}
+{{- if and $selector (ne $selector "mongodb") (ne $selector "postgresql") -}}
+{{- fail (printf "global.database.type=%q is not supported: use \"postgresql\", \"mongodb\" or leave it empty to keep the database in use" $selector) -}}
+{{- end -}}
+{{- $selector -}}
+{{- end -}}
+
+{{/*
 Resolve the effective database for this release: "mongodb" or "postgresql".
 
 Priority:
-  1. Explicit sentinel global.database.type ("mongodb" | "postgresql").
-     The empty default lets us distinguish a real user choice from a chart
-     default, and it is the only signal that works where `lookup` is empty
-     (helm template / Argo CD). Any other non-empty value fails the render: a
-     typo must not count as a choice, or it would pass the preflight guard
-     while resolution fell through to detection.
+  1. Explicit selector global.database.type ("mongodb" | "postgresql", see
+     testkube.databaseSelector). The empty default lets us distinguish a real
+     user choice from a chart default, and it is the only signal that works
+     where `lookup` is empty (helm template / Argo CD).
   Steps 2-4 read the cluster and run only while global.database.preserve.enabled
   is true; with it false, the configured engine (step 1, then step 5) decides.
 
-  2. The DSN the deployed API server uses: a Deployment of this release (Helm's
-     meta.helm.sh/release-name annotation) whose containers set API_POSTGRES_DSN
-     or API_MONGO_DSN (postgres wins, as in the Go server). A DSN counts only
-     with a non-empty value or a valueFrom reference: the Go server ignores an
-     empty one, so API_POSTGRES_DSN="" next to a MongoDB DSN means MongoDB. Matching on the env
-     vars rather than a name finds the API whatever fullnameOverride it was
-     given; the release filter keeps another Testkube release in the same
-     namespace out. It comes before the marker so a rolled-back upgrade follows
-     the API that actually runs.
-  3. Persisted marker ConfigMap. It is written only after an install or upgrade
-     succeeds (post-install / post-upgrade hook), so a failed migration never
-     records a database the API did not move to. It matters when the API
-     Deployment is gone, e.g. after a reinstall.
-  4. Bundled engine workloads of this release by fixed name. MongoDB wins when
+  2. The deployed API server and the marker, weighed together:
+     - The API: a Deployment of this release (Helm's meta.helm.sh/release-name
+       annotation) whose containers set API_POSTGRES_DSN or API_MONGO_DSN
+       (postgres wins, as in the Go server). A DSN counts only with a non-empty
+       value or a valueFrom reference: the Go server ignores an empty one.
+       Matching on the env vars rather than a name finds the API whatever
+       fullnameOverride it was given; the release filter keeps another Testkube
+       release in the same namespace out.
+     - The marker ConfigMap, written only after an install or upgrade succeeds
+       (post-install / post-upgrade hook): the database of the last successful
+       release.
+     The Deployment's template is what was requested, not what runs. It decides
+     only once its rollout has completed (observedGeneration caught up, every
+     replica updated and available, no old ones left), so a rolled-back release
+     follows the API that runs. While a rollout is unfinished, for example a
+     PostgreSQL cutover that failed under --wait without --atomic while the old
+     MongoDB pods still serve, the marker decides; when the two disagree the
+     render fails and asks for global.database.type rather than guess. With no
+     marker, the Deployment decides even mid-rollout.
+  3. Bundled engine workloads of this release by fixed name. MongoDB wins when
      both run: that is a migration in progress, and the data still lives in
      MongoDB. Workloads of another release are ignored.
-  5. Fallback to the API's enabled flags — this covers fresh installs and
+  4. Fallback to the API's enabled flags — this covers fresh installs and
      lookup-empty renders. MongoDB when testkube-api.mongodb.enabled is set, even
      next to PostgreSQL: with PostgreSQL now enabled by default, a values file
      that keeps MongoDB enabled belongs to an existing MongoDB installation, and
@@ -116,25 +138,18 @@ Usage: {{ include "testkube.effectiveDatabase" . | trim }}
 {{- define "testkube.effectiveDatabase" -}}
 {{- $ns := .Release.Namespace -}}
 {{- $release := .Release.Name -}}
-{{- $global := .Values.global | default dict -}}
-{{- $dbCfg := $global.database | default dict -}}
-{{- $result := "" -}}
+{{- $result := include "testkube.databaseSelector" . -}}
 {{- $discover := (include "testkube.databasePreserve" . | fromYaml).enabled -}}
-{{/* 1. explicit sentinel; anything else non-empty is an error */}}
-{{- $sentinel := $dbCfg.type | default "" | toString | trim -}}
-{{- if or (eq $sentinel "mongodb") (eq $sentinel "postgresql") -}}
-{{- $result = $sentinel -}}
-{{- else if $sentinel -}}
-{{- fail (printf "global.database.type=%q is not supported: use \"postgresql\", \"mongodb\" or leave it empty to keep the database in use" $sentinel) -}}
-{{- end -}}
-{{/* 2. the deployed API server's DSN env, this release only (postgres wins) */}}
+{{/* 2. the deployed API server (this release only) and the marker */}}
 {{- if and (not $result) $discover -}}
-{{- $hasPg := false -}}
-{{- $hasMongo := false -}}
+{{- $depDb := "" -}}
+{{- $depReady := false -}}
 {{- $deployments := lookup "apps/v1" "Deployment" $ns "" | default dict -}}
 {{- range $dep := $deployments.items | default list -}}
 {{- $annotations := $dep.metadata.annotations | default dict -}}
 {{- if eq (get $annotations "meta.helm.sh/release-name") $release -}}
+{{- $hasPg := false -}}
+{{- $hasMongo := false -}}
 {{- range $c := $dep.spec.template.spec.containers | default list -}}
 {{- range $e := $c.env | default list -}}
 {{- $set := or (ne (toString ($e.value | default "")) "") (not (empty $e.valueFrom)) -}}
@@ -142,25 +157,38 @@ Usage: {{ include "testkube.effectiveDatabase" . | trim }}
 {{- if and $set (eq $e.name "API_MONGO_DSN") -}}{{- $hasMongo = true -}}{{- end -}}
 {{- end -}}
 {{- end -}}
+{{- if or $hasPg $hasMongo -}}
+{{- $depDb = ternary "postgresql" "mongodb" $hasPg -}}
+{{- $spec := $dep.spec | default dict -}}
+{{- $status := $dep.status | default dict -}}
+{{- $want := int (ternary $spec.replicas 1 (hasKey $spec "replicas")) -}}
+{{- $caughtUp := ge (int ($status.observedGeneration | default 0)) (int ($dep.metadata.generation | default 0)) -}}
+{{- $updated := eq (int ($status.updatedReplicas | default 0)) $want -}}
+{{- $available := ge (int ($status.availableReplicas | default 0)) $want -}}
+{{- $noOld := eq (int ($status.replicas | default 0)) $want -}}
+{{- $depReady = and $caughtUp $updated $available $noOld -}}
 {{- end -}}
 {{- end -}}
-{{- if $hasPg -}}
-{{- $result = "postgresql" -}}
-{{- else if $hasMongo -}}
-{{- $result = "mongodb" -}}
 {{- end -}}
-{{- end -}}
-{{/* 3. persisted marker */}}
-{{- if and (not $result) $discover -}}
+{{- $markerDb := "" -}}
 {{- $marker := lookup "v1" "ConfigMap" $ns (include "testkube.databaseMarkerName" .) -}}
 {{- if and $marker $marker.data -}}
 {{- $stored := trim (default "" (get $marker.data "database")) -}}
 {{- if or (eq $stored "mongodb") (eq $stored "postgresql") -}}
-{{- $result = $stored -}}
+{{- $markerDb = $stored -}}
 {{- end -}}
 {{- end -}}
+{{- if and $depDb $depReady -}}
+{{- $result = $depDb -}}
+{{- else if and $depDb $markerDb (ne $depDb $markerDb) -}}
+{{- fail (printf "\n\nTestkube cannot tell which database this release uses: the API Deployment requests %q but its rollout has not completed, and the last successful release used %q (ConfigMap %q).\nFinish or roll back that rollout (helm rollback), or set global.database.type to the database the API should use.\n" $depDb $markerDb (include "testkube.databaseMarkerName" .)) -}}
+{{- else if $markerDb -}}
+{{- $result = $markerDb -}}
+{{- else if $depDb -}}
+{{- $result = $depDb -}}
 {{- end -}}
-{{/* 4. bundled engine workloads of this release (mongodb wins: a migration in progress) */}}
+{{- end -}}
+{{/* 3. bundled engine workloads of this release (mongodb wins: a migration in progress) */}}
 {{- if and (not $result) $discover -}}
 {{- $owned := dict -}}
 {{- range $engine := list "mongodb" "postgresql" -}}
@@ -180,7 +208,7 @@ Usage: {{ include "testkube.effectiveDatabase" . | trim }}
 {{- $result = "postgresql" -}}
 {{- end -}}
 {{- end -}}
-{{/* 5. fallback to the API's enabled flags (mongodb when enabled), defaulting to postgresql */}}
+{{/* 4. fallback to the API's enabled flags (mongodb when enabled), defaulting to postgresql */}}
 {{- if not $result -}}
 {{- $api := include "testkube.apiDatabaseValues" . | fromYaml -}}
 {{- if $api.mongodb -}}

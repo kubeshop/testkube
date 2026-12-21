@@ -33,7 +33,7 @@ automatically from global.database.type via template helpers. Set the flags that
 match your chosen engine together with global.database.type.
 */}}
 {{- $db := include "testkube.effectiveDatabase" . | trim -}}
-{{- $optIn := (($.Values.global | default dict).database | default dict).type | default "" -}}
+{{- $optIn := include "testkube.databaseSelector" . -}}
 {{- if and (eq $db "mongodb") (not .Values.mongodb.enabled) (eq $optIn "") -}}
 {{- fail (printf "\n\nTestkube database preservation guard:\n\nThis installation uses MongoDB, but the bundled MongoDB is disabled in the merged\nvalues (mongodb.enabled=false, the chart default now that PostgreSQL is the default)\nand global.database.type does not say which database to use. If MongoDB is bundled\nwith this release, upgrading now would uninstall it and risk losing its data.\n\nTo upgrade and keep MongoDB for now, add:\n  * Bundled MongoDB:\n      --set global.database.type=mongodb\n      --set mongodb.enabled=true --set testkube-api.mongodb.enabled=true\n      --set postgresql.enabled=false --set testkube-api.postgresql.enabled=false\n  * External MongoDB (testkube-api.mongodb.dsn or secretName):\n      --set global.database.type=mongodb\n      --set postgresql.enabled=false --set testkube-api.postgresql.enabled=false\n\n%s\n\nTo bypass this guard (NOT recommended): set global.database.preserve.failOnMismatch=false.\n" (include "testkube.mongodbMigrationSteps" .)) -}}
 {{- end -}}
