@@ -93,6 +93,92 @@ Usage: {{ $selector := include "testkube.databaseSelector" . }}
 {{- end -}}
 
 {{/*
+The deployed API server of this release, as YAML {db, ready}; use with fromYaml.
+db is "postgresql", "mongodb" or "" (no API Deployment with a DSN). The API is
+the Deployment of this release (Helm's meta.helm.sh/release-name annotation)
+whose containers set API_POSTGRES_DSN or API_MONGO_DSN (postgres wins, as in
+the Go server). A DSN counts only with a non-empty value or a valueFrom
+reference: the Go server ignores an empty one. Matching on the env vars rather
+than a name finds the API whatever fullnameOverride it was given; the release
+filter keeps another Testkube release in the same namespace out.
+
+The template is what was requested, not what runs, so ready is true only once
+the rollout has completed: observedGeneration caught up, every replica updated
+and available, and no old one left.
+*/}}
+{{- define "testkube.deployedApiDatabase" -}}
+{{- $release := .Release.Name -}}
+{{- $db := "" -}}
+{{- $ready := false -}}
+{{- $deployments := lookup "apps/v1" "Deployment" .Release.Namespace "" | default dict -}}
+{{- range $dep := $deployments.items | default list -}}
+{{- $annotations := $dep.metadata.annotations | default dict -}}
+{{- if eq (get $annotations "meta.helm.sh/release-name") $release -}}
+{{- $hasPg := false -}}
+{{- $hasMongo := false -}}
+{{- range $c := $dep.spec.template.spec.containers | default list -}}
+{{- range $e := $c.env | default list -}}
+{{- $set := or (ne (toString ($e.value | default "")) "") (not (empty $e.valueFrom)) -}}
+{{- if and $set (eq $e.name "API_POSTGRES_DSN") -}}{{- $hasPg = true -}}{{- end -}}
+{{- if and $set (eq $e.name "API_MONGO_DSN") -}}{{- $hasMongo = true -}}{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- if or $hasPg $hasMongo -}}
+{{- $db = ternary "postgresql" "mongodb" $hasPg -}}
+{{- $spec := $dep.spec | default dict -}}
+{{- $status := $dep.status | default dict -}}
+{{- $want := int (ternary $spec.replicas 1 (hasKey $spec "replicas")) -}}
+{{- $caughtUp := ge (int ($status.observedGeneration | default 0)) (int ($dep.metadata.generation | default 0)) -}}
+{{- $updated := eq (int ($status.updatedReplicas | default 0)) $want -}}
+{{- $available := ge (int ($status.availableReplicas | default 0)) $want -}}
+{{- $noOld := eq (int ($status.replicas | default 0)) $want -}}
+{{- $ready = and $caughtUp $updated $available $noOld -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+db: {{ $db | quote }}
+ready: {{ $ready }}
+{{- end -}}
+
+{{/*
+The database the marker ConfigMap records, or "" when there is none.
+*/}}
+{{- define "testkube.markerDatabase" -}}
+{{- $marker := lookup "v1" "ConfigMap" .Release.Namespace (include "testkube.databaseMarkerName" .) -}}
+{{- if and $marker $marker.data -}}
+{{- $stored := trim (default "" (get $marker.data "database")) -}}
+{{- if or (eq $stored "mongodb") (eq $stored "postgresql") -}}{{- $stored -}}{{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+The database the marker ConfigMap may record: only one the cluster has shown to
+work. Helm renders the marker before it applies anything, so this sees the
+cluster as the previous release left it:
+  * an API Deployment whose rollout has completed: the database it uses;
+  * otherwise the database the marker already records, kept as it is;
+  * no marker yet and an API rollout still unfinished: "", nothing is written;
+  * no marker and no API yet (a fresh install, nothing to protect): the
+    effective database.
+The database this upgrade requests is therefore recorded only at the next
+render, once its rollout has been seen to complete. A cutover that stalls,
+with or without --wait, never overwrites the record of the database that
+still serves, whenever the hook that writes the marker runs.
+Usage: {{ include "testkube.verifiedDatabase" . }}
+*/}}
+{{- define "testkube.verifiedDatabase" -}}
+{{- $api := include "testkube.deployedApiDatabase" . | fromYaml -}}
+{{- $markerDb := include "testkube.markerDatabase" . -}}
+{{- if and $api.db $api.ready -}}
+{{- $api.db -}}
+{{- else if $markerDb -}}
+{{- $markerDb -}}
+{{- else if not $api.db -}}
+{{- include "testkube.effectiveDatabase" . | trim -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
 Resolve the effective database for this release: "mongodb" or "postgresql".
 
 Priority:
@@ -101,27 +187,17 @@ Priority:
      user choice from a chart default, and it is the only signal that works
      where `lookup` is empty (helm template / Argo CD).
   Steps 2-4 read the cluster and run only while global.database.preserve.enabled
-  is true; with it false, the configured engine (step 1, then step 5) decides.
+  is true; with it false, the configured engine (step 1, then step 4) decides.
 
-  2. The deployed API server and the marker, weighed together:
-     - The API: a Deployment of this release (Helm's meta.helm.sh/release-name
-       annotation) whose containers set API_POSTGRES_DSN or API_MONGO_DSN
-       (postgres wins, as in the Go server). A DSN counts only with a non-empty
-       value or a valueFrom reference: the Go server ignores an empty one.
-       Matching on the env vars rather than a name finds the API whatever
-       fullnameOverride it was given; the release filter keeps another Testkube
-       release in the same namespace out.
-     - The marker ConfigMap, written only after an install or upgrade succeeds
-       (post-install / post-upgrade hook): the database of the last successful
-       release.
-     The Deployment's template is what was requested, not what runs. It decides
-     only once its rollout has completed (observedGeneration caught up, every
-     replica updated and available, no old ones left), so a rolled-back release
+  2. The deployed API server (testkube.deployedApiDatabase) and the marker
+     (testkube.markerDatabase), weighed together. The marker holds only a
+     database the cluster has shown to work (testkube.verifiedDatabase). The
+     API decides once its rollout has completed, so a rolled-back release
      follows the API that runs. While a rollout is unfinished, for example a
-     PostgreSQL cutover that failed under --wait without --atomic while the old
-     MongoDB pods still serve, the marker decides; when the two disagree the
-     render fails and asks for global.database.type rather than guess. With no
-     marker, the Deployment decides even mid-rollout.
+     stalled PostgreSQL cutover while the old MongoDB pods still serve, the
+     marker decides; when the two disagree the render fails and asks for
+     global.database.type rather than guess. With no marker, the API decides
+     even mid-rollout.
   3. Bundled engine workloads of this release by fixed name. MongoDB wins when
      both run: that is a migration in progress, and the data still lives in
      MongoDB. Workloads of another release are ignored.
@@ -142,46 +218,13 @@ Usage: {{ include "testkube.effectiveDatabase" . | trim }}
 {{- $discover := (include "testkube.databasePreserve" . | fromYaml).enabled -}}
 {{/* 2. the deployed API server (this release only) and the marker */}}
 {{- if and (not $result) $discover -}}
-{{- $depDb := "" -}}
-{{- $depReady := false -}}
-{{- $deployments := lookup "apps/v1" "Deployment" $ns "" | default dict -}}
-{{- range $dep := $deployments.items | default list -}}
-{{- $annotations := $dep.metadata.annotations | default dict -}}
-{{- if eq (get $annotations "meta.helm.sh/release-name") $release -}}
-{{- $hasPg := false -}}
-{{- $hasMongo := false -}}
-{{- range $c := $dep.spec.template.spec.containers | default list -}}
-{{- range $e := $c.env | default list -}}
-{{- $set := or (ne (toString ($e.value | default "")) "") (not (empty $e.valueFrom)) -}}
-{{- if and $set (eq $e.name "API_POSTGRES_DSN") -}}{{- $hasPg = true -}}{{- end -}}
-{{- if and $set (eq $e.name "API_MONGO_DSN") -}}{{- $hasMongo = true -}}{{- end -}}
-{{- end -}}
-{{- end -}}
-{{- if or $hasPg $hasMongo -}}
-{{- $depDb = ternary "postgresql" "mongodb" $hasPg -}}
-{{- $spec := $dep.spec | default dict -}}
-{{- $status := $dep.status | default dict -}}
-{{- $want := int (ternary $spec.replicas 1 (hasKey $spec "replicas")) -}}
-{{- $caughtUp := ge (int ($status.observedGeneration | default 0)) (int ($dep.metadata.generation | default 0)) -}}
-{{- $updated := eq (int ($status.updatedReplicas | default 0)) $want -}}
-{{- $available := ge (int ($status.availableReplicas | default 0)) $want -}}
-{{- $noOld := eq (int ($status.replicas | default 0)) $want -}}
-{{- $depReady = and $caughtUp $updated $available $noOld -}}
-{{- end -}}
-{{- end -}}
-{{- end -}}
-{{- $markerDb := "" -}}
-{{- $marker := lookup "v1" "ConfigMap" $ns (include "testkube.databaseMarkerName" .) -}}
-{{- if and $marker $marker.data -}}
-{{- $stored := trim (default "" (get $marker.data "database")) -}}
-{{- if or (eq $stored "mongodb") (eq $stored "postgresql") -}}
-{{- $markerDb = $stored -}}
-{{- end -}}
-{{- end -}}
-{{- if and $depDb $depReady -}}
+{{- $api := include "testkube.deployedApiDatabase" . | fromYaml -}}
+{{- $depDb := $api.db -}}
+{{- $markerDb := include "testkube.markerDatabase" . -}}
+{{- if and $depDb $api.ready -}}
 {{- $result = $depDb -}}
 {{- else if and $depDb $markerDb (ne $depDb $markerDb) -}}
-{{- fail (printf "\n\nTestkube cannot tell which database this release uses: the API Deployment requests %q but its rollout has not completed, and the last successful release used %q (ConfigMap %q).\nFinish or roll back that rollout (helm rollback), or set global.database.type to the database the API should use.\n" $depDb $markerDb (include "testkube.databaseMarkerName" .)) -}}
+{{- fail (printf "\n\nTestkube cannot tell which database this release uses: the API Deployment requests %q but its rollout has not completed, and the last verified database is %q (ConfigMap %q).\nFinish or roll back that rollout (helm rollback), or set global.database.type to the database the API should use.\n" $depDb $markerDb (include "testkube.databaseMarkerName" .)) -}}
 {{- else if $markerDb -}}
 {{- $result = $markerDb -}}
 {{- else if $depDb -}}

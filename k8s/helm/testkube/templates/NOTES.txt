@@ -9,7 +9,7 @@ Testkube agent installed successfully. We're initialising your connection to Tes
 {{- $pgOp := index .Values "postgresqlOperatorCluster" | default dict }}
 
 Database in use: {{ $db }}
-(recorded in ConfigMap "{{ include "testkube.databaseMarkerName" . }}"; override with global.database.type)
+(the last database seen working is kept in ConfigMap "{{ include "testkube.databaseMarkerName" . }}"; override with global.database.type)
 {{- if and (eq $db "postgresql") (not $pg.enabled) (not $pgOp.enabled) }}
 
 WARNING: Effective database is "postgresql" but no PostgreSQL subchart is enabled
