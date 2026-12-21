@@ -232,7 +232,7 @@ jobs:
           # checksums.txt must carry the keyless signature of a release workflow of this repo.
           cosign verify-blob --bundle "$pub/checksums.txt.sigstore.json" \
             --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-            --certificate-identity-regexp '^https://github\.com/kubeshop/testkube/\.github/workflows/release(-cli-manual)?\.yaml@refs/(tags|heads)/' \
+            --certificate-identity-regexp '^https://github\.com/kubeshop/testkube/\.github/workflows/release(-cli-manual)?\.yaml@refs/(tags/[0-9][^/]*|heads/main|heads/release/.+)$' \
             "$pub/checksums.txt"
           (cd "$pub" && sha256sum --check --ignore-missing --strict checksums.txt)
           cp "$pub"/*.deb dist/
