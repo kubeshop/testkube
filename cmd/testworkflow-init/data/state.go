@@ -58,6 +58,18 @@ func (s *state) GetSensitiveValues() []string {
 	return slices.Clone(s.Sensitive)
 }
 
+// ReplaceActions sets the actions of one group from a trusted source, the pod annotation.
+func (s *state) ReplaceActions(groupIndex int, actions []lite.LiteAction) error {
+	stateMu.Lock()
+	defer stateMu.Unlock()
+
+	if groupIndex < 0 || groupIndex >= len(s.Actions) {
+		return fmt.Errorf("unknown actions group %d (available: 0-%d)", groupIndex, len(s.Actions)-1)
+	}
+	s.Actions[groupIndex] = actions
+	return nil
+}
+
 func (s *state) GetActions(groupIndex int) ([]lite.LiteAction, error) {
 	stateMu.Lock()
 	defer stateMu.Unlock()

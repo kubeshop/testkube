@@ -513,7 +513,7 @@ func (p *processor) Bundle(ctx context.Context, workflow *testworkflowsv1.TestWo
 	if err = gate.checkPrivileged(containers); err != nil {
 		return nil, err
 	}
-	if err = checkReservedMounts(containers, kubernetesAccess); err != nil {
+	if err = isolateKubernetesContainers(containers, kubernetesAccess); err != nil {
 		return nil, err
 	}
 

@@ -210,6 +210,19 @@ func (c *setup) sensitiveValues(minLength int) []string {
 	return words
 }
 
+// GetTrustedActionGroups returns the actions from the pod annotation in a container with the service account token,
+// or nil in any other container.
+func (c *setup) GetTrustedActionGroups() (actions [][]lite.LiteAction) {
+	serialized := c.envGroups[constants.EnvGroupActions][constants.EnvTrustedActions]
+	if serialized == "" {
+		return nil
+	}
+	if err := json.Unmarshal([]byte(serialized), &actions); err != nil {
+		panic(fmt.Sprintf("failed to read the actions from Pod: %s", err.Error()))
+	}
+	return actions
+}
+
 func (c *setup) GetActionGroups() (actions [][]lite.LiteAction) {
 	serialized := c.envGroups[constants.EnvGroupActions][constants.EnvActions]
 	if serialized == "" {

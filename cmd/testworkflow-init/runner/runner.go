@@ -77,6 +77,17 @@ func RunInitWithContext(ctx context.Context, groupIndex int) (int, error) {
 
 	dispatcher := NewActionDispatcher()
 
+	// A container with the service account token runs the actions of the pod annotation, never the copy in the state
+	// file, which an earlier user step can write.
+	if trusted := orchestration.Setup.GetTrustedActionGroups(); trusted != nil {
+		if int(groupIndex) < 0 || int(groupIndex) >= len(trusted) {
+			return int(constants.CodeInputError), fmt.Errorf("unknown trusted actions group %d", groupIndex)
+		}
+		if err := state.ReplaceActions(int(groupIndex), trusted[groupIndex]); err != nil {
+			return int(constants.CodeInputError), err
+		}
+	}
+
 	actions, err := state.GetActions(int(groupIndex))
 	if err != nil {
 		return int(constants.CodeInputError), fmt.Errorf("failed to get actions: %w", err)

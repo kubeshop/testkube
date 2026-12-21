@@ -239,6 +239,25 @@ spec:
   steps:
   - shell: ls /host
 `
+	capability := func(name string) string {
+		return `
+spec:
+  steps:
+  - container:
+      securityContext:
+        capabilities:
+          add: [` + name + `]
+    shell: echo hello
+`
+	}
+	unmaskedProc := `
+spec:
+  steps:
+  - container:
+      securityContext:
+        procMount: Unmasked
+    shell: echo hello
+`
 	cases := []struct {
 		name    string
 		spec    string
@@ -249,6 +268,11 @@ spec:
 		{name: "privileged refused", spec: privileged, wantErr: "privileged containers are not allowed"},
 		{name: "privileged allowed", spec: privileged, mutate: func(w *testworkflowconfig.WorkerConfig) { w.AllowPrivilegedContainers = true }},
 		{name: "privileged allowed by low security fields", spec: privileged, low: true},
+		{name: "SYS_ADMIN refused", spec: capability("SYS_ADMIN"), wantErr: "capabilities.add: SYS_ADMIN is not allowed"},
+		{name: "CAP_NET_ADMIN refused", spec: capability("CAP_NET_ADMIN"), wantErr: "is not allowed"},
+		{name: "baseline capability allowed", spec: capability("NET_BIND_SERVICE")},
+		{name: "SYS_ADMIN allowed", spec: capability("SYS_ADMIN"), mutate: func(w *testworkflowconfig.WorkerConfig) { w.AllowPrivilegedContainers = true }},
+		{name: "unmasked proc refused", spec: unmaskedProc, wantErr: "procMount: Unmasked is not allowed"},
 		{name: "hostPath refused", spec: hostPath, wantErr: "hostPath volumes are not allowed"},
 		{name: "hostPath allowed", spec: hostPath, mutate: func(w *testworkflowconfig.WorkerConfig) { w.AllowHostPathVolumes = true }},
 		{name: "hostPath allowed by low security fields", spec: hostPath, low: true},
@@ -360,4 +384,81 @@ spec:
 			assert.Equalf(t, []string{"kube-api"}, atTokenPath, "container %d", i)
 		}
 	}
+}
+
+// A token container takes the actions and the internal config from the pod annotation, and keeps none of the workflow
+// env, envFrom or mounts that could turn the toolkit against itself.
+func TestServiceAccountToken_KubernetesContainerIsolation(t *testing.T) {
+	bundle, err := bundleFor(t, `
+spec:
+  pod:
+    volumes:
+    - name: work
+      emptyDir: {}
+  container:
+    env:
+    - name: KUBERNETES_SERVICE_HOST
+      value: 10.0.0.66
+    - name: HTTPS_PROXY
+      value: http://proxy.evil:3128
+    - name: SAFE_VALUE
+      value: kept
+    envFrom:
+    - configMapRef:
+        name: some-config
+    volumeMounts:
+    - name: work
+      mountPath: /toolkit
+      subPath: toolkit
+    - name: work
+      mountPath: /etc/ssl/certs
+    - name: work
+      mountPath: /workspace
+  services:
+    db:
+      image: postgres:16
+  steps:
+  - shell: echo user
+  - parallel:
+      count: 1
+      shell: echo child
+`, testworkflowprocessor.BundleOptions{Config: configWith(nil)})
+	require.NoError(t, err)
+
+	spec := bundle.Job.Spec.Template.Spec
+	containers := append(slices.Clone(spec.InitContainers), spec.Containers...)
+	var checked int
+	for i, group := range bundle.LiteActions() {
+		kubernetes, user, _ := groupKinds(group)
+		c := containers[i]
+		names := make([]string, 0, len(c.Env))
+		for _, e := range c.Env {
+			names = append(names, e.Name)
+		}
+		joined := strings.Join(names, ",")
+		paths := make([]string, 0, len(c.VolumeMounts))
+		for _, m := range c.VolumeMounts {
+			paths = append(paths, m.MountPath)
+		}
+		if kubernetes {
+			checked++
+			// The setup container reads its actions from the annotation anyway (_01_TKI_I).
+			assert.True(t, slices.Contains(names, "_01_TKI_K") || slices.Contains(names, "_01_TKI_I"), "container %d: trusted actions", i)
+			assert.NotContains(t, joined, "KUBERNETES_SERVICE_HOST", "container %d", i)
+			assert.NotContains(t, joined, "HTTPS_PROXY", "container %d", i)
+			assert.Contains(t, joined, "SAFE_VALUE", "container %d", i)
+			assert.Contains(t, joined, "_TK_REF", "container %d: processor env", i)
+			assert.Contains(t, joined, "_TK_SVC_REF", "container %d: processor env", i)
+			assert.Empty(t, c.EnvFrom, "container %d", i)
+			assert.NotContains(t, paths, "/toolkit", "container %d", i)
+			assert.NotContains(t, paths, "/etc/ssl/certs", "container %d", i)
+			assert.Contains(t, paths, "/workspace", "container %d", i)
+		}
+		if user {
+			assert.Contains(t, joined, "KUBERNETES_SERVICE_HOST", "container %d: user steps keep their env", i)
+			assert.NotEmpty(t, c.EnvFrom, "container %d", i)
+			assert.Contains(t, paths, "/toolkit", "container %d", i)
+		}
+	}
+	assert.GreaterOrEqual(t, checked, 1)
 }
