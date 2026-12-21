@@ -82,6 +82,15 @@ global:
       #   pod:
       #     imagePullSecrets:
       #     - name: regcred
+  # Database selection shared by this chart and the testkube-api subchart.
+  database:
+    # -- Explicit database selector: "" (auto-detect and keep the database in use),
+    # -- "postgresql", or "mongodb" (deprecated; it will be removed in a future release).
+    # -- Set it to migrate, and under helm template / Argo CD, where cluster lookup is unavailable.
+    type: ""
+    # -- Optional override for the database marker ConfigMap name.
+    # -- Defaults to "<release>-db-marker" when empty.
+    markerName: ""
 
 # Database preservation across upgrades / default changes.
 # Prevents an existing installation from silently switching database engines when
@@ -1350,15 +1359,6 @@ testkube-operator:
 
   # -- Testkube API full name
   apiFullname: "testkube-api-server"
-  # Database selection shared across the umbrella and the testkube-api subchart.
-  database:
-    # -- Explicit database selector: "" (auto-detect & preserve the current DB),
-    # -- "mongodb", or "postgresql". Set this to intentionally choose/migrate.
-    # -- Required under helm template / Argo CD, where cluster lookup is unavailable.
-    type: ""
-    # -- Optional override for the database marker ConfigMap name.
-    # -- Defaults to "<release>-db-marker" when empty.
-    markerName: ""
   # -- Testkube API port
   apiPort: 8088
   # -- Testkube Operator webhook server port

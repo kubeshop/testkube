@@ -384,7 +384,7 @@ Testkube extends Kubernetes with Custom Resource Definitions to enable declarati
 The Helm chart deploys:
 
 - API server deployment
-- PostgreSQL or MongoDB (via subchart). PostgreSQL is the primary database and the chart default (`postgresql.enabled` and `testkube-api.postgresql.enabled`). MongoDB is deprecated and will be removed in a future release. The chart resolves the database an existing installation uses (`testkube.effectiveDatabase` in `k8s/helm/global/templates/_database.tpl`: `global.database.type`, a marker ConfigMap, then live detection), so an upgrade never switches it silently: the preflight guard stops an upgrade that would remove a MongoDB in use, and NOTES and the API server's startup log warn every MongoDB installation and give the steps to move to PostgreSQL with the `convert` Job.
+- PostgreSQL or MongoDB (via subchart). PostgreSQL is the primary database and the chart default (`postgresql.enabled` and `testkube-api.postgresql.enabled`). MongoDB is deprecated and will be removed in a future release. The chart resolves the database an existing installation uses (`testkube.effectiveDatabase` in `k8s/helm/global/templates/_database.tpl`: `global.database.type`, the deployed API server's DSN, a marker ConfigMap written after each successful release, the bundled database workloads, then the `testkube-api` enabled flags), so an upgrade never switches it silently: the preflight guard stops an upgrade that would remove a MongoDB in use, and NOTES and the API server's startup log warn every MongoDB installation and give the steps to move to PostgreSQL with the `convert` Job.
 - MinIO (via subchart)
 - NATS (via subchart)
 - Kubernetes RBAC and service accounts

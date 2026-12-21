@@ -3,13 +3,15 @@
 Persist the database currently in use (mongodb|postgresql) so that a later change
 of the chart default cannot silently switch an existing installation.
 
-Runs as a pre-install / pre-upgrade hook. Because Helm renders every manifest in a
-single pass BEFORE any hook executes, the value written here is read by
-`testkube.effectiveDatabase` on the *next* render (the marker from the previous
-release is what the main templates see during an upgrade). On the very first flip
-release, live detection covers the gap; from then on this marker is the stable,
-greppable record. `resource-policy: keep` protects the record if databasePreserve
-is later disabled.
+Runs as a post-install / post-upgrade hook (PostSync under Argo CD), so it records
+the database only once the release that chose it has been applied: a failed
+upgrade, such as a PostgreSQL migration that does not come up, leaves the record
+of the last successful release in place. Helm renders every manifest in a single
+pass before any hook runs, so the value written here is what this release
+resolved, and `testkube.effectiveDatabase` reads it on the *next* render. The
+deployed API server's DSN takes precedence over this record; it is what remains
+when the API Deployment is gone. `resource-policy: keep` protects the record if
+databasePreserve is later disabled or the release is uninstalled.
 */}}
 apiVersion: v1
 kind: ConfigMap
@@ -21,10 +23,10 @@ metadata:
   annotations:
     "helm.sh/resource-policy": keep
     {{- if .Values.databasePreserve.useArgoHooks }}
-    argocd.argoproj.io/hook: PreSync
+    argocd.argoproj.io/hook: PostSync
     argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
     {{- else }}
-    "helm.sh/hook": pre-install,pre-upgrade
+    "helm.sh/hook": post-install,post-upgrade
     "helm.sh/hook-weight": "-5"
     "helm.sh/hook-delete-policy": before-hook-creation
     {{- end }}

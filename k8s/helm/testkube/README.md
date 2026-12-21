@@ -163,6 +163,8 @@ kubectl label --overwrite crds scripts.tests.testkube.io app.kubernetes.io/manag
 | global | object | `{"affinity":{},"annotations":{},"features":{"logsV2":false,"whitelistedContainers":"init,logs,scraper"},"imagePullSecrets":[],"imageRegistry":"","labels":{},"nodeSelector":{},"testWorkflows":{"createOfficialTemplates":true,"createServiceAccountTemplates":true,"globalTemplate":{"enabled":false,"name":"global-template","spec":{}}},"tls":{"caCertPath":""},"tolerations":[{"effect":"NoSchedule","key":"kubernetes.io/arch","operator":"Equal","value":"arm64"}],"volumes":{"additionalVolumeMounts":[],"additionalVolumes":[]}}` | Important! Please, note that this will override sub-chart image parameters. |
 | global.affinity | object | `{}` | Affinity rules to add to all deployed Pods |
 | global.annotations | object | `{}` | Annotations to add to all deployed objects |
+| global.database.markerName | string | `""` | Optional override for the database marker ConfigMap name. Defaults to "<release>-db-marker" when empty. |
+| global.database.type | string | `""` | Explicit database selector: "" (auto-detect and keep the database in use), "postgresql", or "mongodb" (deprecated; it will be removed in a future release). Set it to migrate, and under helm template / Argo CD, where cluster lookup is unavailable. |
 | global.features.logsV2 | bool | `false` | Toggle whether to enable V2 log support |
 | global.features.whitelistedContainers | string | `"init,logs,scraper"` | Comma-separated array of containers which should get scraped for logs |
 | global.imagePullSecrets | list | `[]` | Global Docker registry secret names as an array |
