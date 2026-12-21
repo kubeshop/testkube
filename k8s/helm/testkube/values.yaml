@@ -53,8 +53,11 @@ global:
   containerSecurityContext: {}
   # -- Test Workflows configuration
   testWorkflows:
-    # -- Create TestWorkflowTemplates to easily use the service account
-    createServiceAccountTemplates: true
+    # -- Create TestWorkflowTemplates to easily use the service account.
+    # The serviceaccount--fullaccess template runs a workflow as the AGENT service account (full access),
+    # so it is disabled by default. To use it, also add the agent service account name to
+    # testkube-api.jobAllowedServiceAccounts, otherwise the runner rejects the workflow.
+    createServiceAccountTemplates: false
     # -- Create TestWorkflowTemplates with automatically configured execution
     createOfficialTemplates: true
     # -- Image used by the built-in TestWorkflowTemplate installer hook Job
@@ -1180,6 +1183,8 @@ testkube-api:
   podStartTimeout: "30m"
   # -- SA that is used by a job. Can be annotated with the IAM Role Arn to access S3 service in AWS Cloud.
   jobServiceAccountName: ""
+  # -- Service accounts a test workflow may set in spec.pod.serviceAccountName besides the job service account. Use "*" to allow any.
+  jobAllowedServiceAccounts: []
   # -- target for cdevents emission via http(s)
   cdeventsTarget: ""
   # -- dashboard uri to be used in notification events
@@ -1217,6 +1222,15 @@ testkube-api:
 
   # -- allow to use low security fields for test workflow pod and container configurations
   allowLowSecurityFields: false
+
+  # -- allow privileged containers (securityContext.privileged) in test workflow containers
+  allowPrivilegedContainers: false
+
+  # -- allow hostPath volumes in test workflow pods
+  allowHostPathVolumes: false
+
+  # -- legacy opt-out: mount the service account token in every test workflow container again (by default only the internal toolkit/init containers get it)
+  allowStepServiceAccountToken: false
 
   # Testkube log server parameters
   testkubeLogs:

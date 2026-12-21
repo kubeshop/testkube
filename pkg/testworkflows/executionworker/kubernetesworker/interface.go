@@ -11,6 +11,9 @@ import (
 
 type NamespaceConfig struct {
 	DefaultServiceAccountName string
+	// AllowedServiceAccountNames lists the service accounts, besides DefaultServiceAccountName, that a workflow may
+	// set in spec.pod.serviceAccountName in this namespace. "*" allows any.
+	AllowedServiceAccountNames []string
 }
 
 type ClusterConfig struct {
@@ -36,6 +39,9 @@ type Config struct {
 	CommonEnvVariables                       []corev1.EnvVar
 	LogAbortedDetails                        bool
 	AllowLowSecurityFields                   bool
+	AllowPrivilegedContainers                bool
+	AllowHostPathVolumes                     bool
+	AllowStepServiceAccountToken             bool
 	WorkflowLogsInsecureSkipTLSVerifyBackend bool
 	TLSRetry                                 controller.TLSRetryConfig
 	DisableResourceMetrics                   bool

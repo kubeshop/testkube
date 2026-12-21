@@ -87,6 +87,10 @@ func NewWorker(clientSet kubernetes.Interface, processor testworkflowprocessor.P
 			FeatureFlags:                      config.FeatureFlags,
 			CommonEnvVariables:                config.CommonEnvVariables,
 			AllowLowSecurityFields:            config.AllowLowSecurityFields,
+			AllowPrivilegedContainers:         config.AllowPrivilegedContainers,
+			AllowHostPathVolumes:              config.AllowHostPathVolumes,
+			AllowStepServiceAccountToken:      config.AllowStepServiceAccountToken,
+			AllowedServiceAccounts:            config.Cluster.Namespaces[config.Cluster.DefaultNamespace].AllowedServiceAccountNames,
 			DisableResourceMetrics:            config.DisableResourceMetrics,
 			EmptyDirSizeLimit:                 config.EmptyDirSizeLimit,
 			DefaultImagePullPolicy:            config.DefaultImagePullPolicy,
@@ -128,6 +132,8 @@ func (w *worker) buildInternalConfig(resourceId, fsPrefix string, execution test
 	if ns, ok := w.config.Cluster.Namespaces[cfg.Worker.Namespace]; ok && ns.DefaultServiceAccountName != "" {
 		cfg.Worker.DefaultServiceAccount = ns.DefaultServiceAccountName
 	}
+	// The allow list belongs to the namespace the execution runs in.
+	cfg.Worker.AllowedServiceAccounts = w.config.Cluster.Namespaces[cfg.Worker.Namespace].AllowedServiceAccountNames
 	return cfg
 }
 

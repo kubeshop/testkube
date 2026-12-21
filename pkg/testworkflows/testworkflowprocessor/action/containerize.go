@@ -170,6 +170,16 @@ func CreateContainer(groupId int, defaultContainer stage2.Container, actions []a
 		)
 	}
 
+	// A container with the service account token reads the internal config, which holds the security gate, from the
+	// pod annotation and not from the state file in the shared volume, which an earlier user step can write.
+	if setup == nil && HasKubernetesAccess(actions) {
+		cr.Env = append(cr.Env,
+			corev1.EnvVar{Name: fmt.Sprintf("_%s_%s", constants2.EnvGroupInternal, constants2.EnvInternalConfig), ValueFrom: &corev1.EnvVarSource{
+				FieldRef: &corev1.ObjectFieldSelector{FieldPath: constants.InternalAnnotationFieldPath},
+			}},
+		)
+	}
+
 	// Avoid using /.tktw/init if there is Init Process Image - use /init then
 	cr.Name = fmt.Sprintf("%d", groupId+1)
 	initPath := constants.DefaultInitPath

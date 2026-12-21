@@ -6,6 +6,8 @@ release:
   namespace: testkube
 tests:
   - it: installs templates through a hook Job instead of direct custom resource hooks
+    set:
+      global.testWorkflows.createServiceAccountTemplates: true
     asserts:
       - hasDocuments:
           count: 2

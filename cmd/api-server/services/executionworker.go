@@ -32,9 +32,13 @@ func CreateExecutionWorker(
 	logAbortedDetails bool,
 	defaultNamespace string,
 ) executionworkertypes.Worker {
+	allowedServiceAccounts := kubernetesworker.ParseAllowedServiceAccounts(defaultNamespace, cfg.JobAllowedServiceAccounts, cfg.TestkubeExecutionAllowedServiceAccounts)
 	namespacesConfig := map[string]kubernetesworker.NamespaceConfig{}
 	for n, s := range serviceAccountNames {
-		namespacesConfig[n] = kubernetesworker.NamespaceConfig{DefaultServiceAccountName: s}
+		namespacesConfig[n] = kubernetesworker.NamespaceConfig{
+			DefaultServiceAccountName:  s,
+			AllowedServiceAccountNames: allowedServiceAccounts[n],
+		}
 	}
 	insecureRegistries := commons.TrimAndFilterRegistries(cfg.InsecureRegistries)
 	return executionworker.NewKubernetes(clientSet, processor, kubernetesworker.Config{
@@ -65,6 +69,9 @@ func CreateExecutionWorker(
 		CommonEnvVariables:                       commonEnvVariables,
 		LogAbortedDetails:                        logAbortedDetails,
 		AllowLowSecurityFields:                   cfg.AllowLowSecurityFields,
+		AllowPrivilegedContainers:                cfg.AllowPrivilegedContainers,
+		AllowHostPathVolumes:                     cfg.AllowHostPathVolumes,
+		AllowStepServiceAccountToken:             cfg.AllowStepServiceAccountToken,
 		WorkflowLogsInsecureSkipTLSVerifyBackend: cfg.WorkflowLogsInsecureSkipTLSVerifyBackend,
 		TLSRetry: controller.TLSRetryConfig{
 			MaxAttempts:  cfg.WorkflowLogsTLSRetryMaxAttempts,

@@ -63,7 +63,10 @@ func buildKubernetesWorkerConfig(cfg *testworkflowconfig.InternalConfig, debug b
 			DefaultRegistry:  cfg.Worker.DefaultRegistry,
 			// TODO: Fetch all the namespaces with service accounts?
 			Namespaces: map[string]kubernetesworker.NamespaceConfig{
-				cfg.Worker.Namespace: {DefaultServiceAccountName: cfg.Worker.DefaultServiceAccount},
+				cfg.Worker.Namespace: {
+					DefaultServiceAccountName:  cfg.Worker.DefaultServiceAccount,
+					AllowedServiceAccountNames: cfg.Worker.AllowedServiceAccounts,
+				},
 			},
 		},
 		ImageInspector: kubernetesworker.ImageInspectorConfig{
@@ -77,10 +80,14 @@ func buildKubernetesWorkerConfig(cfg *testworkflowconfig.InternalConfig, debug b
 		CommonEnvVariables:     cfg.Worker.CommonEnvVariables,
 		LogAbortedDetails:      debug,
 		AllowLowSecurityFields: cfg.Worker.AllowLowSecurityFields,
-		DisableResourceMetrics: cfg.Worker.DisableResourceMetrics,
-		EmptyDirSizeLimit:      cfg.Worker.EmptyDirSizeLimit,
-		DefaultImagePullPolicy: cfg.Worker.DefaultImagePullPolicy,
-		DefaultRunnerResources: cfg.Worker.DefaultRunnerResources,
+		// The children of a parallel step or a service go through the same security gate as their parent.
+		AllowPrivilegedContainers:    cfg.Worker.AllowPrivilegedContainers,
+		AllowHostPathVolumes:         cfg.Worker.AllowHostPathVolumes,
+		AllowStepServiceAccountToken: cfg.Worker.AllowStepServiceAccountToken,
+		DisableResourceMetrics:       cfg.Worker.DisableResourceMetrics,
+		EmptyDirSizeLimit:            cfg.Worker.EmptyDirSizeLimit,
+		DefaultImagePullPolicy:       cfg.Worker.DefaultImagePullPolicy,
+		DefaultRunnerResources:       cfg.Worker.DefaultRunnerResources,
 		TLSRetry: controller.TLSRetryConfig{
 			MaxAttempts:  cfg.Worker.LogsTLSRetryMaxAttempts,
 			InitialDelay: cfg.Worker.LogsTLSRetryInitialDelay,

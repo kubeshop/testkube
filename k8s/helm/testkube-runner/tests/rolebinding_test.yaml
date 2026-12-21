@@ -55,14 +55,14 @@ tests:
           path: subjects[0].name
           value: agent-sa-tk
 
-  - it: exec-rb binds exec-sa to exec-role
+  - it: exec-job-rb binds exec-sa to the narrowed exec-job-role
     documentSelector:
       path: metadata.name
-      value: exec-rb-tk
+      value: exec-job-rb-tk
     asserts:
       - equal:
           path: roleRef.name
-          value: exec-role-tk
+          value: exec-job-role-tk
       - equal:
           path: subjects[0].name
           value: exec-sa-tk

@@ -98,6 +98,25 @@ func Finalize(groups actiontypes.ActionGroups, isolatedContainers bool) actionty
 		}
 	}
 
+	// A container with the service account token runs the toolkit of its own image, never the copy in the shared
+	// volume, which an earlier user step could have replaced.
+	for i := range groups {
+		if !HasKubernetesAccess(groups[i]) {
+			continue
+		}
+		for j := range groups[i] {
+			if groups[i][j].Type() != lite.ActionTypeContainerTransition || groups[i][j].Container.Config.Image != constants.DefaultToolkitImage {
+				continue
+			}
+			if groups[i][j].Container.Config.Command == nil || len(*groups[i][j].Container.Config.Command) == 0 {
+				continue
+			}
+			if (*groups[i][j].Container.Config.Command)[0] == constants.DefaultToolkitPath {
+				(*groups[i][j].Container.Config.Command)[0] = "/toolkit"
+			}
+		}
+	}
+
 	// Build the setup action
 	setup := actiontypes.ActionList{{Setup: &lite.ActionSetup{
 		CopyInit:     copyInit,

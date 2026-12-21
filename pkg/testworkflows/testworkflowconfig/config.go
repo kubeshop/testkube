@@ -115,6 +115,13 @@ type WorkerConfig struct {
 	DisableResourceMetrics bool                   `json:"m,omitempty"`
 	EmptyDirSizeLimit      string                 `json:"z,omitempty"`
 
+	// The security gate of the processor (TKC-8236). The toolkit runs the processor again for parallel steps and
+	// services, so the gate travels with the worker config.
+	AllowPrivilegedContainers    bool     `json:"ap,omitempty"`
+	AllowHostPathVolumes         bool     `json:"ah,omitempty"`
+	AllowStepServiceAccountToken bool     `json:"at,omitempty"`
+	AllowedServiceAccounts       []string `json:"as,omitempty"`
+
 	DefaultImagePullPolicy string                  `json:"Y,omitempty"`
 	DefaultRunnerResources ContainerResourceConfig `json:"D,omitempty"`
 

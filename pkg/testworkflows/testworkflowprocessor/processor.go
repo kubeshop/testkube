@@ -306,6 +306,15 @@ func (p *processor) Bundle(ctx context.Context, workflow *testworkflowsv1.TestWo
 	if err != nil {
 		return nil, errors.Wrap(err, "finalizing pod config")
 	}
+
+	// Security gate: the service account allow list and the volumes the workflow may use
+	gate := newSecurityGate(options)
+	if err = gate.checkServiceAccount(podConfig.ServiceAccountName); err != nil {
+		return nil, err
+	}
+	if err = gate.checkVolumes(volumes, podConfig.ServiceAccountName); err != nil {
+		return nil, err
+	}
 	disableFsGroupDefaulting := podConfig.DisableFsGroupDefaulting != nil && *podConfig.DisableFsGroupDefaulting
 	var podResources *corev1.ResourceRequirements
 	if podConfig.Resources != nil {
@@ -432,6 +441,10 @@ func (p *processor) Bundle(ctx context.Context, workflow *testworkflowsv1.TestWo
 	isolatedContainers := workflow.Spec.System != nil && workflow.Spec.System.IsolatedContainers != nil && *workflow.Spec.System.IsolatedContainers
 	actionGroups := action.Finalize(action.Group(actions, isolatedContainers), isolatedContainers)
 	containers := make([]corev1.Container, len(actionGroups))
+	kubernetesAccess := make([]bool, len(actionGroups))
+	for i := range actionGroups {
+		kubernetesAccess[i] = action.HasKubernetesAccess(actionGroups[i])
+	}
 	for i := range actionGroups {
 		var bareActions []actiontypes.Action
 		var globalEnv []testworkflowsv1.EnvVar
@@ -495,6 +508,14 @@ func (p *processor) Bundle(ctx context.Context, workflow *testworkflowsv1.TestWo
 	}
 
 	options.Config.Execution.SecretMountPaths = secretMountPaths
+
+	// Security gate: privileged containers, and the token mount that only the processor may add
+	if err = gate.checkPrivileged(containers); err != nil {
+		return nil, err
+	}
+	if err = checkReservedMounts(containers); err != nil {
+		return nil, err
+	}
 
 	// Apply default image pull policy for internally injected runner containers.
 	// NOTE: a default of "Never" is honored as-is (e.g. for air-gapped clusters); it
@@ -648,6 +669,9 @@ func (p *processor) Bundle(ctx context.Context, workflow *testworkflowsv1.TestWo
 	AnnotateControlledBy(&podSpec, options.Config.Resource.RootId, options.Config.Resource.Id)
 	podSpec.Spec.InitContainers = containers[:len(containers)-1]
 	podSpec.Spec.Containers = containers[len(containers)-1:]
+
+	// Only the toolkit containers that call the Kubernetes API get the service account token
+	gate.applyServiceAccountToken(&podSpec.Spec, kubernetesAccess)
 
 	// Build job spec
 	// TODO: Add ownerReferences in case of parent pod?

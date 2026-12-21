@@ -35,7 +35,11 @@ global:
     logsV2: false
     whitelistedContainers: init,logs,scraper
   testWorkflows:
-    createServiceAccountTemplates: true
+    ## Create TestWorkflowTemplates to easily use the service account.
+    ## The serviceaccount--fullaccess template runs a workflow as the AGENT service account (full access),
+    ## so it is disabled by default. To use it, also add the agent service account name to
+    ## jobAllowedServiceAccounts, otherwise the runner rejects the workflow.
+    createServiceAccountTemplates: false
     createOfficialTemplates: true
     globalTemplate:
       enabled: false
@@ -379,6 +383,8 @@ executionNamespaces:
 #    jobServiceAccountName: tests-job-default
 # -- Whether to generate RBAC for test job or use manually provided
 #    generateTestJobRBAC: true
+# -- Service accounts a test workflow may set in this namespace besides the job one ("*" allows any)
+#    allowedServiceAccounts: []
 
 ## default storage class name for PVC volumes
 defaultStorageClassName: ""
@@ -410,6 +416,16 @@ dockerImageVersion: ""
 
 ## allow to use low securiy fields for test workflow pod and container configurations
 allowLowSecurityFields: false
+
+## allow privileged containers (securityContext.privileged) in test workflow containers
+allowPrivilegedContainers: false
+
+## allow hostPath volumes in test workflow pods
+allowHostPathVolumes: false
+
+## legacy opt-out: mount the service account token in every test workflow container again
+## (by default it is only mounted in the internal toolkit/init containers, not in user steps)
+allowStepServiceAccountToken: false
 
 ## default sizeLimit for internally generated emptyDir volumes (e.g. "256Mi", "1Gi")
 ## set this if your cluster enforces sizeLimit on emptyDir volumes via admission policies
@@ -615,6 +631,10 @@ testServiceAccount:
 
 ## Test Job ServiceAccount name
 jobServiceAccountName: ""
+
+## Service accounts a test workflow may set in spec.pod.serviceAccountName in the release namespace,
+## besides the job service account. Use "*" to allow any service account.
+jobAllowedServiceAccounts: []
 
 ## Security Context
 ## ref: https://kubernetes.io/docs/tasks/configure-pod-container/security-context/#set-the-security-context-for-a-pod

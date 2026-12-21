@@ -192,6 +192,187 @@ rules:
 
 ---
 
+# Narrowed role for the execution service account (the workflow pods). exec-role-* above stays
+# the full role used by the agent. It is a separate Role because RoleBinding.roleRef is immutable.
+{{- if .Values.execution.default.serviceAccount.autoCreate }}
+apiVersion: {{ include "global.capabilities.rbac.apiVersion" . }}
+kind: Role
+metadata:
+  name: "exec-job-role-{{ .Release.Name }}"
+  {{- if .Values.execution.default.namespace }}
+  namespace: "{{ .Values.execution.default.namespace }}"
+  {{- else }}
+  namespace: "{{ .Release.Namespace }}"
+  {{- end }}
+  labels:
+    {{- if .Values.global.labels }}
+    {{- toYaml .Values.global.labels | nindent 4 }}
+    {{- end }}
+  annotations:
+    {{- if .Values.global.annotations }}
+    {{- toYaml .Values.global.annotations | nindent 4 }}
+    {{- end }}
+rules:
+# Narrowed on purpose (TKC-8236): workflow pods run under this role, so it must not allow
+# creating pods (the Job controller does that) or listing/watching/updating secrets.
+- apiGroups:
+  - "batch"
+  resources:
+  - jobs
+  verbs:
+  - get
+  - watch
+  - list
+  - create
+  - delete
+  - deletecollection
+  - patch
+- apiGroups:
+  - ""
+  resources:
+  - pods
+  verbs:
+  - get
+  - watch
+  - list
+  - delete
+  - deletecollection
+- apiGroups:
+  - ""
+  resources:
+  - configmaps
+  verbs:
+  - get
+  - list
+  - watch
+  - create
+  - update
+  - patch
+  - delete
+  - deletecollection
+- apiGroups:
+  - ""
+  resources:
+  - persistentvolumeclaims
+  verbs:
+  - get
+  - list
+  - watch
+  - create
+  - delete
+  - deletecollection
+- apiGroups:
+  - ""
+  resources:
+  - secrets
+  verbs:
+  - get
+  - create
+  - delete
+  - deletecollection
+- apiGroups:
+  - ""
+  resources:
+  - pods/log
+  - events
+  verbs:
+  - get
+  - watch
+  - list
+{{- end }}
+
+# Narrowed execution role in each additional namespace with an auto-created service account
+{{- range $ns, $data := .Values.execution.additionalNamespaces }}
+{{- if and $data $data.serviceAccount $data.serviceAccount.autoCreate }}
+{{ with $ }}
+---
+
+apiVersion: {{ include "global.capabilities.rbac.apiVersion" . }}
+kind: Role
+metadata:
+  name: "exec-job-role-{{ .Release.Name }}"
+  namespace: "{{ $ns }}"
+  labels:
+    {{- if .Values.global.labels }}
+    {{- toYaml .Values.global.labels | nindent 4 }}
+    {{- end }}
+  annotations:
+    {{- if .Values.global.annotations }}
+    {{- toYaml .Values.global.annotations | nindent 4 }}
+    {{- end }}
+rules:
+# Narrowed on purpose (TKC-8236): workflow pods run under this role, so it must not allow
+# creating pods (the Job controller does that) or listing/watching/updating secrets.
+- apiGroups:
+  - "batch"
+  resources:
+  - jobs
+  verbs:
+  - get
+  - watch
+  - list
+  - create
+  - delete
+  - deletecollection
+  - patch
+- apiGroups:
+  - ""
+  resources:
+  - pods
+  verbs:
+  - get
+  - watch
+  - list
+  - delete
+  - deletecollection
+- apiGroups:
+  - ""
+  resources:
+  - configmaps
+  verbs:
+  - get
+  - list
+  - watch
+  - create
+  - update
+  - patch
+  - delete
+  - deletecollection
+- apiGroups:
+  - ""
+  resources:
+  - persistentvolumeclaims
+  verbs:
+  - get
+  - list
+  - watch
+  - create
+  - delete
+  - deletecollection
+- apiGroups:
+  - ""
+  resources:
+  - secrets
+  verbs:
+  - get
+  - create
+  - delete
+  - deletecollection
+- apiGroups:
+  - ""
+  resources:
+  - pods/log
+  - events
+  verbs:
+  - get
+  - watch
+  - list
+{{- end }}
+{{- end }}
+{{- end }}
+
+---
+
 # Allow Agent to watch resources for triggers functionality
 {{- $watchersEnabled := or .Values.listener.enabled .Values.gitops.enabled }}
 {{- if and .Values.pod.serviceAccount.autoCreate $watchersEnabled }}

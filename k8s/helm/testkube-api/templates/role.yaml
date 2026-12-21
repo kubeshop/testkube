@@ -897,6 +897,8 @@ metadata:
   annotations: {{- include "global.tplvalues.render" ( dict "value" .Values.global.annotations "context" $ ) | nindent 4 }}
   {{- end }}
 rules:
+  # Narrowed on purpose (TKC-8236): workflow pods run under this role, so it must not allow
+  # creating pods (the Job controller does that) or listing/watching/updating secrets.
   - apiGroups:
       - batch
     resources:
@@ -913,15 +915,42 @@ rules:
       - ""
     resources:
       - pods
-      - configmaps
-      - secrets
-      - persistentvolumeclaims
     verbs:
       - get
       - watch
-      - patch
-      - update
       - list
+      - delete
+      - deletecollection
+  - apiGroups:
+      - ""
+    resources:
+      - configmaps
+    verbs:
+      - get
+      - list
+      - watch
+      - create
+      - update
+      - patch
+      - delete
+      - deletecollection
+  - apiGroups:
+      - ""
+    resources:
+      - persistentvolumeclaims
+    verbs:
+      - get
+      - list
+      - watch
+      - create
+      - delete
+      - deletecollection
+  - apiGroups:
+      - ""
+    resources:
+      - secrets
+    verbs:
+      - get
       - create
       - delete
       - deletecollection
@@ -1148,6 +1177,8 @@ metadata:
   annotations: {{- include "global.tplvalues.render" ( dict "value" .Values.global.annotations "context" $ ) | nindent 4 }}
   {{- end }}
 rules:
+  # Narrowed on purpose (TKC-8236): workflow pods run under this role, so it must not allow
+  # creating pods (the Job controller does that) or listing/watching/updating secrets.
   - apiGroups:
       - batch
     resources:
@@ -1164,15 +1195,42 @@ rules:
       - ""
     resources:
       - pods
-      - configmaps
-      - secrets
-      - persistentvolumeclaims
     verbs:
       - get
       - watch
-      - patch
-      - update
       - list
+      - delete
+      - deletecollection
+  - apiGroups:
+      - ""
+    resources:
+      - configmaps
+    verbs:
+      - get
+      - list
+      - watch
+      - create
+      - update
+      - patch
+      - delete
+      - deletecollection
+  - apiGroups:
+      - ""
+    resources:
+      - persistentvolumeclaims
+    verbs:
+      - get
+      - list
+      - watch
+      - create
+      - delete
+      - deletecollection
+  - apiGroups:
+      - ""
+    resources:
+      - secrets
+    verbs:
+      - get
       - create
       - delete
       - deletecollection

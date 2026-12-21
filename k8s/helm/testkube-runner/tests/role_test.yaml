@@ -5,10 +5,10 @@ release:
   name: tk
   namespace: testkube-dev
 tests:
-  - it: renders agent-role, agent-lease-access and exec-role by default
+  - it: renders agent-role, agent-lease-access, exec-role and exec-job-role by default
     asserts:
       - hasDocuments:
-          count: 3
+          count: 4
       - equal:
           path: metadata.name
           value: agent-role-tk
@@ -21,6 +21,10 @@ tests:
           path: metadata.name
           value: exec-role-tk
         documentIndex: 2
+      - equal:
+          path: metadata.name
+          value: exec-job-role-tk
+        documentIndex: 3
 
   - it: agent-role grants the expected verbs on secrets and configmaps
     documentSelector:
@@ -273,14 +277,14 @@ tests:
   - it: no watchers role when listener and gitops both disabled
     asserts:
       - hasDocuments:
-          count: 3
+          count: 4
 
   - it: renders a watchers Role in the release namespace only when gitops.enabled with default namespaces
     set:
       gitops.enabled: true
     asserts:
       - hasDocuments:
-          count: 4
+          count: 5
       - equal:
           path: metadata.namespace
           value: testkube-dev
@@ -294,7 +298,7 @@ tests:
       gitops.namespaces: [team-a, team-b]
     asserts:
       - hasDocuments:
-          count: 6
+          count: 7
       - equal:
           path: kind
           value: Role
@@ -338,10 +342,57 @@ tests:
       gitops.namespaces: [team-a]
     asserts:
       - hasDocuments:
-          count: 4
+          count: 5
       - equal:
           path: metadata.namespace
           value: testkube-dev
         documentSelector:
           path: metadata.name
           value: watchers-role-tk
+
+  - it: exec-job-role (execution SA) cannot create pods nor list, watch, patch or update secrets
+    documentSelector:
+      path: metadata.name
+      value: exec-job-role-tk
+    asserts:
+      - contains:
+          path: rules
+          content:
+            apiGroups: [""]
+            resources: [secrets]
+            verbs: [get, create, delete, deletecollection]
+      - contains:
+          path: rules
+          content:
+            apiGroups: [""]
+            resources: [pods]
+            verbs: [get, watch, list, delete, deletecollection]
+
+  - it: exec-job-role is created in each additional namespace with autoCreate
+    set:
+      execution.additionalNamespaces:
+        ns1:
+          serviceAccount:
+            autoCreate: true
+        ns2:
+          serviceAccount:
+            autoCreate: false
+    asserts:
+      - equal:
+          path: metadata.name
+          value: exec-job-role-tk
+        documentIndex: 5
+      - equal:
+          path: metadata.namespace
+          value: testkube-dev
+        documentIndex: 5
+      - equal:
+          path: metadata.name
+          value: exec-job-role-tk
+        documentIndex: 6
+      - equal:
+          path: metadata.namespace
+          value: ns1
+        documentIndex: 6
+      - hasDocuments:
+          count: 7

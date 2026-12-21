@@ -29,8 +29,9 @@ var BypassPure = testworkflowsv1.EnvVar{
 type containerStage struct {
 	stageMetadata
 	stageLifecycle
-	container Container
-	pure      bool
+	container        Container
+	pure             bool
+	kubernetesAccess bool
 }
 
 type ContainerStage interface {
@@ -40,6 +41,11 @@ type ContainerStage interface {
 
 	SetPure(pure bool) ContainerStage
 	Pure() bool
+
+	// SetKubernetesAccess marks a toolkit stage that calls the Kubernetes API (parallel steps, services).
+	// Only containers that run such stages get the service account token, and they never run a user step.
+	SetKubernetesAccess(access bool) ContainerStage
+	KubernetesAccess() bool
 }
 
 func NewContainerStage(ref string, container Container) ContainerStage {
@@ -112,5 +118,14 @@ func (s *containerStage) Pure() bool {
 
 func (s *containerStage) SetPure(pure bool) ContainerStage {
 	s.pure = pure
+	return s
+}
+
+func (s *containerStage) KubernetesAccess() bool {
+	return s.kubernetesAccess
+}
+
+func (s *containerStage) SetKubernetesAccess(access bool) ContainerStage {
+	s.kubernetesAccess = access
 	return s
 }

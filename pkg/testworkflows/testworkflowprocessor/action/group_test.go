@@ -57,3 +57,41 @@ func TestGroup_Basic(t *testing.T) {
 	got := Finalize(Group(input, false), false)
 	assert.Equal(t, want, got)
 }
+
+func TestGroup_KubernetesAccessNeverSharesContainer(t *testing.T) {
+	build := func(kubernetes bool) actiontypes.ActionList {
+		list := actiontypes.NewActionList().
+			Declare("user", "", "true").
+			Declare("parallel", "", "true").
+			Result("", "user && parallel").
+			Start("").
+			CurrentStatus("true").
+			MutateContainer("user", testworkflowsv1.ContainerConfig{Image: "image:1", Command: common.Ptr([]string{"a"})}).
+			Start("user").
+			Execute("user", false, true).
+			End("user").
+			MutateContainer("parallel", testworkflowsv1.ContainerConfig{Image: "image:1", Command: common.Ptr([]string{"b"})}).
+			Start("parallel").
+			Execute("parallel", false, true).
+			End("parallel").
+			End("")
+		for i := range list {
+			if list[i].Execute != nil && list[i].Execute.Ref == "parallel" {
+				list[i].Execute.Toolkit = true
+				list[i].Execute.Kubernetes = kubernetes
+			}
+		}
+		return list
+	}
+
+	// Two pure steps with the same container merge into one container
+	assert.Len(t, Group(build(false), false), 1)
+
+	// A step with the service account token keeps its own container
+	groups := Group(build(true), false)
+	assert.Len(t, groups, 2)
+	for _, g := range groups {
+		k, o := kubernetesAccess(g)
+		assert.False(t, k && o)
+	}
+}

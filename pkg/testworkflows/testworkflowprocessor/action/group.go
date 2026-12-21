@@ -62,6 +62,28 @@ func getContainerConfigs(actions actiontypes.ActionList) (configs []testworkflow
 	return
 }
 
+// kubernetesAccess reports whether the actions run a step that calls the Kubernetes API with the service account
+// token, and whether they run any other step.
+func kubernetesAccess(actions actiontypes.ActionList) (kubernetes, other bool) {
+	for i := range actions {
+		if actions[i].Type() != lite.ActionTypeExecute {
+			continue
+		}
+		if actions[i].Execute.Kubernetes {
+			kubernetes = true
+		} else {
+			other = true
+		}
+	}
+	return
+}
+
+// HasKubernetesAccess reports whether a container group runs a step that needs the service account token.
+func HasKubernetesAccess(actions actiontypes.ActionList) bool {
+	kubernetes, _ := kubernetesAccess(actions)
+	return kubernetes
+}
+
 func Group(actions actiontypes.ActionList, isolatedContainers bool) (groups actiontypes.ActionGroups) {
 	// Detect "start" and "execute" instructions
 	startIndexes := make([]int, 0)
@@ -124,6 +146,14 @@ merging:
 		// TODO: it shouldn't be needed, but it is
 		if i+1 >= len(groups) {
 			continue
+		}
+
+		// A step with the service account token never shares a container with another step,
+		// so a user step cannot read the token or replace the binaries that use it.
+		k1, o1 := kubernetesAccess(groups[i])
+		k2, o2 := kubernetesAccess(groups[i+1])
+		if (k1 && o2) || (k2 && o1) {
+			continue merging
 		}
 
 		// Analyze consecutive groups

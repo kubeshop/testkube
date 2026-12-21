@@ -1,0 +1,332 @@
+package presets
+
+import (
+	"context"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	corev1 "k8s.io/api/core/v1"
+	"sigs.k8s.io/yaml"
+
+	testworkflowsv1 "github.com/kubeshop/testkube/api/testworkflows/v1"
+	"github.com/kubeshop/testkube/pkg/testworkflows/testworkflowconfig"
+	"github.com/kubeshop/testkube/pkg/testworkflows/testworkflowprocessor"
+	"github.com/kubeshop/testkube/pkg/testworkflows/testworkflowprocessor/action/actiontypes/lite"
+	"github.com/kubeshop/testkube/pkg/testworkflows/testworkflowprocessor/constants"
+)
+
+// TKC-8236: user steps get no service account token, only the toolkit containers that call the Kubernetes API do.
+
+const tokenWorkflow = `
+spec:
+  system:
+    pureByDefault: true
+  services:
+    db:
+      image: postgres:16
+  steps:
+  - name: user step before
+    shell: echo before
+  - name: run in parallel
+    parallel:
+      count: 2
+      shell: echo child
+  - name: user step after
+    shell: echo after
+`
+
+func workflowFromYAML(t *testing.T, spec string) *testworkflowsv1.TestWorkflow {
+	t.Helper()
+	wf := &testworkflowsv1.TestWorkflow{}
+	require.NoError(t, yaml.Unmarshal([]byte(spec), wf))
+	return wf
+}
+
+func configWith(mutate func(w *testworkflowconfig.WorkerConfig)) testworkflowconfig.InternalConfig {
+	cfg := testConfig
+	cfg.Worker.Namespace = "tests"
+	cfg.Worker.DefaultServiceAccount = "job-sa"
+	if mutate != nil {
+		mutate(&cfg.Worker)
+	}
+	return cfg
+}
+
+func bundleFor(t *testing.T, spec string, options testworkflowprocessor.BundleOptions) (*testworkflowprocessor.Bundle, error) {
+	t.Helper()
+	if options.ScheduledAt.IsZero() {
+		options.ScheduledAt = dummyTime
+	}
+	return proc.Bundle(context.Background(), workflowFromYAML(t, spec), options)
+}
+
+func hasTokenMount(c corev1.Container) bool {
+	return slices.ContainsFunc(c.VolumeMounts, func(m corev1.VolumeMount) bool {
+		return m.Name == testworkflowprocessor.ServiceAccountTokenVolumeName && m.MountPath == testworkflowprocessor.ServiceAccountTokenMountPath && m.ReadOnly
+	})
+}
+
+// groupKinds tells which kinds of step a container group runs, from the container transitions of its actions.
+func groupKinds(group []lite.LiteAction) (kubernetes, user bool, toolkitCommands []string) {
+	for _, a := range group {
+		if a.Execute != nil && a.Execute.Kubernetes {
+			kubernetes = true
+		}
+		if a.Container == nil || a.Container.Config.Command == nil {
+			continue
+		}
+		cmd := *a.Container.Config.Command
+		if len(cmd) > 1 && (cmd[1] == "parallel" || cmd[1] == "services" || cmd[1] == "kill") {
+			toolkitCommands = append(toolkitCommands, cmd[0])
+		}
+		if a.Container.Config.Args != nil && strings.Contains(strings.Join(*a.Container.Config.Args, " "), "echo") {
+			user = true
+		}
+	}
+	return
+}
+
+func TestServiceAccountToken_OnlyInKubernetesToolkitContainers(t *testing.T) {
+	bundle, err := bundleFor(t, tokenWorkflow, testworkflowprocessor.BundleOptions{Config: configWith(nil)})
+	require.NoError(t, err)
+
+	spec := bundle.Job.Spec.Template.Spec
+	require.NotNil(t, spec.AutomountServiceAccountToken)
+	assert.False(t, *spec.AutomountServiceAccountToken)
+	assert.True(t, slices.ContainsFunc(spec.Volumes, func(v corev1.Volume) bool {
+		return v.Name == testworkflowprocessor.ServiceAccountTokenVolumeName && v.Projected != nil
+	}))
+
+	containers := append(slices.Clone(spec.InitContainers), spec.Containers...)
+	groups := bundle.LiteActions()
+	require.Len(t, groups, len(containers))
+
+	var kubernetesContainers, userContainers int
+	for i, group := range groups {
+		kubernetes, user, toolkitCommands := groupKinds(group)
+		require.Falsef(t, kubernetes && user, "container %d runs a user step next to a step with the token", i)
+		assert.Equalf(t, kubernetes, hasTokenMount(containers[i]), "container %d: token mount", i)
+		if kubernetes {
+			kubernetesContainers++
+			assert.Equalf(t, constants.DefaultToolkitImage, containers[i].Image, "container %d: image", i)
+			require.NotEmptyf(t, containers[i].Command, "container %d: command", i)
+			assert.Equalf(t, "/init", containers[i].Command[0], "container %d: init from the image", i)
+			for _, c := range toolkitCommands {
+				assert.Equalf(t, "/toolkit", c, "container %d: toolkit from the image", i)
+			}
+			assert.Containsf(t, containers[i].Env, envInternal, "container %d: internal config from the pod annotation", i)
+		}
+		if user {
+			userContainers++
+		}
+	}
+	// services start, parallel, services stop
+	assert.GreaterOrEqual(t, kubernetesContainers, 1)
+	assert.GreaterOrEqual(t, userContainers, 1)
+}
+
+func TestServiceAccountToken_NoKubernetesStepNoToken(t *testing.T) {
+	bundle, err := bundleFor(t, `
+spec:
+  steps:
+  - shell: echo hello
+`, testworkflowprocessor.BundleOptions{Config: configWith(nil)})
+	require.NoError(t, err)
+	spec := bundle.Job.Spec.Template.Spec
+	assert.Equal(t, false, *spec.AutomountServiceAccountToken)
+	for _, v := range spec.Volumes {
+		assert.NotEqual(t, testworkflowprocessor.ServiceAccountTokenVolumeName, v.Name)
+	}
+}
+
+func TestServiceAccountToken_LegacyOptOut(t *testing.T) {
+	bundle, err := bundleFor(t, tokenWorkflow, testworkflowprocessor.BundleOptions{Config: configWith(func(w *testworkflowconfig.WorkerConfig) {
+		w.AllowStepServiceAccountToken = true
+	})})
+	require.NoError(t, err)
+	spec := bundle.Job.Spec.Template.Spec
+	assert.Nil(t, spec.AutomountServiceAccountToken)
+	for _, c := range append(slices.Clone(spec.InitContainers), spec.Containers...) {
+		assert.False(t, hasTokenMount(c))
+	}
+}
+
+func TestServiceAccountAllowList(t *testing.T) {
+	spec := func(sa string) string {
+		return `
+spec:
+  pod:
+    serviceAccountName: ` + sa + `
+  steps:
+  - shell: echo hello
+`
+	}
+	cases := []struct {
+		name    string
+		sa      string
+		allowed []string
+		wantErr bool
+	}{
+		{name: "default service account", sa: "job-sa"},
+		{name: "not allowed", sa: "testkube-api-server", wantErr: true},
+		{name: "allowed", sa: "kube-tests", allowed: []string{"kube-tests"}},
+		{name: "other one allowed", sa: "testkube-api-server", allowed: []string{"kube-tests"}, wantErr: true},
+		{name: "any allowed", sa: "testkube-api-server", allowed: []string{"*"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := bundleFor(t, spec(tc.sa), testworkflowprocessor.BundleOptions{Config: configWith(func(w *testworkflowconfig.WorkerConfig) {
+				w.AllowedServiceAccounts = tc.allowed
+			})})
+			if tc.wantErr {
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), "is not allowed in namespace \"tests\"")
+			} else {
+				require.NoError(t, err)
+			}
+		})
+	}
+}
+
+func TestServiceAccountAllowList_AppliesToParallelWorkerSpec(t *testing.T) {
+	// The toolkit runs the same processor for each parallel worker, with the worker config of the parent.
+	_, err := bundleFor(t, `
+spec:
+  steps:
+  - parallel:
+      count: 1
+      pod:
+        serviceAccountName: testkube-api-server
+      shell: echo child
+`, testworkflowprocessor.BundleOptions{Config: configWith(nil)})
+	// The parent pod itself is fine: the worker spec is checked when the toolkit starts it.
+	require.NoError(t, err)
+
+	_, err = bundleFor(t, `
+spec:
+  pod:
+    serviceAccountName: testkube-api-server
+  steps:
+  - shell: echo child
+`, testworkflowprocessor.BundleOptions{Config: configWith(nil)})
+	require.Error(t, err)
+}
+
+func TestSecurityGate_PrivilegedAndHostPath(t *testing.T) {
+	privileged := `
+spec:
+  steps:
+  - container:
+      image: docker:dind
+      securityContext:
+        privileged: true
+    shell: dockerd
+`
+	hostPath := `
+spec:
+  pod:
+    volumes:
+    - name: host
+      hostPath:
+        path: /
+  container:
+    volumeMounts:
+    - name: host
+      mountPath: /host
+  steps:
+  - shell: ls /host
+`
+	cases := []struct {
+		name    string
+		spec    string
+		low     bool
+		mutate  func(w *testworkflowconfig.WorkerConfig)
+		wantErr string
+	}{
+		{name: "privileged refused", spec: privileged, wantErr: "privileged containers are not allowed"},
+		{name: "privileged allowed", spec: privileged, mutate: func(w *testworkflowconfig.WorkerConfig) { w.AllowPrivilegedContainers = true }},
+		{name: "privileged allowed by low security fields", spec: privileged, low: true},
+		{name: "hostPath refused", spec: hostPath, wantErr: "hostPath volumes are not allowed"},
+		{name: "hostPath allowed", spec: hostPath, mutate: func(w *testworkflowconfig.WorkerConfig) { w.AllowHostPathVolumes = true }},
+		{name: "hostPath allowed by low security fields", spec: hostPath, low: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := bundleFor(t, tc.spec, testworkflowprocessor.BundleOptions{Config: configWith(tc.mutate), AllowLowSecurityFields: tc.low})
+			if tc.wantErr != "" {
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), tc.wantErr)
+			} else {
+				require.NoError(t, err)
+			}
+		})
+	}
+}
+
+func TestSecurityGate_UserServiceAccountToken(t *testing.T) {
+	spec := func(sa string) string {
+		return `
+spec:
+  pod:
+    serviceAccountName: ` + sa + `
+    volumes:
+    - name: my-token
+      projected:
+        sources:
+        - serviceAccountToken:
+            path: token
+  container:
+    volumeMounts:
+    - name: my-token
+      mountPath: /var/run/secrets/tokens
+  steps:
+  - shell: kubectl get pods
+`
+	}
+	allowKubeTests := func(w *testworkflowconfig.WorkerConfig) { w.AllowedServiceAccounts = []string{"kube-tests"} }
+
+	_, err := bundleFor(t, spec("job-sa"), testworkflowprocessor.BundleOptions{Config: configWith(allowKubeTests)})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "service account token is only allowed with an explicit pod.serviceAccountName")
+
+	_, err = bundleFor(t, spec("kube-tests"), testworkflowprocessor.BundleOptions{Config: configWith(allowKubeTests)})
+	require.NoError(t, err)
+
+	_, err = bundleFor(t, spec("job-sa"), testworkflowprocessor.BundleOptions{Config: configWith(func(w *testworkflowconfig.WorkerConfig) {
+		w.AllowStepServiceAccountToken = true
+	})})
+	require.NoError(t, err)
+}
+
+func TestSecurityGate_ReservedTokenVolume(t *testing.T) {
+	_, err := bundleFor(t, `
+spec:
+  container:
+    volumeMounts:
+    - name: data
+      mountPath: /var/run/secrets/kubernetes.io/serviceaccount
+  pod:
+    volumes:
+    - name: data
+      emptyDir: {}
+  steps:
+  - shell: echo hello
+`, testworkflowprocessor.BundleOptions{Config: configWith(nil)})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "is reserved for Testkube")
+
+	_, err = bundleFor(t, `
+spec:
+  pod:
+    volumes:
+    - name: tktw-kube-api-access
+      emptyDir: {}
+  steps:
+  - shell: echo hello
+`, testworkflowprocessor.BundleOptions{Config: configWith(nil)})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "is reserved for Testkube")
+}

@@ -311,15 +311,28 @@ type Config struct {
 	TestkubeDockerImageVersion      string   `envconfig:"TESTKUBE_DOCKER_IMAGE_VERSION" default:""`
 	DisableDeprecatedTests          bool     `envconfig:"DISABLE_DEPRECATED_TESTS" default:"false"`
 	AllowLowSecurityFields          bool     `envconfig:"ALLOW_LOW_SECURITY_FIELDS" default:"false"`
-	EnableK8sControllers            bool     `envconfig:"ENABLE_K8S_CONTROLLERS" default:"false"`
-	DisableOfficialTemplates        bool     `envconfig:"DISABLE_OFFICIAL_TEMPLATES" default:"false"`
-	TerminationLogPath              string   `envconfig:"TERMINATION_LOG_PATH" default:"/dev/termination-log"`
-	TestkubeEmptyDirSizeLimit       string   `envconfig:"TESTKUBE_EMPTYDIR_SIZE_LIMIT" default:""`
-	TestkubeDefaultImagePullPolicy  string   `envconfig:"TESTKUBE_DEFAULT_IMAGE_PULL_POLICY" default:""`
-	TestkubeDefaultRunnerCPURequest string   `envconfig:"TESTKUBE_DEFAULT_RUNNER_CPU_REQUEST" default:""`
-	TestkubeDefaultRunnerMemRequest string   `envconfig:"TESTKUBE_DEFAULT_RUNNER_MEMORY_REQUEST" default:""`
-	TestkubeDefaultRunnerCPULimit   string   `envconfig:"TESTKUBE_DEFAULT_RUNNER_CPU_LIMIT" default:""`
-	TestkubeDefaultRunnerMemLimit   string   `envconfig:"TESTKUBE_DEFAULT_RUNNER_MEMORY_LIMIT" default:""`
+	// AllowPrivilegedContainers lets a workflow set securityContext.privileged on a container.
+	AllowPrivilegedContainers bool `envconfig:"ALLOW_PRIVILEGED_CONTAINERS" default:"false"`
+	// AllowHostPathVolumes lets a workflow mount a hostPath volume.
+	AllowHostPathVolumes bool `envconfig:"ALLOW_HOST_PATH_VOLUMES" default:"false"`
+	// AllowStepServiceAccountToken mounts the service account token in every container of a workflow pod again,
+	// as before TKC-8236. Without it only the toolkit containers that call the Kubernetes API get the token.
+	AllowStepServiceAccountToken bool `envconfig:"ALLOW_STEP_SERVICE_ACCOUNT_TOKEN" default:"false"`
+	// JobAllowedServiceAccounts lists the service accounts, besides the default one, that a workflow may set in
+	// spec.pod.serviceAccountName in the default execution namespace. "*" allows any.
+	JobAllowedServiceAccounts string `envconfig:"JOB_ALLOWED_SERVICE_ACCOUNTS" default:""`
+	// TestkubeExecutionAllowedServiceAccounts is the same list for the other execution namespaces,
+	// in the form <namespace>=<sa1>|<sa2>,<namespace2>=<sa3>.
+	TestkubeExecutionAllowedServiceAccounts string `envconfig:"TESTKUBE_EXECUTION_ALLOWED_SERVICE_ACCOUNTS" default:""`
+	EnableK8sControllers                    bool   `envconfig:"ENABLE_K8S_CONTROLLERS" default:"false"`
+	DisableOfficialTemplates                bool   `envconfig:"DISABLE_OFFICIAL_TEMPLATES" default:"false"`
+	TerminationLogPath                      string `envconfig:"TERMINATION_LOG_PATH" default:"/dev/termination-log"`
+	TestkubeEmptyDirSizeLimit               string `envconfig:"TESTKUBE_EMPTYDIR_SIZE_LIMIT" default:""`
+	TestkubeDefaultImagePullPolicy          string `envconfig:"TESTKUBE_DEFAULT_IMAGE_PULL_POLICY" default:""`
+	TestkubeDefaultRunnerCPURequest         string `envconfig:"TESTKUBE_DEFAULT_RUNNER_CPU_REQUEST" default:""`
+	TestkubeDefaultRunnerMemRequest         string `envconfig:"TESTKUBE_DEFAULT_RUNNER_MEMORY_REQUEST" default:""`
+	TestkubeDefaultRunnerCPULimit           string `envconfig:"TESTKUBE_DEFAULT_RUNNER_CPU_LIMIT" default:""`
+	TestkubeDefaultRunnerMemLimit           string `envconfig:"TESTKUBE_DEFAULT_RUNNER_MEMORY_LIMIT" default:""`
 
 	ExportArchiveMaxSize                     int           `envconfig:"EXPORT_ARCHIVE_MAX_SIZE" default:"104857600"`
 	FeatureCloudStorage                      bool          `envconfig:"FEATURE_CLOUD_STORAGE" default:"false"`

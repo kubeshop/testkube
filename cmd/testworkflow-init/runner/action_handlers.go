@@ -119,7 +119,13 @@ func handleExecuteAction(action *lite.ActionExecute, ctx *ExecutionContext) Acti
 		}
 	}
 	if action.Toolkit {
-		serialized, _ := json.Marshal(ctx.InternalConfig)
+		// A container that holds the internal config in its own environment (the setup container, and every
+		// container with the service account token) uses it rather than the copy in the shared state file.
+		internalConfig := ctx.InternalConfig
+		if fromPod := orchestration.Setup.GetInternalConfig(); fromPod.Resource.Id != "" {
+			internalConfig = fromPod
+		}
+		serialized, _ := json.Marshal(internalConfig)
 		_ = os.Setenv("TK_CFG", string(serialized))
 		_ = os.Setenv(constants.EnvStepErrorFile, constants.StepErrorPath)
 		_ = os.Setenv(constants.EnvStepReasonFile, constants.StepReasonPath)

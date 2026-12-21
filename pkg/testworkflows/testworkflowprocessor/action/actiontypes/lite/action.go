@@ -22,6 +22,8 @@ type ActionExecute struct {
 	Negative bool   `json:"n,omitempty"`
 	Toolkit  bool   `json:"t,omitempty"`
 	Pure     bool   `json:"p,omitempty"`
+	// Kubernetes marks a toolkit step that calls the Kubernetes API with the service account token.
+	Kubernetes bool `json:"k,omitempty"`
 }
 
 type ActionPause struct {

@@ -18,5 +18,25 @@
 // and limits of the whole pod, including the init and sidecar containers of Testkube. It is
 // independent of the resources of each container and of the default runner resources, which keep
 // applying to the containers. The cluster needs the `PodLevelResources` feature gate. An API
-// server without the gate drops the field silently, and the pod runs without pod-level resources.
+// server without the gate drops the field silently, and the pod runs without pod-level resources.//
+// # Security gate and the service account token
+//
+// The processor runs in the agent for the pod of an execution and in the toolkit for the pods of parallel steps and
+// services, with the same worker config, so both apply the same gate (TKC-8236):
+//
+//   - The pod gets `automountServiceAccountToken: false`. Only the containers that run a toolkit step calling the
+//     Kubernetes API (parallel, services start, services stop) mount the projected volume `tktw-kube-api-access` at
+//     the in-cluster path. Such a step is marked `Kubernetes` in its execute action, and `action.Group` never puts it
+//     in a container with any other step, pure or not. Its container runs `/init` and `/toolkit` of the toolkit image,
+//     not the copies in the shared `/.tktw` volume, and reads the internal config from the pod annotation, not from
+//     the state file, because an earlier user step can write both. `AllowStepServiceAccountToken` turns this off and
+//     the token is mounted in every container again.
+//   - `pod.serviceAccountName` is either empty, the default service account of the namespace, or in
+//     `AllowedServiceAccounts` (`*` allows any). Otherwise the bundle fails.
+//   - A privileged container needs `AllowPrivilegedContainers`, a hostPath volume `AllowHostPathVolumes`;
+//     `AllowLowSecurityFields` allows both, besides the host namespaces.
+//   - A `serviceAccountToken` projection in `pod.volumes` is the opt-in for a step that calls the Kubernetes API. It is
+//     allowed only with an explicit, allowed `pod.serviceAccountName` other than the default one, or with
+//     `AllowStepServiceAccountToken` or `AllowLowSecurityFields`. The volume name and the mount path of the processor's
+//     own token are reserved.
 package testworkflowprocessor

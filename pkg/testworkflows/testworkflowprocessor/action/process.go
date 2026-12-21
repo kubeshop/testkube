@@ -90,6 +90,8 @@ func process(currentStatus string, parents []string, stage stage2.Stage, parentC
 				Negative: exec.Negative(),
 				Toolkit:  toolkit,
 				Pure:     pure,
+				// The flag only counts for a toolkit stage, so a user step can never claim the token.
+				Kubernetes: toolkit && exec.KubernetesAccess(),
 			},
 		})
 	}

@@ -126,6 +126,9 @@ execution:
       name: ""
       ## Extra annotations for the auto-created execution service account
       annotations: {}
+    ## Service accounts a workflow may set in spec.pod.serviceAccountName in the default execution namespace,
+    ## besides the default job service account. Use "*" to allow any service account.
+    allowedServiceAccounts: []
   ## Allow run in other namespaces
   additionalNamespaces:
   # another:
@@ -133,6 +136,8 @@ execution:
   #     autoCreate: true
   #     name: ""
   #     annotations: {}
+  #   ## Service accounts a workflow may set in this namespace besides the job one ("*" allows any)
+  #   allowedServiceAccounts: []
 
 cloud:
   ## URL of the Cloud Saas Control Plane
@@ -304,6 +309,16 @@ analyticsEnabled: true
 
 ## allow using low-security fields for test workflow pod and container configurations
 allowLowSecurityFields: false
+
+## allow privileged containers (securityContext.privileged) in test workflow containers
+allowPrivilegedContainers: false
+
+## allow hostPath volumes in test workflow pods
+allowHostPathVolumes: false
+
+## legacy opt-out: mount the service account token in every test workflow container again
+## (by default it is only mounted in the internal toolkit/init containers, not in user steps)
+allowStepServiceAccountToken: false
 
 ## default sizeLimit for internally generated emptyDir volumes (e.g. "256Mi", "1Gi")
 ## set this if your cluster enforces sizeLimit on emptyDir volumes via admission policies
