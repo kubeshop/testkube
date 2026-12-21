@@ -77,8 +77,13 @@ Usage: {{ $api := include "testkube.apiDatabaseValues" . | fromYaml }}
 {{- $pg := $api.postgresql | default dict -}}
 {{- $extraMongo := false -}}
 {{- $extraPg := false -}}
+{{- /* render with the API chart's own context: in the umbrella scope, a context whose Values are the testkube-api values (with global), as the API Deployment renders them */ -}}
+{{- $renderCtx := $ -}}
+{{- if hasKey .Values "testkube-api" -}}
+{{- $renderCtx = dict "Values" (merge (dict "global" (.Values.global | default dict)) (deepCopy $api)) "Release" .Release "Chart" .Chart "Capabilities" .Capabilities "Template" .Template "Files" .Files -}}
+{{- end -}}
 {{- with $api.extraEnvVars -}}
-{{- range $e := (include "global.tplvalues.render" (dict "value" . "context" $) | fromYamlArray) -}}
+{{- range $e := (include "global.tplvalues.render" (dict "value" . "context" $renderCtx) | fromYamlArray) -}}
 {{- if kindIs "map" $e -}}
 {{- $set := or (ne (toString ($e.value | default "")) "") (not (empty $e.valueFrom)) -}}
 {{- if and $set (eq (toString $e.name) "API_MONGO_DSN") -}}{{- $extraMongo = true -}}{{- end -}}
@@ -122,7 +127,9 @@ filter keeps another Testkube release in the same namespace out.
 
 The template is what was requested, not what runs, so ready is true only once
 the rollout has completed: observedGeneration caught up, every replica updated
-and available, and no old one left.
+and available, and no old one left. A Deployment scaled to zero never counts as
+verified: no pod has used the database it names, so changing its DSN while it is
+stopped proves nothing.
 */}}
 {{- define "testkube.deployedApiDatabase" -}}
 {{- $release := .Release.Name -}}
@@ -150,7 +157,7 @@ and available, and no old one left.
 {{- $updated := eq (int ($status.updatedReplicas | default 0)) $want -}}
 {{- $available := ge (int ($status.availableReplicas | default 0)) $want -}}
 {{- $noOld := eq (int ($status.replicas | default 0)) $want -}}
-{{- $ready = and $caughtUp $updated $available $noOld -}}
+{{- $ready = and (gt $want 0) $caughtUp $updated $available $noOld -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}

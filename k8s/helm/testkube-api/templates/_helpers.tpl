@@ -214,22 +214,25 @@ leave the endpoint to the operator:
   * with both mongodb.enabled and postgresql.enabled off and no
     global.database.type, it injects no database env at all, as it always did,
     so a database configured entirely through extraEnvVars keeps working;
-  * a DSN that extraEnvVars already sets is not emitted again: extraEnvVars
-    come first in the container env, and a later entry with the same name
-    would override them.
+  * a DSN that extraEnvVars already sets, with a non-empty value or a valueFrom
+    reference, is not emitted again: extraEnvVars come first in the container
+    env, and a later entry with the same name would override them. An empty one
+    does not count, as in the resolver (testkube.apiDatabaseValues), so the
+    chart still injects the DSN the API needs.
+When the API resolves to MongoDB but extraEnvVars set a PostgreSQL DSN, the
+render fails: the server prefers PostgreSQL when both are set, so the API would
+not use the MongoDB that was resolved or requested.
 */}}
 {{- define "testkube-api.env-standalone-mode" -}}
 {{- $db := include "testkube.effectiveDatabase" . | trim -}}
 {{- $selector := include "testkube.databaseSelector" . -}}
 {{- $optOut := and (not .Values.mongodb.enabled) (not .Values.postgresql.enabled) (eq $selector "") -}}
-{{- $extraNames := dict -}}
-{{- with .Values.extraEnvVars }}
-{{- range $e := (include "global.tplvalues.render" (dict "value" . "context" $) | fromYamlArray) }}
-{{- if kindIs "map" $e }}{{- $_ := set $extraNames (toString $e.name) true }}{{- end }}
-{{- end }}
+{{- $extra := include "testkube.apiDatabaseValues" . | fromYaml -}}
+{{- if and (eq $db "mongodb") $extra.extraPostgres }}
+{{- fail "\n\nThe API resolves to MongoDB, but extraEnvVars set API_POSTGRES_DSN. The server prefers PostgreSQL when both DSNs are set, so it would not use MongoDB.\nRemove API_POSTGRES_DSN from extraEnvVars, or set global.database.type=postgresql.\n" }}
 {{- end }}
 {{- if and (eq $db "mongodb") (not $optOut) }}
-{{- if not (hasKey $extraNames "API_MONGO_DSN") }}
+{{- if not $extra.extraMongo }}
 - name: API_MONGO_DSN
   {{- if .Values.mongodb.secretName }}
   valueFrom:
@@ -299,7 +302,7 @@ leave the endpoint to the operator:
 - name: API_MONGO_ALLOW_DISK_USE
   value: "{{ .Values.mongodb.allowDiskUse }}"
 {{- end }}
-{{- if and (eq $db "postgresql") (not $optOut) (not (hasKey $extraNames "API_POSTGRES_DSN")) }}
+{{- if and (eq $db "postgresql") (not $optOut) (not $extra.extraPostgres) }}
 - name: API_POSTGRES_DSN
   {{- if .Values.postgresql.secretName }}
   valueFrom:
