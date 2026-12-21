@@ -304,22 +304,6 @@ spec:
 func TestSecurityGate_ReservedTokenVolume(t *testing.T) {
 	_, err := bundleFor(t, `
 spec:
-  container:
-    volumeMounts:
-    - name: data
-      mountPath: /var/run/secrets/kubernetes.io/serviceaccount
-  pod:
-    volumes:
-    - name: data
-      emptyDir: {}
-  steps:
-  - shell: echo hello
-`, testworkflowprocessor.BundleOptions{Config: configWith(nil)})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "is reserved for Testkube")
-
-	_, err = bundleFor(t, `
-spec:
   pod:
     volumes:
     - name: tktw-kube-api-access
@@ -329,4 +313,51 @@ spec:
 `, testworkflowprocessor.BundleOptions{Config: configWith(nil)})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "is reserved for Testkube")
+}
+
+// The documented opt-in: an allowed service account, its token at the in-cluster path in the user steps, and a
+// parallel step next to them, whose container keeps the token of the pod only.
+func TestSecurityGate_DocumentedOptInWithParallel(t *testing.T) {
+	bundle, err := bundleFor(t, `
+spec:
+  pod:
+    serviceAccountName: kube-tests
+    volumes:
+    - name: kube-api
+      projected:
+        sources:
+        - serviceAccountToken: {path: token, expirationSeconds: 3600}
+        - configMap: {name: kube-root-ca.crt, items: [{key: ca.crt, path: ca.crt}]}
+        - downwardAPI: {items: [{path: namespace, fieldRef: {fieldPath: metadata.namespace}}]}
+  container:
+    volumeMounts:
+    - name: kube-api
+      mountPath: /var/run/secrets/kubernetes.io/serviceaccount
+  steps:
+  - shell: echo kubectl get pods
+  - parallel:
+      count: 1
+      shell: echo child
+`, testworkflowprocessor.BundleOptions{Config: configWith(func(w *testworkflowconfig.WorkerConfig) {
+		w.AllowedServiceAccounts = []string{"kube-tests"}
+	})})
+	require.NoError(t, err)
+
+	spec := bundle.Job.Spec.Template.Spec
+	containers := append(slices.Clone(spec.InitContainers), spec.Containers...)
+	for i, group := range bundle.LiteActions() {
+		kubernetes, user, _ := groupKinds(group)
+		var atTokenPath []string
+		for _, m := range containers[i].VolumeMounts {
+			if m.MountPath == testworkflowprocessor.ServiceAccountTokenMountPath {
+				atTokenPath = append(atTokenPath, m.Name)
+			}
+		}
+		if kubernetes {
+			assert.Equalf(t, []string{testworkflowprocessor.ServiceAccountTokenVolumeName}, atTokenPath, "container %d", i)
+		}
+		if user {
+			assert.Equalf(t, []string{"kube-api"}, atTokenPath, "container %d", i)
+		}
+	}
 }

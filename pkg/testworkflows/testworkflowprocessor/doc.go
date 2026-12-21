@@ -37,6 +37,6 @@
 //     `AllowLowSecurityFields` allows both, besides the host namespaces.
 //   - A `serviceAccountToken` projection in `pod.volumes` is the opt-in for a step that calls the Kubernetes API. It is
 //     allowed only with an explicit, allowed `pod.serviceAccountName` other than the default one, or with
-//     `AllowStepServiceAccountToken` or `AllowLowSecurityFields`. The volume name and the mount path of the processor's
-//     own token are reserved.
+//     `AllowStepServiceAccountToken` or `AllowLowSecurityFields`. The name of the processor's token volume is reserved,
+//     and a container with that token drops an inherited mount at the in-cluster path.
 package testworkflowprocessor

@@ -111,14 +111,22 @@ func (g securityGate) checkPrivileged(containers []corev1.Container) error {
 	return nil
 }
 
-// checkReservedMounts refuses a mount of the token volume or at the token path that the processor did not add.
-func checkReservedMounts(containers []corev1.Container) error {
-	for _, c := range containers {
-		for _, m := range c.VolumeMounts {
-			if m.Name == ServiceAccountTokenVolumeName || m.MountPath == ServiceAccountTokenMountPath {
-				return fmt.Errorf("volumeMounts: %q is reserved for Testkube", ServiceAccountTokenMountPath)
+// checkReservedMounts refuses a mount of the token volume that the processor did not add. A user step may mount its
+// own token at the in-cluster path (the opt-in); a container with the processor's token drops such an inherited mount,
+// so the toolkit always uses the token of the pod.
+func checkReservedMounts(containers []corev1.Container, kubernetesAccess []bool) error {
+	for i := range containers {
+		mounts := containers[i].VolumeMounts[:0]
+		for _, m := range containers[i].VolumeMounts {
+			if m.Name == ServiceAccountTokenVolumeName {
+				return fmt.Errorf("volumeMounts: the volume %q is reserved for Testkube", ServiceAccountTokenVolumeName)
 			}
+			if i < len(kubernetesAccess) && kubernetesAccess[i] && m.MountPath == ServiceAccountTokenMountPath {
+				continue
+			}
+			mounts = append(mounts, m)
 		}
+		containers[i].VolumeMounts = mounts
 	}
 	return nil
 }
