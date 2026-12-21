@@ -314,10 +314,9 @@ postgresql:
       max_connections = 100
       shared_buffers = 128MB
  
-    # -- PostgreSQL service settings. ClusterIP keeps the database, enabled by default, off the
-    # -- nodes; set NodePort or LoadBalancer only to reach it from outside the cluster on purpose.
+    # -- PostgreSQL service settings
     service:
-      type: ClusterIP
+      type: NodePort
       ports:
         postgresql: 5432
       clusterIP: ""

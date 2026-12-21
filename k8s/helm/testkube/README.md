@@ -242,7 +242,7 @@ kubectl label --overwrite crds scripts.tests.testkube.io app.kubernetes.io/manag
 | postgresql.primary.persistence.size | string | `1Gi` | Size for PostgreSQL volume |
 | postgresql.primary.persistence.storageClass | string | `""` | Storage Class for PostgreSQL |
 | postgresql.primary.podSecurityContext | object | `{}` | PostgreSQL Pod Security Context |
-| postgresql.primary.service | object | `{"clusterIP":"","ports":{"postgresql": 5432},"type":"ClusterIP"}` | PostgreSQL service settings. ClusterIP keeps the database, enabled by default, off the nodes; set NodePort or LoadBalancer only to reach it from outside the cluster on purpose. |
+| postgresql.primary.service | object | `{"clusterIP":"","ports":{"postgresql": 5432},"type":"NodePort"}` | PostgreSQL service settings |
 | preUpgradeHook | object | `{"annotations":{},"enabled":true,"image":{"pullPolicy":"IfNotPresent","pullSecrets":[],"registry":"docker.io","repository":"bitnami/kubectl","tag":"1.28.2"},"labels":{},"name":"mongodb-upgrade","nodeSelector":{},"podAnnotations":{},"podSecurityContext":{},"resources":{},"securityContext":{},"serviceAccount":{"create":true},"tolerations":[],"ttlSecondsAfterFinished":100}` | MongoDB pre-upgrade parameters |
 | preUpgradeHook.enabled | bool | `true` | Upgrade hook is enabled |
 | preUpgradeHook.image | object | `{"pullPolicy":"IfNotPresent","pullSecrets":[],"registry":"docker.io","repository":"bitnami/kubectl","tag":"1.28.2"}` | Specify image |
