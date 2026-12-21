@@ -118,6 +118,12 @@ func handleExecuteAction(action *lite.ActionExecute, ctx *ExecutionContext) Acti
 			ErrorCode:         constants.CodeInputError,
 		}
 	}
+	if action.Kubernetes {
+		workflowEnv, _ := json.Marshal(orchestration.Setup.MoveStepEnvToData())
+		_ = os.Setenv(constants.EnvWorkflowEnv, string(workflowEnv))
+	} else {
+		_ = os.Unsetenv(constants.EnvWorkflowEnv)
+	}
 	if action.Toolkit {
 		// A container that holds the internal config in its own environment (the setup container, and every
 		// container with the service account token) uses it rather than the copy in the shared state file.

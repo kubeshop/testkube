@@ -121,6 +121,9 @@ type WorkerConfig struct {
 	AllowHostPathVolumes         bool     `json:"ah,omitempty"`
 	AllowStepServiceAccountToken bool     `json:"at,omitempty"`
 	AllowedServiceAccounts       []string `json:"as,omitempty"`
+	// ProtectedServiceAccount is the agent service account when it lives in the execution namespace: "*" does not
+	// cover it.
+	ProtectedServiceAccount string `json:"ag,omitempty"`
 
 	DefaultImagePullPolicy string                  `json:"Y,omitempty"`
 	DefaultRunnerResources ContainerResourceConfig `json:"D,omitempty"`

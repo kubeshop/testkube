@@ -72,6 +72,7 @@ func CreateExecutionWorker(
 		AllowPrivilegedContainers:                cfg.AllowPrivilegedContainers,
 		AllowHostPathVolumes:                     cfg.AllowHostPathVolumes,
 		AllowStepServiceAccountToken:             cfg.AllowStepServiceAccountToken,
+		AgentServiceAccountName:                  cfg.AgentServiceAccountName,
 		WorkflowLogsInsecureSkipTLSVerifyBackend: cfg.WorkflowLogsInsecureSkipTLSVerifyBackend,
 		TLSRetry: controller.TLSRetryConfig{
 			MaxAttempts:  cfg.WorkflowLogsTLSRetryMaxAttempts,

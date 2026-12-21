@@ -32,6 +32,8 @@ type ControllerOptions struct {
 	RunnerId                                 string
 	WorkflowLogsInsecureSkipTLSVerifyBackend bool
 	TLSRetry                                 TLSRetryConfig
+	// SkipSecretsCleanup leaves the Secrets alone in Cleanup (see CleanupOptions.SkipSecrets).
+	SkipSecretsCleanup bool
 }
 
 type LightweightNotification struct {
@@ -67,6 +69,7 @@ func New(parentCtx context.Context, clientSet kubernetes.Interface, namespace, i
 	var expectedRunnerId string
 	var workflowLogsInsecureSkipTLSVerifyBackend bool
 	var tlsRetry TLSRetryConfig
+	var skipSecretsCleanup bool
 	for _, opt := range opts {
 		if opt.Signature != nil {
 			signature = opt.Signature
@@ -76,6 +79,9 @@ func New(parentCtx context.Context, clientSet kubernetes.Interface, namespace, i
 		}
 		if opt.WorkflowLogsInsecureSkipTLSVerifyBackend {
 			workflowLogsInsecureSkipTLSVerifyBackend = true
+		}
+		if opt.SkipSecretsCleanup {
+			skipSecretsCleanup = true
 		}
 		if opt.TLSRetry.MaxAttempts > 0 || opt.TLSRetry.InitialDelay > 0 || opt.TLSRetry.MaxDelay > 0 {
 			tlsRetry = opt.TLSRetry
@@ -135,6 +141,7 @@ func New(parentCtx context.Context, clientSet kubernetes.Interface, namespace, i
 		watcher:                                  watcher,
 		workflowLogsInsecureSkipTLSVerifyBackend: workflowLogsInsecureSkipTLSVerifyBackend,
 		tlsRetry:                                 tlsRetry,
+		skipSecretsCleanup:                       skipSecretsCleanup,
 	}, nil
 }
 
@@ -149,6 +156,7 @@ type controller struct {
 	watcher                                  watchers.ExecutionWatcher
 	workflowLogsInsecureSkipTLSVerifyBackend bool
 	tlsRetry                                 TLSRetryConfig
+	skipSecretsCleanup                       bool
 }
 
 func (c *controller) Signature() []stage.Signature {
@@ -172,7 +180,7 @@ func (c *controller) Abort(ctx context.Context) error {
 }
 
 func (c *controller) Cleanup(ctx context.Context) error {
-	return Cleanup(ctx, c.clientSet, c.namespace, c.id)
+	return Cleanup(ctx, c.clientSet, c.namespace, c.id, CleanupOptions{SkipSecrets: c.skipSecretsCleanup})
 }
 
 func (c *controller) PodIP() (string, error) {

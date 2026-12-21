@@ -1,6 +1,7 @@
 package data
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"strings"
@@ -110,9 +111,24 @@ var StateMachine = expressions.NewMachine().
 		return nil, false, nil
 	})
 
+// workflowEnv is the workflow env that a toolkit step with the service account token gets as data
+// (constants.EnvWorkflowEnv) instead of in its process environment.
+func workflowEnv() map[string]string {
+	raw := os.Getenv(constants.EnvWorkflowEnv)
+	if raw == "" {
+		return nil
+	}
+	env := map[string]string{}
+	_ = json.Unmarshal([]byte(raw), &env)
+	return env
+}
+
 var EnvMachine = expressions.NewMachine().
 	RegisterAccessor(func(name string) (interface{}, bool) {
 		if strings.HasPrefix(name, EnvPrefix) {
+			if v, ok := workflowEnv()[name[len(EnvPrefix):]]; ok {
+				return v, true
+			}
 			return os.Getenv(name[len(EnvPrefix):]), true
 		}
 		return nil, false
@@ -124,6 +140,12 @@ var EnvMachine = expressions.NewMachine().
 		env := make(map[string]string)
 		for _, item := range os.Environ() {
 			key, value, _ := strings.Cut(item, "=")
+			if key == constants.EnvWorkflowEnv {
+				continue
+			}
+			env[key] = value
+		}
+		for key, value := range workflowEnv() {
 			env[key] = value
 		}
 		return env, true

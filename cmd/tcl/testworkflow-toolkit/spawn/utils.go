@@ -84,10 +84,14 @@ func buildKubernetesWorkerConfig(cfg *testworkflowconfig.InternalConfig, debug b
 		AllowPrivilegedContainers:    cfg.Worker.AllowPrivilegedContainers,
 		AllowHostPathVolumes:         cfg.Worker.AllowHostPathVolumes,
 		AllowStepServiceAccountToken: cfg.Worker.AllowStepServiceAccountToken,
-		DisableResourceMetrics:       cfg.Worker.DisableResourceMetrics,
-		EmptyDirSizeLimit:            cfg.Worker.EmptyDirSizeLimit,
-		DefaultImagePullPolicy:       cfg.Worker.DefaultImagePullPolicy,
-		DefaultRunnerResources:       cfg.Worker.DefaultRunnerResources,
+		SkipSecretsCleanup:           true,
+		// Keep "*" from covering the agent service account in the pods of parallel workers and services as well.
+		AgentServiceAccountName: cfg.Worker.ProtectedServiceAccount,
+		AgentNamespace:          cfg.Worker.Namespace,
+		DisableResourceMetrics:  cfg.Worker.DisableResourceMetrics,
+		EmptyDirSizeLimit:       cfg.Worker.EmptyDirSizeLimit,
+		DefaultImagePullPolicy:  cfg.Worker.DefaultImagePullPolicy,
+		DefaultRunnerResources:  cfg.Worker.DefaultRunnerResources,
 		TLSRetry: controller.TLSRetryConfig{
 			MaxAttempts:  cfg.Worker.LogsTLSRetryMaxAttempts,
 			InitialDelay: cfg.Worker.LogsTLSRetryInitialDelay,

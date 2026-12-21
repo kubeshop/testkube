@@ -24,6 +24,10 @@ const (
 	EnvResourceRequestsMemory = "TKI_R_R_M"
 	EnvResourceLimitsMemory   = "TKI_R_L_M"
 
+	// EnvWorkflowEnv holds, as JSON, the workflow env of a toolkit step with the service account token. The env.*
+	// resolver reads it; the toolkit process itself never gets the workflow env (GODEBUG, proxies, ...).
+	EnvWorkflowEnv = "TK_WORKFLOW_ENV"
+
 	// EnvStepErrorFile gives a toolkit step the path of the file for the cause of its failure.
 	EnvStepErrorFile = "TK_ERR_FILE"
 	// EnvStepReasonFile gives a toolkit step the path of the file for the code of its failure.

@@ -412,7 +412,10 @@ func TestSecurityContextPropagation_Capabilities(t *testing.T) {
 		},
 	}
 
-	res, err := proc.Bundle(context.Background(), wf, testworkflowprocessor.BundleOptions{Config: testConfig, ScheduledAt: dummyTime})
+	// NET_ADMIN is outside the baseline set, so the runner has to allow it (TKC-8236).
+	cfg := testConfig
+	cfg.Worker.AllowPrivilegedContainers = true
+	res, err := proc.Bundle(context.Background(), wf, testworkflowprocessor.BundleOptions{Config: cfg, ScheduledAt: dummyTime})
 	require.NoError(t, err)
 
 	spec := res.Job.Spec.Template.Spec

@@ -6,6 +6,7 @@ import (
 	"math"
 	"net"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -157,9 +158,19 @@ func ImageInspector() imageinspector.Inspector {
 	return imageinspector.NewInspector(
 		config2.Config().Worker.DefaultRegistry,
 		imageinspector.NewCraneFetcher(config2.Config().Worker.InsecureRegistries...),
-		imageinspector.NewSecretFetcher(secretClient, cache.NewInMemoryCache[*corev1.Secret](), imageinspector.WithSecretCacheTTL(config2.Config().Worker.ImageInspectorPersistenceCacheTTL)),
+		pullSecretFetcher(secretClient),
 		inspectorStorages...,
 	)
+}
+
+// pullSecretFetcher reads the pull secrets from the files that the processor mounts in the containers with the
+// service account token: the execution service account may not read Secrets (TKC-8236). Without them, as in an
+// older pod, it falls back to the API.
+func pullSecretFetcher(secretClient *secret.Client) imageinspector.SecretFetcher {
+	if info, err := os.Stat(imageinspector.PullSecretsMountPath); err == nil && info.IsDir() {
+		return imageinspector.NewFileSecretFetcher(imageinspector.PullSecretsMountPath)
+	}
+	return imageinspector.NewSecretFetcher(secretClient, cache.NewInMemoryCache[*corev1.Secret](), imageinspector.WithSecretCacheTTL(config2.Config().Worker.ImageInspectorPersistenceCacheTTL))
 }
 
 func Testkube() client.Client {

@@ -70,6 +70,7 @@ func NewWorker(clientSet kubernetes.Interface, processor testworkflowprocessor.P
 		registry: registry.NewControllersRegistry(clientSet, namespaces, config.RunnerId, 50, controller.ControllerOptions{
 			WorkflowLogsInsecureSkipTLSVerifyBackend: config.WorkflowLogsInsecureSkipTLSVerifyBackend,
 			TLSRetry:                                 config.TLSRetry,
+			SkipSecretsCleanup:                       config.SkipSecretsCleanup,
 		}),
 		baseWorkerConfig: testworkflowconfig.WorkerConfig{
 			Namespace:                         config.Cluster.DefaultNamespace,
@@ -134,6 +135,10 @@ func (w *worker) buildInternalConfig(resourceId, fsPrefix string, execution test
 	}
 	// The allow list belongs to the namespace the execution runs in.
 	cfg.Worker.AllowedServiceAccounts = w.config.Cluster.Namespaces[cfg.Worker.Namespace].AllowedServiceAccountNames
+	cfg.Worker.ProtectedServiceAccount = ""
+	if w.config.AgentServiceAccountName != "" && cfg.Worker.Namespace == w.config.AgentNamespace {
+		cfg.Worker.ProtectedServiceAccount = w.config.AgentServiceAccountName
+	}
 	return cfg
 }
 
@@ -722,12 +727,12 @@ func (w *worker) Destroy(ctx context.Context, id string, options executionworker
 		}
 	}
 	// TODO: Move implementation there
-	return controller.Cleanup(ctx, w.clientSet, options.Namespace, id)
+	return controller.Cleanup(ctx, w.clientSet, options.Namespace, id, controller.CleanupOptions{SkipSecrets: w.config.SkipSecretsCleanup})
 }
 
 func (w *worker) DestroyGroup(ctx context.Context, groupId string, options executionworkertypes.DestroyOptions) error {
 	if options.Namespace != "" {
-		return controller.CleanupGroup(ctx, w.clientSet, options.Namespace, groupId)
+		return controller.CleanupGroup(ctx, w.clientSet, options.Namespace, groupId, controller.CleanupOptions{SkipSecrets: w.config.SkipSecretsCleanup})
 	}
 
 	// Delete group resources in all known namespaces

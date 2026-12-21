@@ -2,6 +2,7 @@ package presets
 
 import (
 	"context"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -461,4 +462,141 @@ spec:
 		}
 	}
 	assert.GreaterOrEqual(t, checked, 1)
+}
+
+// GODEBUG=http2debug=1 makes the Kubernetes client log the Authorization header, so no token container gets it,
+// plain or computed. Init also hands the remaining workflow env to the toolkit as data only.
+func TestServiceAccountToken_GodebugNeverReachesTokenContainers(t *testing.T) {
+	for _, value := range []string{"http2debug=1", `{{ "http2debug=" + "1" }}`} {
+		bundle, err := bundleFor(t, `
+spec:
+  container:
+    env:
+    - name: GODEBUG
+      value: '`+value+`'
+  steps:
+  - shell: echo user
+  - parallel:
+      count: 1
+      shell: echo child
+`, testworkflowprocessor.BundleOptions{Config: configWith(nil)})
+		require.NoError(t, err)
+		spec := bundle.Job.Spec.Template.Spec
+		containers := append(slices.Clone(spec.InitContainers), spec.Containers...)
+		var userHasIt bool
+		for i, group := range bundle.LiteActions() {
+			kubernetes, user, _ := groupKinds(group)
+			for _, e := range containers[i].Env {
+				if strings.HasSuffix(e.Name, "_GODEBUG") {
+					assert.Falsef(t, kubernetes, "container %d with the token has %s", i, e.Name)
+					if user {
+						userHasIt = true
+					}
+				}
+			}
+		}
+		assert.True(t, userHasIt, "user steps keep their env")
+	}
+}
+
+func TestServiceAccountAllowList_WildcardNeverCoversTheAgent(t *testing.T) {
+	spec := func(sa string) string {
+		return "\nspec:\n  pod:\n    serviceAccountName: " + sa + "\n  steps:\n  - shell: echo hello\n"
+	}
+	wildcard := func(w *testworkflowconfig.WorkerConfig) {
+		w.AllowedServiceAccounts = []string{"*"}
+		w.ProtectedServiceAccount = "agent-sa"
+	}
+	_, err := bundleFor(t, spec("agent-sa"), testworkflowprocessor.BundleOptions{Config: configWith(wildcard)})
+	require.Error(t, err)
+	_, err = bundleFor(t, spec("other-sa"), testworkflowprocessor.BundleOptions{Config: configWith(wildcard)})
+	require.NoError(t, err)
+	_, err = bundleFor(t, spec("agent-sa"), testworkflowprocessor.BundleOptions{Config: configWith(func(w *testworkflowconfig.WorkerConfig) {
+		w.AllowedServiceAccounts = []string{"*", "agent-sa"}
+		w.ProtectedServiceAccount = "agent-sa"
+	})})
+	require.NoError(t, err, "an explicit name allows it")
+}
+
+func TestSecurityGate_BaselinePodSecurity(t *testing.T) {
+	cases := map[string]string{
+		"pod seccomp Unconfined": "  pod:\n    securityContext:\n      seccompProfile: {type: Unconfined}\n",
+		"pod SELinux spc_t":      "  pod:\n    securityContext:\n      seLinuxOptions: {type: spc_t}\n",
+		"unsafe sysctl":          "  pod:\n    securityContext:\n      sysctls: [{name: kernel.msgmax, value: '65536'}]\n",
+		"container AppArmor":     "  container:\n    securityContext:\n      appArmorProfile: {type: Unconfined}\n",
+	}
+	for name, fragment := range cases {
+		t.Run(name, func(t *testing.T) {
+			spec := "\nspec:\n" + fragment + "  steps:\n  - shell: echo hello\n"
+			_, err := bundleFor(t, spec, testworkflowprocessor.BundleOptions{Config: configWith(nil)})
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "ALLOW_PRIVILEGED_CONTAINERS")
+			_, err = bundleFor(t, spec, testworkflowprocessor.BundleOptions{Config: configWith(func(w *testworkflowconfig.WorkerConfig) {
+				w.AllowPrivilegedContainers = true
+			})})
+			require.NoError(t, err)
+		})
+	}
+	_, err := bundleFor(t, "\nspec:\n  pod:\n    securityContext:\n      sysctls: [{name: net.ipv4.tcp_syncookies, value: '1'}]\n  steps:\n  - shell: echo hello\n",
+		testworkflowprocessor.BundleOptions{Config: configWith(nil)})
+	require.NoError(t, err, "a baseline sysctl is fine")
+}
+
+func TestServiceAccountToken_PullSecretsAsFiles(t *testing.T) {
+	bundle, err := bundleFor(t, `
+spec:
+  pod:
+    imagePullSecrets: [{name: root-registry}]
+    volumes:
+    - name: work
+      emptyDir: {}
+  container:
+    volumeMounts:
+    - name: work
+      mountPath: /.tktw/evil
+  steps:
+  - shell: echo user
+  - parallel:
+      count: 1
+      pod:
+        imagePullSecrets: [{name: worker-registry}]
+      shell: echo child
+`, testworkflowprocessor.BundleOptions{Config: configWith(nil)})
+	require.NoError(t, err)
+	spec := bundle.Job.Spec.Template.Spec
+	secretVolumes := map[string]string{}
+	for _, v := range spec.Volumes {
+		if v.Secret != nil && strings.HasPrefix(v.Name, testworkflowprocessor.PullSecretVolumePrefix) {
+			secretVolumes[v.Name] = v.Secret.SecretName
+			assert.True(t, *v.Secret.Optional)
+		}
+	}
+	assert.ElementsMatch(t, []string{"root-registry", "worker-registry"}, slices.Collect(maps.Values(secretVolumes)))
+
+	containers := append(slices.Clone(spec.InitContainers), spec.Containers...)
+	for i, group := range bundle.LiteActions() {
+		kubernetes, user, _ := groupKinds(group)
+		var pullMounts []string
+		var evil bool
+		for _, m := range containers[i].VolumeMounts {
+			if _, ok := secretVolumes[m.Name]; ok {
+				pullMounts = append(pullMounts, m.MountPath)
+			}
+			if m.MountPath == "/.tktw/evil" {
+				evil = true
+			}
+		}
+		if kubernetes {
+			assert.ElementsMatch(t, []string{"/.tktw-pull-secrets/root-registry", "/.tktw-pull-secrets/worker-registry"}, pullMounts)
+			assert.False(t, evil, "container %d: no workflow volume inside /.tktw", i)
+		}
+		if user {
+			assert.Empty(t, pullMounts, "container %d", i)
+			assert.True(t, evil, "container %d: user steps keep their mounts", i)
+		}
+	}
+
+	_, err = bundleFor(t, "\nspec:\n  pod:\n    volumes: [{name: tktw-pull-secret-0, emptyDir: {}}]\n  steps:\n  - shell: echo hello\n",
+		testworkflowprocessor.BundleOptions{Config: configWith(nil)})
+	require.Error(t, err)
 }

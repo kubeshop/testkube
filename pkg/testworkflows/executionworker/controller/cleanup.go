@@ -68,7 +68,22 @@ func cleanupPvcs(labelName string) func(ctx context.Context, clientSet kubernete
 	}
 }
 
-func Cleanup(ctx context.Context, clientSet kubernetes.Interface, namespace, id string) error {
+// CleanupOptions tune what Cleanup and CleanupGroup delete.
+type CleanupOptions struct {
+	// SkipSecrets leaves the Secrets alone. The toolkit sets it: the pods it starts get no Secrets of their own, and
+	// the execution service account may not delete Secrets (deletecollection returns their data, TKC-8236).
+	SkipSecrets bool
+}
+
+func mergeCleanupOptions(opts []CleanupOptions) CleanupOptions {
+	var merged CleanupOptions
+	for _, o := range opts {
+		merged.SkipSecrets = merged.SkipSecrets || o.SkipSecrets
+	}
+	return merged
+}
+
+func Cleanup(ctx context.Context, clientSet kubernetes.Interface, namespace, id string, opts ...CleanupOptions) error {
 	var errs []error
 	var errsMu sync.Mutex
 	var wg sync.WaitGroup
@@ -79,10 +94,11 @@ func Cleanup(ctx context.Context, clientSet kubernetes.Interface, namespace, id 
 		cleanupPods(constants.ResourceIdLabelName),
 		cleanupConfigMaps(constants.RootResourceIdLabelName),
 		cleanupConfigMaps(constants.ResourceIdLabelName),
-		cleanupSecrets(constants.RootResourceIdLabelName),
-		cleanupSecrets(constants.ResourceIdLabelName),
 		cleanupPvcs(constants.RootResourceIdLabelName),
 		cleanupPvcs(constants.ResourceIdLabelName),
+	}
+	if !mergeCleanupOptions(opts).SkipSecrets {
+		ops = append(ops, cleanupSecrets(constants.RootResourceIdLabelName), cleanupSecrets(constants.ResourceIdLabelName))
 	}
 	wg.Add(len(ops))
 	for _, op := range ops {
@@ -100,7 +116,7 @@ func Cleanup(ctx context.Context, clientSet kubernetes.Interface, namespace, id 
 	return errors.Join(errs...)
 }
 
-func CleanupGroup(ctx context.Context, clientSet kubernetes.Interface, namespace, id string) error {
+func CleanupGroup(ctx context.Context, clientSet kubernetes.Interface, namespace, id string, opts ...CleanupOptions) error {
 	var errs []error
 	var errsMu sync.Mutex
 	var wg sync.WaitGroup
@@ -108,8 +124,10 @@ func CleanupGroup(ctx context.Context, clientSet kubernetes.Interface, namespace
 		cleanupJobs(constants.GroupIdLabelName),
 		cleanupPods(constants.GroupIdLabelName),
 		cleanupConfigMaps(constants.GroupIdLabelName),
-		cleanupSecrets(constants.GroupIdLabelName),
 		cleanupPvcs(constants.GroupIdLabelName),
+	}
+	if !mergeCleanupOptions(opts).SkipSecrets {
+		ops = append(ops, cleanupSecrets(constants.GroupIdLabelName))
 	}
 	wg.Add(len(ops))
 	for _, op := range ops {

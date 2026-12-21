@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"path"
+	"slices"
 	"strings"
 	"time"
 
@@ -513,7 +514,13 @@ func (p *processor) Bundle(ctx context.Context, workflow *testworkflowsv1.TestWo
 	if err = gate.checkPrivileged(containers); err != nil {
 		return nil, err
 	}
-	if err = isolateKubernetesContainers(containers, kubernetesAccess); err != nil {
+	internalVolumes := map[string]struct{}{}
+	for _, v := range volumes {
+		if !slices.ContainsFunc(podConfig.Volumes, func(u corev1.Volume) bool { return u.Name == v.Name }) {
+			internalVolumes[v.Name] = struct{}{}
+		}
+	}
+	if err = isolateKubernetesContainers(containers, kubernetesAccess, internalVolumes); err != nil {
 		return nil, err
 	}
 
@@ -670,8 +677,16 @@ func (p *processor) Bundle(ctx context.Context, workflow *testworkflowsv1.TestWo
 	podSpec.Spec.InitContainers = containers[:len(containers)-1]
 	podSpec.Spec.Containers = containers[len(containers)-1:]
 
+	if err = gate.checkPodSecurity(&podSpec.Spec); err != nil {
+		return nil, err
+	}
+
 	// Only the toolkit containers that call the Kubernetes API get the service account token
 	gate.applyServiceAccountToken(&podSpec.Spec, kubernetesAccess)
+	mountPullSecrets(&podSpec.Spec, kubernetesAccess, collectPullSecretNames(struct {
+		Pod  *testworkflowsv1.PodConfig
+		Spec testworkflowsv1.TestWorkflowSpec
+	}{&podConfig, workflow.Spec}))
 
 	// Build job spec
 	// TODO: Add ownerReferences in case of parent pod?

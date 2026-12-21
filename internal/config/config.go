@@ -324,15 +324,18 @@ type Config struct {
 	// TestkubeExecutionAllowedServiceAccounts is the same list for the other execution namespaces,
 	// in the form <namespace>=<sa1>|<sa2>,<namespace2>=<sa3>.
 	TestkubeExecutionAllowedServiceAccounts string `envconfig:"TESTKUBE_EXECUTION_ALLOWED_SERVICE_ACCOUNTS" default:""`
-	EnableK8sControllers                    bool   `envconfig:"ENABLE_K8S_CONTROLLERS" default:"false"`
-	DisableOfficialTemplates                bool   `envconfig:"DISABLE_OFFICIAL_TEMPLATES" default:"false"`
-	TerminationLogPath                      string `envconfig:"TERMINATION_LOG_PATH" default:"/dev/termination-log"`
-	TestkubeEmptyDirSizeLimit               string `envconfig:"TESTKUBE_EMPTYDIR_SIZE_LIMIT" default:""`
-	TestkubeDefaultImagePullPolicy          string `envconfig:"TESTKUBE_DEFAULT_IMAGE_PULL_POLICY" default:""`
-	TestkubeDefaultRunnerCPURequest         string `envconfig:"TESTKUBE_DEFAULT_RUNNER_CPU_REQUEST" default:""`
-	TestkubeDefaultRunnerMemRequest         string `envconfig:"TESTKUBE_DEFAULT_RUNNER_MEMORY_REQUEST" default:""`
-	TestkubeDefaultRunnerCPULimit           string `envconfig:"TESTKUBE_DEFAULT_RUNNER_CPU_LIMIT" default:""`
-	TestkubeDefaultRunnerMemLimit           string `envconfig:"TESTKUBE_DEFAULT_RUNNER_MEMORY_LIMIT" default:""`
+	// AgentServiceAccountName is the service account of the agent itself (downward API spec.serviceAccountName).
+	// "*" in an allow list never covers it: a workflow gets it only when an administrator names it.
+	AgentServiceAccountName         string `envconfig:"TESTKUBE_AGENT_SERVICE_ACCOUNT" default:""`
+	EnableK8sControllers            bool   `envconfig:"ENABLE_K8S_CONTROLLERS" default:"false"`
+	DisableOfficialTemplates        bool   `envconfig:"DISABLE_OFFICIAL_TEMPLATES" default:"false"`
+	TerminationLogPath              string `envconfig:"TERMINATION_LOG_PATH" default:"/dev/termination-log"`
+	TestkubeEmptyDirSizeLimit       string `envconfig:"TESTKUBE_EMPTYDIR_SIZE_LIMIT" default:""`
+	TestkubeDefaultImagePullPolicy  string `envconfig:"TESTKUBE_DEFAULT_IMAGE_PULL_POLICY" default:""`
+	TestkubeDefaultRunnerCPURequest string `envconfig:"TESTKUBE_DEFAULT_RUNNER_CPU_REQUEST" default:""`
+	TestkubeDefaultRunnerMemRequest string `envconfig:"TESTKUBE_DEFAULT_RUNNER_MEMORY_REQUEST" default:""`
+	TestkubeDefaultRunnerCPULimit   string `envconfig:"TESTKUBE_DEFAULT_RUNNER_CPU_LIMIT" default:""`
+	TestkubeDefaultRunnerMemLimit   string `envconfig:"TESTKUBE_DEFAULT_RUNNER_MEMORY_LIMIT" default:""`
 
 	ExportArchiveMaxSize                     int           `envconfig:"EXPORT_ARCHIVE_MAX_SIZE" default:"104857600"`
 	FeatureCloudStorage                      bool          `envconfig:"FEATURE_CLOUD_STORAGE" default:"false"`

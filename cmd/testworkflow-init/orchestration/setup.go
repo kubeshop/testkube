@@ -351,6 +351,34 @@ func (c *setup) UseEnv(ctx context.Context, group string) error {
 	return nil
 }
 
+// processorEnvNames are the env that the processor gives to a toolkit step; they stay in its process environment.
+var processorEnvNames = map[string]struct{}{"TK_IP": {}, "TK_REF": {}, "TK_SVC_REF": {}, "TK_TC_SECURITY": {}, "TK_TC_PURE": {}}
+
+// MoveStepEnvToData takes the env of the current step group and of the secrets group out of the process environment,
+// back to the value of the container (or unset), and returns it. Only the env of the processor stays. A toolkit step
+// with the service account token gets the workflow env only as data, so no workflow env (GODEBUG=http2debug=1, a
+// proxy, ...) can change how it uses the token.
+func (c *setup) MoveStepEnvToData() map[string]string {
+	moved := map[string]string{}
+	for _, group := range []string{c.envSelectedGroup, constants.EnvGroupSecrets} {
+		for name := range c.envGroups[group] {
+			if _, ok := processorEnvNames[name]; ok {
+				continue
+			}
+			if _, ok := moved[name]; ok {
+				continue
+			}
+			moved[name] = os.Getenv(name)
+			if base, ok := c.envBase[name]; ok {
+				os.Setenv(name, base)
+			} else {
+				os.Unsetenv(name)
+			}
+		}
+	}
+	return moved
+}
+
 func (c *setup) identityTokenRepository() credentials.IdentityTokenRepository {
 	if c.identityTokens != nil {
 		return c.identityTokens
