@@ -222,3 +222,38 @@ the Job is always built from the same Testkube release as the API.
 {{- end }}
 {{- printf "%s/%s%s%s" $registryName $image.repository $separator $tag -}}
 {{- end }}
+
+{{/*
+MongoDB deprecation notice and the steps that move an installation to PostgreSQL.
+Shared by NOTES.txt and the preflight guard so both give the same instructions.
+The steps keep the API on MongoDB (global.database.type=mongodb) until the
+convert Job has copied the data, then switch it, then remove MongoDB.
+*/}}
+{{- define "testkube.mongodbMigrationSteps" -}}
+MongoDB is no longer supported and will be removed in a future Testkube release.
+Switch this installation to PostgreSQL and move its data with the convert Job:
+
+  1. Deploy PostgreSQL next to MongoDB and copy the data (the API stays on MongoDB):
+       helm upgrade {{ .Release.Name }} kubeshop/testkube -n {{ .Release.Namespace }} -f <your values> \
+         --set global.database.type=mongodb \
+         --set mongodb.enabled=true --set testkube-api.mongodb.enabled=true \
+         --set postgresql.enabled=true --set testkube-api.postgresql.enabled=true \
+         --set convert.enabled=true
+       kubectl wait --for=condition=complete job -n {{ .Release.Namespace }} \
+         -l app.kubernetes.io/name=testkube-convert --timeout=1h
+  2. Point the API at PostgreSQL, when no executions are running:
+       helm upgrade {{ .Release.Name }} kubeshop/testkube -n {{ .Release.Namespace }} -f <your values> \
+         --set global.database.type=postgresql \
+         --set mongodb.enabled=true --set testkube-api.mongodb.enabled=true \
+         --set postgresql.enabled=true --set testkube-api.postgresql.enabled=true \
+         --set convert.enabled=false
+  3. Once Testkube works on PostgreSQL, remove MongoDB:
+       helm upgrade {{ .Release.Name }} kubeshop/testkube -n {{ .Release.Namespace }} -f <your values> \
+         --set global.database.type=postgresql \
+         --set mongodb.enabled=false --set testkube-api.mongodb.enabled=false \
+         --set postgresql.enabled=true --set testkube-api.postgresql.enabled=true
+
+With an external MongoDB or PostgreSQL, set testkube-api.mongodb.dsn or
+testkube-api.postgresql.dsn (or their secretName/secretKey) instead of enabling
+the bundled one; the convert Job reads both from there.
+{{- end }}

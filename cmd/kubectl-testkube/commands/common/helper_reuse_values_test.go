@@ -13,7 +13,7 @@ import (
 
 func upgradeOptions() HelmOptions {
 	// the defaults of `testkube upgrade`
-	return HelmOptions{Name: "testkube", Namespace: "testkube", Chart: "kubeshop/testkube", NoPostgres: true}
+	return HelmOptions{Name: "testkube", Namespace: "testkube", Chart: "kubeshop/testkube", NoMongo: true}
 }
 
 func TestPrepareTestkubeHelmArgs_ReuseValues(t *testing.T) {
@@ -21,8 +21,10 @@ func TestPrepareTestkubeHelmArgs_ReuseValues(t *testing.T) {
 		args := prepareTestkubeHelmArgs(upgradeOptions())
 
 		assert.NotContains(t, args, "--reuse-values")
-		assert.Contains(t, args, "postgresql.enabled=false")
-		assert.Contains(t, args, "mongodb.enabled=true")
+		assert.Contains(t, args, "postgresql.enabled=true")
+		assert.Contains(t, args, "testkube-api.postgresql.enabled=true")
+		assert.Contains(t, args, "mongodb.enabled=false")
+		assert.Contains(t, args, "testkube-api.mongodb.enabled=false")
 		assert.Contains(t, args, "testkube-api.logs.storage=minio")
 	})
 
@@ -46,7 +48,8 @@ func TestPrepareTestkubeHelmArgs_ReuseValues(t *testing.T) {
 
 		assert.Contains(t, args, "--reuse-values")
 		assert.Contains(t, args, "postgresql.enabled=true")
-		assert.NotContains(t, args, "mongodb.enabled=true")
+		assert.Contains(t, args, "testkube-api.postgresql.enabled=true")
+		assert.NotContains(t, args, "mongodb.enabled=false", "the default of --no-mongo would remove the MongoDB of the release")
 	})
 
 	t.Run("keeps the --set options of the user", func(t *testing.T) {

@@ -45,6 +45,9 @@ func CreateControlPlane(ctx context.Context, cfg *config.Config, eventsEmitter *
 	secretClient := secret.NewClientFor(clientset, cfg.TestkubeNamespace)
 
 	var factory repository.RepositoryFactory
+	if usesDeprecatedMongo(cfg) {
+		log.DefaultLogger.Warn(mongoDeprecationWarning)
+	}
 	if cfg.APIMongoDSN != "" {
 		mongoDb := commons.MustGetMongoDatabase(ctx, cfg, secretClient, !cfg.DisableMongoMigrations)
 		factory, err = CreateMongoFactory(ctx, cfg, mongoDb)
@@ -108,6 +111,17 @@ func CreateControlPlane(ctx context.Context, cfg *config.Config, eventsEmitter *
 		ReaperInterval:                   cfg.ExecutionReaperInterval,
 	}, enqueuer, executionController, executionQuerier, eventsEmitter, storageClient, testWorkflowsClient, testWorkflowTemplatesClient,
 		testWorkflowResultsRepository, testWorkflowOutputRepository, repoManager, envID, commands...)
+}
+
+// mongoDeprecationWarning is logged at startup while the API server stores its data in MongoDB.
+const mongoDeprecationWarning = "MongoDB is deprecated and will be removed in a future Testkube release. " +
+	"Switch to PostgreSQL (API_POSTGRES_DSN) and move the data with the convert tool: " +
+	"the testkube Helm chart runs it as the convert Job (convert.enabled=true)."
+
+// usesDeprecatedMongo reports whether the API server stores its data in MongoDB. When both DSNs
+// are set, PostgreSQL wins, so only a MongoDB DSN on its own counts.
+func usesDeprecatedMongo(cfg *config.Config) bool {
+	return cfg.APIMongoDSN != "" && cfg.APIPostgresDSN == ""
 }
 
 type bucketSpec struct {

@@ -98,9 +98,12 @@ databasePreserve:
 
 # MongoDB parameters
 # For more configuration parameters of MongoDB chart please look here: https://github.com/bitnami/charts/tree/master/bitnami/mongodb#parameters
+# MongoDB is no longer supported and will be removed in a future release; PostgreSQL is the default.
+# An existing MongoDB installation keeps it for now with mongodb.enabled=true and
+# testkube-api.mongodb.enabled=true, and moves its data to PostgreSQL with the `convert` Job.
 mongodb:
-  # -- Toggle whether to install MongoDB
-  enabled: true
+  # -- Toggle whether to install MongoDB. Deprecated: MongoDB will be removed in a future release.
+  enabled: false
   # -- MongoDB fullname override
   fullnameOverride: "testkube-mongodb"
   # MongoDB Auth settings
@@ -236,7 +239,7 @@ mongodb:
 # For more configuration parameters of PostgreSQL chart please look here: https://github.com/bitnami/charts/tree/main/bitnami/postgresql#parameters
 postgresql:
   # -- Toggle whether to install PostgreSQL
-  enabled: false
+  enabled: true
   # -- PostgreSQL fullname override
   fullnameOverride: "testkube-postgresql"
   # -- PostgreSQL architecture
@@ -1124,8 +1127,8 @@ testkube-api:
 
   # MongoDB parameters
   mongodb:
-    # -- Enable MongoDB
-    enabled: true
+    # -- Enable MongoDB. Deprecated: MongoDB will be removed in a future release.
+    enabled: false
     # -- MongoDB DSN
     dsn: "mongodb://testkube-mongodb:27017"
     # secretName: testkube-secrets
@@ -1159,7 +1162,8 @@ testkube-api:
     # sslCertSecretSecretKey: sslCertSecretSecretKey
 
   postgresql:
-    enabled: false
+    # -- Enable PostgreSQL
+    enabled: true
     # -- PostgreSQL DSN
     dsn: "postgres://testkube:postgres5432@testkube-postgresql:5432/backend?sslmode=disable"
     # -- Secret name with PostgreSQL DSN

@@ -11,13 +11,13 @@ import (
 
 func TestUpgradeCmd_ChangedFlags(t *testing.T) {
 	cmd := NewUpgradeCmd()
-	require.NoError(t, cmd.ParseFlags([]string{"--reuse-values", "--no-postgres=false"}))
+	require.NoError(t, cmd.ParseFlags([]string{"--reuse-values", "--no-mongo=false"}))
 
 	changed := changedFlags(cmd)
 
 	assert.True(t, changed["reuse-values"])
-	assert.True(t, changed["no-postgres"])
-	assert.False(t, changed["no-mongo"], "a flag left at its default must not override a reused value")
+	assert.True(t, changed["no-mongo"])
+	assert.False(t, changed["no-postgres"], "a flag left at its default must not override a reused value")
 }
 
 // A misspelled name would never count as passed, and its setting would never be sent.

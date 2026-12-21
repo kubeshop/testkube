@@ -45,7 +45,7 @@ Verification has two loops: the local commands below before every commit, and th
 ### Deprecated components — DO NOT reference
 
 - **testkube-operator** (`k8s/helm/testkube-operator/`, `testkube-operator` Helm values): The Kubernetes operator is deprecated and disabled by default. Do not suggest enabling it, reference it in documentation, or add new code that depends on it. The Helm chart still carries it as a dependency for backwards compatibility only.
-- **MongoDB storage** (`pkg/repository/*/mongo/`, `pkg/dbmigrator`, the `mongodb` Helm values): PostgreSQL is the primary database and MongoDB is deprecated. Build new storage features against PostgreSQL, and do not recommend MongoDB for a new installation. The MongoDB code and its tests stay until it is removed, so keep them passing, and the Helm chart still enables MongoDB by default for existing installations.
+- **MongoDB storage** (`pkg/repository/*/mongo/`, `pkg/dbmigrator`, the `mongodb` Helm values): PostgreSQL is the primary database and MongoDB is deprecated. Build new storage features against PostgreSQL, and do not recommend MongoDB for a new installation. The MongoDB code and its tests stay until it is removed, so keep them passing. The Helm chart and the CLI default to PostgreSQL; an existing MongoDB installation keeps MongoDB on upgrade and is warned to migrate (`k8s/helm/testkube/templates/database-preflight.yaml`, `NOTES.txt`).
 
 ## 3. Reproducing a bug
 

@@ -40,8 +40,12 @@ Priority:
   2. Persisted marker ConfigMap written by a previous release (see marker template).
   3. Live detection: bundled engine workloads by fixed name, then the API server
      Deployment's DSN env vars (mirrors the Go server selection: postgres wins).
-  4. Fallback to the enabled flags (postgres wins if both) — this reproduces the
-     historical behaviour and covers fresh installs and lookup-empty renders.
+  4. Fallback to the enabled flags — this covers fresh installs and lookup-empty
+     renders. MongoDB when mongodb.enabled is set, even next to PostgreSQL: with
+     PostgreSQL now enabled by default, a values file that keeps MongoDB enabled
+     belongs to an existing MongoDB installation, and picking PostgreSQL would move
+     it onto an empty database. PostgreSQL otherwise, so a fresh install never lands
+     on the deprecated MongoDB. A migration states its choice in global.database.type.
 
 Usage: {{ include "testkube.effectiveDatabase" . | trim }}
 */}}
@@ -93,16 +97,13 @@ Usage: {{ include "testkube.effectiveDatabase" . | trim }}
 {{- end -}}
 {{- end -}}
 {{- end -}}
-{{/* 4. fallback to enabled flags (postgres wins), defaulting to mongodb */}}
+{{/* 4. fallback to enabled flags (mongodb when enabled), defaulting to postgresql */}}
 {{- if not $result -}}
-{{- $pg := .Values.postgresql | default dict -}}
 {{- $mongo := .Values.mongodb | default dict -}}
-{{- if $pg.enabled -}}
-{{- $result = "postgresql" -}}
-{{- else if $mongo.enabled -}}
+{{- if $mongo.enabled -}}
 {{- $result = "mongodb" -}}
 {{- else -}}
-{{- $result = "mongodb" -}}
+{{- $result = "postgresql" -}}
 {{- end -}}
 {{- end -}}
 {{- $result -}}

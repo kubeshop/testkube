@@ -148,3 +148,23 @@ func TestEnsureBucketsWithRetry_ContextCancelled(t *testing.T) {
 
 	ensureBucketsWithRetry(ctx, mockClient, []bucketSpec{{name: "my-bucket", label: "storage"}})
 }
+
+func TestUsesDeprecatedMongo(t *testing.T) {
+	tests := []struct {
+		name     string
+		mongo    string
+		postgres string
+		want     bool
+	}{
+		{name: "MongoDB only", mongo: "mongodb://testkube-mongodb:27017", want: true},
+		{name: "PostgreSQL only", postgres: "postgres://testkube-postgresql:5432/backend", want: false},
+		{name: "both, PostgreSQL wins", mongo: "mongodb://testkube-mongodb:27017", postgres: "postgres://testkube-postgresql:5432/backend", want: false},
+		{name: "neither", want: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := &config.Config{APIMongoDSN: tt.mongo, APIPostgresDSN: tt.postgres}
+			assert.Equal(t, tt.want, usesDeprecatedMongo(cfg))
+		})
+	}
+}

@@ -590,8 +590,12 @@ func prepareCommonHelmArgs(options HelmOptions) ([]string, map[string]string) {
 		{"multi-namespace", "testkube-api.multinamespace.enabled", fmt.Sprintf("%t", options.MultiNamespace)},
 		{"no-minio", "testkube-api.minio.enabled", fmt.Sprintf("%t", !options.NoMinio)},
 		{"no-crds", "testkube-operator.installCRD", fmt.Sprintf("%t", !options.NoCRDs)},
+		// the API subchart picks its database from its own flags, so each bundled database is
+		// sent with the matching testkube-api setting
 		{"no-mongo", "mongodb.enabled", fmt.Sprintf("%t", !options.NoMongo)},
+		{"no-mongo", "testkube-api.mongodb.enabled", fmt.Sprintf("%t", !options.NoMongo)},
 		{"no-postgres", "postgresql.enabled", fmt.Sprintf("%t", !options.NoPostgres)},
+		{"no-postgres", "testkube-api.postgresql.enabled", fmt.Sprintf("%t", !options.NoPostgres)},
 	}
 	for _, s := range flagSettings {
 		if options.sendsFlag(s.flag) {
@@ -632,8 +636,8 @@ func PopulateHelmFlags(cmd *cobra.Command, options *HelmOptions) {
 	cmd.Flags().StringVar(&options.Values, "values", "", "path to Helm values file")
 
 	cmd.Flags().BoolVar(&options.NoMinio, "no-minio", false, "don't install MinIO")
-	cmd.Flags().BoolVar(&options.NoMongo, "no-mongo", false, "don't install MongoDB")
-	cmd.Flags().BoolVar(&options.NoPostgres, "no-postgres", true, "don't install PostgreSQL")
+	cmd.Flags().BoolVar(&options.NoMongo, "no-mongo", true, "don't install MongoDB (deprecated: MongoDB will be removed in a future release, use PostgreSQL)")
+	cmd.Flags().BoolVar(&options.NoPostgres, "no-postgres", false, "don't install PostgreSQL")
 	cmd.Flags().BoolVar(&options.NoConfirm, "no-confirm", false, "don't ask for confirmation - unatended installation mode")
 	cmd.Flags().BoolVar(&options.DryRun, "dry-run", false, "dry run mode - only print commands that would be executed")
 	cmd.Flags().BoolVar(&options.EmbeddedNATS, "embedded-nats", false, "embedded NATS server in agent")
@@ -1574,6 +1578,8 @@ func prepareTestkubeUpgradeDockerArgs(options HelmOptions, dockerContainerName, 
 		"testkube-api.minio.enabled=false",
 		"--set",
 		"mongodb.enabled=false",
+		"--set",
+		"postgresql.enabled=false",
 		"--set",
 		"testkube-api.cloud.key=" + options.Master.AgentToken,
 		"--set",

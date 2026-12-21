@@ -4,13 +4,17 @@ Fail-fast guards against database subchart / sentinel mismatches.
 
 Guard 1 — silent MongoDB removal:
   Fires when an existing MongoDB installation is detected but the merged values
-  would install/point at PostgreSQL (mongodb.enabled=false) WITHOUT the operator
-  explicitly opting in via global.database.type=postgresql. This converts a silent
-  switch + bundled-MongoDB removal into a loud, actionable stop.
+  disable the bundled MongoDB (mongodb.enabled=false, the chart default since
+  PostgreSQL became the default) and the operator has made no explicit choice in
+  global.database.type. This converts a silent removal of the bundled MongoDB into
+  a loud, actionable stop that also tells the operator MongoDB is deprecated and
+  how to migrate.
 
-  Dormant while MongoDB remains the chart default (mongodb.enabled=true); it activates
-  automatically once a future release flips the default. `lookup` is empty under
-  helm template / Argo CD, so those paths are guarded by the sentinel instead.
+  An explicit global.database.type passes the guard: "postgresql" is a deliberate
+  migration, "mongodb" keeps an external MongoDB (mongodb.enabled=false with
+  testkube-api.mongodb.dsn) until it is migrated. `lookup` is empty under
+  helm template / Argo CD, so those paths rely on the sentinel instead: without it
+  they render the new PostgreSQL default.
 
 Guard 2 — PostgreSQL sentinel with no PostgreSQL subchart enabled:
   Fires when global.database.type=postgresql is explicitly set but neither the
@@ -29,8 +33,8 @@ match your chosen engine together with global.database.type.
 */}}
 {{- $db := include "testkube.effectiveDatabase" . | trim -}}
 {{- $optIn := (($.Values.global | default dict).database | default dict).type | default "" -}}
-{{- if and (eq $db "mongodb") (not .Values.mongodb.enabled) (ne $optIn "postgresql") -}}
-{{- fail (printf "\n\nTestkube database preservation guard:\n\nAn EXISTING MongoDB-backed installation was detected, but mongodb.enabled=false in the\nmerged values. Upgrading now would uninstall the bundled MongoDB and switch the API to\nPostgreSQL — risking data loss and a silent database change.\n\n  * To keep MongoDB: set mongodb.enabled=true (and testkube-api.mongodb.enabled=true),\n    with postgresql.enabled=false.\n  * To intentionally migrate to PostgreSQL: set global.database.type=postgresql and\n    follow the migration guide.\n  * To bypass this guard (NOT recommended): set databasePreserve.failOnMismatch=false.\n") -}}
+{{- if and (eq $db "mongodb") (not .Values.mongodb.enabled) (eq $optIn "") -}}
+{{- fail (printf "\n\nTestkube database preservation guard:\n\nThis installation uses MongoDB, but mongodb.enabled=false in the merged values\n(PostgreSQL is now the chart default). Upgrading now would uninstall the bundled\nMongoDB and risk losing its data.\n\nTo upgrade and keep MongoDB for now, add:\n  --set global.database.type=mongodb\n  --set mongodb.enabled=true --set testkube-api.mongodb.enabled=true\n  --set postgresql.enabled=false --set testkube-api.postgresql.enabled=false\n(with an external MongoDB, global.database.type=mongodb and the postgresql flags).\n\n%s\n\nTo bypass this guard (NOT recommended): set databasePreserve.failOnMismatch=false.\n" (include "testkube.mongodbMigrationSteps" .)) -}}
 {{- end -}}
 {{- $pg := .Values.postgresql | default dict -}}
 {{- $pgOp := index .Values "postgresqlOperatorCluster" | default dict -}}
