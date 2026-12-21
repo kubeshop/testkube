@@ -163,7 +163,9 @@ func TestUsesDeprecatedMongo(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			cfg := &config.Config{APIMongoDSN: tt.mongo, APIPostgresDSN: tt.postgres}
+			cfg := &config.Config{}
+			cfg.APIMongoDSN = tt.mongo
+			cfg.APIPostgresDSN = tt.postgres
 			assert.Equal(t, tt.want, usesDeprecatedMongo(cfg))
 		})
 	}
