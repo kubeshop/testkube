@@ -624,8 +624,12 @@ var stdFunctions = map[string]StdFunction{
 			if err != nil {
 				return nil, fmt.Errorf(`"jq" error: could not marshal the value: %v: %v`, value[0].Value(), err)
 			}
+			// Decode numbers as json.Number, which gojq reads exactly. Decoding them into
+			// float64 rounded every integer above 2^53, like IDs and timestamps in nanoseconds.
 			var v interface{}
-			_ = json.Unmarshal(bytes, &v)
+			decoder := json.NewDecoder(strings.NewReader(string(bytes)))
+			decoder.UseNumber()
+			_ = decoder.Decode(&v)
 
 			// Run query against the value
 			ctx, ctxCancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -639,6 +643,11 @@ var stdFunctions = map[string]StdFunction{
 				}
 				if err, ok := v.(error); ok {
 					return nil, errors.Wrapf(err, `"jq" error: executing: %s`, queryStr)
+				}
+				// The values the query passes through are still json.Number.
+				v, err := decodeJSONNumbers(v)
+				if err != nil {
+					return nil, errors.Wrapf(err, `"jq" error: reading the result: %s`, queryStr)
 				}
 				result = append(result, v)
 			}

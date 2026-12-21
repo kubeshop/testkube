@@ -530,6 +530,9 @@ a:
 	assert.Equal(t, `[5]`, MustCompile(`jq([1,2,3,4,5], ". | max")`).String())
 	assert.Equal(t, `[{"b":{"v":2}}]`, MustCompile(`jq([{"a":{"v": 1}},{"b":{"v": 2}}], ". | max_by(.v)")`).String())
 	assert.Equal(t, `[[3,4,5]]`, MustCompile(`jq([1,2,3,4,5], "map(select(. > 2))")`).String())
+	// Integers above 2^53 keep every digit instead of rounding through a float.
+	assert.Equal(t, `[9007199254740993]`, MustCompile(`jq(json("{\"id\": 9007199254740993}"), ".id")`).String())
+	assert.Equal(t, `[[9007199254740993,1.5]]`, MustCompile(`jq([9007199254740993, 1.5], ".")`).String())
 	// A failing query names itself in the error instead of a literal "%v".
 	_, err := Compile(`jq([1], "error(\"boom\")")`)
 	assert.EqualError(t, err, `error while calling jq([1],"error(\"boom\")"): "jq" error: executing: error("boom"): error: boom`)
