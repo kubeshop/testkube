@@ -46,6 +46,115 @@ spec:
                   description: steps to run at the end of the workflow
                   items:
                     properties:
+                      agent:
+                        description: run an AI Agent of the environment
+                        properties:
+                          autoApprove:
+                            description: |-
+                              exact names of the tools that run with no approval in this step only, with no wildcard;
+                              a Testkube tool that changes or runs a workflow is refused. Without the list, a tool that
+                              needs approval fails the step
+                            items:
+                              type: string
+                            type: array
+                          model:
+                            description: model for the turn; when empty, the AI Agent uses its default model
+                            type: string
+                          name:
+                            description: |-
+                              name of the AI Agent: a literal name or one config value of the workflow. The processor
+                              refuses other expressions, because the Control Plane checks the name in the stored workflow.
+                            minLength: 1
+                            type: string
+                          outputs:
+                            additionalProperties:
+                              properties:
+                                default:
+                                  description: default value - if not provided, the parameter is required
+                                  anyOf:
+                                    - type: integer
+                                    - type: string
+                                  x-kubernetes-int-or-string: true
+                                description:
+                                  description: parameter description
+                                  type: string
+                                enum:
+                                  description: the list of allowed values, when limited
+                                  items:
+                                    type: string
+                                  type: array
+                                example:
+                                  description: exemplary value
+                                  anyOf:
+                                    - type: integer
+                                    - type: string
+                                  x-kubernetes-int-or-string: true
+                                exclusiveMaximum:
+                                  description: maximum value for the number (exclusive)
+                                  format: int64
+                                  type: integer
+                                exclusiveMinimum:
+                                  description: minimum value for the number (exclusive)
+                                  format: int64
+                                  type: integer
+                                format:
+                                  description: predefined format for the string
+                                  type: string
+                                maxLength:
+                                  description: maximum length for the string
+                                  format: int64
+                                  type: integer
+                                maximum:
+                                  description: maximum value for the number (inclusive)
+                                  format: int64
+                                  type: integer
+                                minLength:
+                                  description: minimum length for the string
+                                  format: int64
+                                  type: integer
+                                minimum:
+                                  description: minimum value for the number (inclusive)
+                                  format: int64
+                                  type: integer
+                                multipleOf:
+                                  description: the number needs to be multiple of this value
+                                  format: int64
+                                  type: integer
+                                pattern:
+                                  description: regular expression to match
+                                  type: string
+                                sensitive:
+                                  description: whether this value should be stored in the secret
+                                  type: boolean
+                                type:
+                                  default: string
+                                  description: type of the parameter
+                                  enum:
+                                    - string
+                                    - integer
+                                    - number
+                                    - boolean
+                                  type: string
+                              type: object
+                            description: |-
+                              values that the AI Agent must give with its answer, at most 32; the step checks each value
+                              against its schema and publishes it as a step output. The default of a value also applies
+                              when the turn fails, so it must be a value that is safe for a later step to act on.
+                              The AI Agent chooses each value, and it can read text from an attacker, for example in a
+                              log. A string with no enum is untrusted text: anchor its pattern with ^ and $, and give it
+                              to a shell through an environment variable or shellquote(), never in the command line
+                            type: object
+                          prompt:
+                            description: message for the AI Agent
+                            type: string
+                          thinking:
+                            description: |-
+                              reasoning effort for the turn: none, minimal, low, medium, high, xhigh or max;
+                              when empty, the AI Agent uses its default effort
+                            type: string
+                        required:
+                          - name
+                        type: object
                       artifacts:
                         description: scrape artifacts from the volumes
                         properties:
@@ -67,6 +176,49 @@ spec:
                           workingDir:
                             description: working directory to override, so it will be used as a base dir
                             type: string
+                        type: object
+                      cache:
+                        description: dependency cache to restore before and save after this step's operations
+                        properties:
+                          key:
+                            description: |-
+                              key to store the entry under, usually derived from a lockfile,
+                              e.g. 'npm-{{ hash_files("package-lock.json") }}'
+                            maxLength: 512
+                            minLength: 1
+                            type: string
+                          mount:
+                            description: |-
+                              should a volume be mounted at every cached path that is not part of one already
+                              (true if not specified); a path outside any volume would otherwise be restored
+                              into a container's own filesystem, where the step that needs it cannot see it
+                            type: boolean
+                          paths:
+                            description: paths to store in the cache, relative to the working directory
+                            items:
+                              type: string
+                            minItems: 1
+                            type: array
+                          restoreKeys:
+                            description: |-
+                              key prefixes to fall back to when there is no entry for the exact key,
+                              tried in order, where the most recently saved match wins
+                            items:
+                              type: string
+                            maxItems: 10
+                            type: array
+                          scope:
+                            description: how widely the entry is shared (defaults to workflow)
+                            enum:
+                              - workflow
+                              - environment
+                            type: string
+                          workingDir:
+                            description: working directory to override, so it will be used as a base dir
+                            type: string
+                        required:
+                          - key
+                          - paths
                         type: object
                       condition:
                         description: |-
@@ -428,6 +580,7 @@ spec:
                                   - basic
                                   - header
                                   - github
+                                  - gitlab
                                 type: string
                               cone:
                                 description: enable cone mode for sparse checkout with paths
@@ -735,10 +888,10 @@ spec:
                             items:
                               properties:
                                 count:
+                                  description: static number of sharded instances to spawn
                                   anyOf:
                                     - type: integer
                                     - type: string
-                                  description: static number of sharded instances to spawn
                                   x-kubernetes-int-or-string: true
                                 description:
                                   description: test execution description to display
@@ -1030,10 +1183,10 @@ spec:
                                   type: object
                                   x-kubernetes-preserve-unknown-fields: true
                                 maxCount:
+                                  description: dynamic number of sharded instances to spawn - it will be lowered if there is not enough sharded values
                                   anyOf:
                                     - type: integer
                                     - type: string
-                                  description: dynamic number of sharded instances to spawn - it will be lowered if there is not enough sharded values
                                   x-kubernetes-int-or-string: true
                                 name:
                                   description: test name to run
@@ -1057,6 +1210,12 @@ spec:
                                 as:
                                   description: name to reference this execution by in the execution() expression, defaults to the workflow name
                                   type: string
+                                baseExecutionId:
+                                  description: |-
+                                    id of the execution to record this one as a rerun of, so that it resolves
+                                    execution("rerun"). Runs the current definition, not the base's snapshot.
+                                    The base must be one the scheduling execution may itself read.
+                                  type: string
                                 config:
                                   additionalProperties:
                                     anyOf:
@@ -1066,10 +1225,10 @@ spec:
                                   description: configuration to pass for the workflow
                                   type: object
                                 count:
+                                  description: static number of sharded instances to spawn
                                   anyOf:
                                     - type: integer
                                     - type: string
-                                  description: static number of sharded instances to spawn
                                   x-kubernetes-int-or-string: true
                                 description:
                                   description: test workflow execution description to display
@@ -1104,10 +1263,10 @@ spec:
                                   type: object
                                   x-kubernetes-preserve-unknown-fields: true
                                 maxCount:
+                                  description: dynamic number of sharded instances to spawn - it will be lowered if there is not enough sharded values
                                   anyOf:
                                     - type: integer
                                     - type: string
-                                  description: dynamic number of sharded instances to spawn - it will be lowered if there is not enough sharded values
                                   x-kubernetes-int-or-string: true
                                 name:
                                   description: workflow name to run
@@ -1195,6 +1354,115 @@ spec:
                       parallel:
                         description: instructions for parallel execution
                         properties:
+                          agent:
+                            description: run an AI Agent of the environment
+                            properties:
+                              autoApprove:
+                                description: |-
+                                  exact names of the tools that run with no approval in this step only, with no wildcard;
+                                  a Testkube tool that changes or runs a workflow is refused. Without the list, a tool that
+                                  needs approval fails the step
+                                items:
+                                  type: string
+                                type: array
+                              model:
+                                description: model for the turn; when empty, the AI Agent uses its default model
+                                type: string
+                              name:
+                                description: |-
+                                  name of the AI Agent: a literal name or one config value of the workflow. The processor
+                                  refuses other expressions, because the Control Plane checks the name in the stored workflow.
+                                minLength: 1
+                                type: string
+                              outputs:
+                                additionalProperties:
+                                  properties:
+                                    default:
+                                      description: default value - if not provided, the parameter is required
+                                      anyOf:
+                                        - type: integer
+                                        - type: string
+                                      x-kubernetes-int-or-string: true
+                                    description:
+                                      description: parameter description
+                                      type: string
+                                    enum:
+                                      description: the list of allowed values, when limited
+                                      items:
+                                        type: string
+                                      type: array
+                                    example:
+                                      description: exemplary value
+                                      anyOf:
+                                        - type: integer
+                                        - type: string
+                                      x-kubernetes-int-or-string: true
+                                    exclusiveMaximum:
+                                      description: maximum value for the number (exclusive)
+                                      format: int64
+                                      type: integer
+                                    exclusiveMinimum:
+                                      description: minimum value for the number (exclusive)
+                                      format: int64
+                                      type: integer
+                                    format:
+                                      description: predefined format for the string
+                                      type: string
+                                    maxLength:
+                                      description: maximum length for the string
+                                      format: int64
+                                      type: integer
+                                    maximum:
+                                      description: maximum value for the number (inclusive)
+                                      format: int64
+                                      type: integer
+                                    minLength:
+                                      description: minimum length for the string
+                                      format: int64
+                                      type: integer
+                                    minimum:
+                                      description: minimum value for the number (inclusive)
+                                      format: int64
+                                      type: integer
+                                    multipleOf:
+                                      description: the number needs to be multiple of this value
+                                      format: int64
+                                      type: integer
+                                    pattern:
+                                      description: regular expression to match
+                                      type: string
+                                    sensitive:
+                                      description: whether this value should be stored in the secret
+                                      type: boolean
+                                    type:
+                                      default: string
+                                      description: type of the parameter
+                                      enum:
+                                        - string
+                                        - integer
+                                        - number
+                                        - boolean
+                                      type: string
+                                  type: object
+                                description: |-
+                                  values that the AI Agent must give with its answer, at most 32; the step checks each value
+                                  against its schema and publishes it as a step output. The default of a value also applies
+                                  when the turn fails, so it must be a value that is safe for a later step to act on.
+                                  The AI Agent chooses each value, and it can read text from an attacker, for example in a
+                                  log. A string with no enum is untrusted text: anchor its pattern with ^ and $, and give it
+                                  to a shell through an environment variable or shellquote(), never in the command line
+                                type: object
+                              prompt:
+                                description: message for the AI Agent
+                                type: string
+                              thinking:
+                                description: |-
+                                  reasoning effort for the turn: none, minimal, low, medium, high, xhigh or max;
+                                  when empty, the AI Agent uses its default effort
+                                type: string
+                            required:
+                              - name
+                            type: object
                           artifacts:
                             description: scrape artifacts from the volumes
                             properties:
@@ -1217,11 +1485,54 @@ spec:
                                 description: working directory to override, so it will be used as a base dir
                                 type: string
                             type: object
+                          cache:
+                            description: dependency cache to restore before and save after this step's operations
+                            properties:
+                              key:
+                                description: |-
+                                  key to store the entry under, usually derived from a lockfile,
+                                  e.g. 'npm-{{ hash_files("package-lock.json") }}'
+                                maxLength: 512
+                                minLength: 1
+                                type: string
+                              mount:
+                                description: |-
+                                  should a volume be mounted at every cached path that is not part of one already
+                                  (true if not specified); a path outside any volume would otherwise be restored
+                                  into a container's own filesystem, where the step that needs it cannot see it
+                                type: boolean
+                              paths:
+                                description: paths to store in the cache, relative to the working directory
+                                items:
+                                  type: string
+                                minItems: 1
+                                type: array
+                              restoreKeys:
+                                description: |-
+                                  key prefixes to fall back to when there is no entry for the exact key,
+                                  tried in order, where the most recently saved match wins
+                                items:
+                                  type: string
+                                maxItems: 10
+                                type: array
+                              scope:
+                                description: how widely the entry is shared (defaults to workflow)
+                                enum:
+                                  - workflow
+                                  - environment
+                                type: string
+                              workingDir:
+                                description: working directory to override, so it will be used as a base dir
+                                type: string
+                            required:
+                              - key
+                              - paths
+                            type: object
                           count:
+                            description: static number of sharded instances to spawn
                             anyOf:
                               - type: integer
                               - type: string
-                            description: static number of sharded instances to spawn
                             x-kubernetes-int-or-string: true
                           delay:
                             description: delay before the step
@@ -1245,10 +1556,10 @@ spec:
                                 items:
                                   properties:
                                     count:
+                                      description: static number of sharded instances to spawn
                                       anyOf:
                                         - type: integer
                                         - type: string
-                                      description: static number of sharded instances to spawn
                                       x-kubernetes-int-or-string: true
                                     description:
                                       description: test execution description to display
@@ -1540,10 +1851,10 @@ spec:
                                       type: object
                                       x-kubernetes-preserve-unknown-fields: true
                                     maxCount:
+                                      description: dynamic number of sharded instances to spawn - it will be lowered if there is not enough sharded values
                                       anyOf:
                                         - type: integer
                                         - type: string
-                                      description: dynamic number of sharded instances to spawn - it will be lowered if there is not enough sharded values
                                       x-kubernetes-int-or-string: true
                                     name:
                                       description: test name to run
@@ -1567,6 +1878,12 @@ spec:
                                     as:
                                       description: name to reference this execution by in the execution() expression, defaults to the workflow name
                                       type: string
+                                    baseExecutionId:
+                                      description: |-
+                                        id of the execution to record this one as a rerun of, so that it resolves
+                                        execution("rerun"). Runs the current definition, not the base's snapshot.
+                                        The base must be one the scheduling execution may itself read.
+                                      type: string
                                     config:
                                       additionalProperties:
                                         anyOf:
@@ -1576,10 +1893,10 @@ spec:
                                       description: configuration to pass for the workflow
                                       type: object
                                     count:
+                                      description: static number of sharded instances to spawn
                                       anyOf:
                                         - type: integer
                                         - type: string
-                                      description: static number of sharded instances to spawn
                                       x-kubernetes-int-or-string: true
                                     description:
                                       description: test workflow execution description to display
@@ -1614,10 +1931,10 @@ spec:
                                       type: object
                                       x-kubernetes-preserve-unknown-fields: true
                                     maxCount:
+                                      description: dynamic number of sharded instances to spawn - it will be lowered if there is not enough sharded values
                                       anyOf:
                                         - type: integer
                                         - type: string
-                                      description: dynamic number of sharded instances to spawn - it will be lowered if there is not enough sharded values
                                       x-kubernetes-int-or-string: true
                                     name:
                                       description: workflow name to run
@@ -1706,10 +2023,10 @@ spec:
                             type: object
                             x-kubernetes-preserve-unknown-fields: true
                           maxCount:
+                            description: dynamic number of sharded instances to spawn - it will be lowered if there is not enough sharded values
                             anyOf:
                               - type: integer
                               - type: string
-                            description: dynamic number of sharded instances to spawn - it will be lowered if there is not enough sharded values
                             x-kubernetes-int-or-string: true
                           negative:
                             description: is the step expected to fail
@@ -1719,8 +2036,10 @@ spec:
                             type: boolean
                           parallelism:
                             description: how many resources could be scheduled in parallel
-                            format: int32
-                            type: integer
+                            anyOf:
+                              - type: integer
+                              - type: string
+                            x-kubernetes-int-or-string: true
                           paused:
                             description: pause the step initially
                             type: boolean
@@ -2403,6 +2722,7 @@ spec:
                                         - basic
                                         - header
                                         - github
+                                        - gitlab
                                       type: string
                                     cone:
                                       description: enable cone mode for sparse checkout with paths
@@ -2692,10 +3012,10 @@ spec:
                                   type: array
                               type: object
                             count:
+                              description: static number of sharded instances to spawn
                               anyOf:
                                 - type: integer
                                 - type: string
-                              description: static number of sharded instances to spawn
                               x-kubernetes-int-or-string: true
                             description:
                               description: service description to display
@@ -2824,10 +3144,10 @@ spec:
                               type: object
                               x-kubernetes-preserve-unknown-fields: true
                             maxCount:
+                              description: dynamic number of sharded instances to spawn - it will be lowered if there is not enough sharded values
                               anyOf:
                                 - type: integer
                                 - type: string
-                              description: dynamic number of sharded instances to spawn - it will be lowered if there is not enough sharded values
                               x-kubernetes-int-or-string: true
                             pod:
                               description: configuration for the scheduled pod
@@ -2885,8 +3205,17 @@ spec:
                                       - ip
                                     type: object
                                   type: array
+                                hostIPC:
+                                  description: Use the host's IPC namespace. Like hostPID, it is only allowed when low security fields are enabled.
+                                  type: boolean
+                                hostNetwork:
+                                  description: Use the host's network namespace. Like hostPID, it is only allowed when low security fields are enabled.
+                                  type: boolean
                                 hostPID:
                                   description: Whether to allow a pod to have access to the host process ID namespace
+                                  type: boolean
+                                hostUsers:
+                                  description: Use the host's user namespace. Set to false to run the pod in its own user namespace.
                                   type: boolean
                                 hostname:
                                   description: Specifies the hostname of the Pod
@@ -2936,6 +3265,34 @@ spec:
                                       - name
                                     type: object
                                   type: array
+                                resources:
+                                  description: |-
+                                    Pod-level resource requests and limits, shared by all containers in the pod,
+                                    including the ones Testkube adds. Requires Kubernetes 1.34+ (PodLevelResources).
+                                  properties:
+                                    limits:
+                                      additionalProperties:
+                                        anyOf:
+                                          - type: integer
+                                          - type: string
+                                        x-kubernetes-int-or-string: true
+                                      description: resource limits for the container
+                                      type: object
+                                    requests:
+                                      additionalProperties:
+                                        anyOf:
+                                          - type: integer
+                                          - type: string
+                                        x-kubernetes-int-or-string: true
+                                      description: resource requests for the container
+                                      type: object
+                                  type: object
+                                runtimeClassName:
+                                  description: RuntimeClassName refers to a RuntimeClass object to run the pod with, for example a sandboxed runtime.
+                                  type: string
+                                schedulerName:
+                                  description: If specified, the pod will be dispatched by the specified scheduler.
+                                  type: string
                                 schedulingGates:
                                   items:
                                     properties:
@@ -3031,6 +3388,9 @@ spec:
                                 serviceAccountName:
                                   description: default service account name for the scheduled pod
                                   type: string
+                                setHostnameAsFQDN:
+                                  description: If true, the pod's hostname is set to its fully qualified domain name, built from hostname and subdomain.
+                                  type: boolean
                                 subdomain:
                                   description: If specified, the fully qualified Pod hostname will be "<hostname>.<subdomain>.<pod namespace>.svc.<cluster domain>".
                                   type: string
@@ -3411,10 +3771,10 @@ spec:
                   additionalProperties:
                     properties:
                       default:
+                        description: default value - if not provided, the parameter is required
                         anyOf:
                           - type: integer
                           - type: string
-                        description: default value - if not provided, the parameter is required
                         x-kubernetes-int-or-string: true
                       description:
                         description: parameter description
@@ -3425,10 +3785,10 @@ spec:
                           type: string
                         type: array
                       example:
+                        description: exemplary value
                         anyOf:
                           - type: integer
                           - type: string
-                        description: exemplary value
                         x-kubernetes-int-or-string: true
                       exclusiveMaximum:
                         description: maximum value for the number (exclusive)
@@ -3834,6 +4194,7 @@ spec:
                             - basic
                             - header
                             - github
+                            - gitlab
                           type: string
                         cone:
                           description: enable cone mode for sparse checkout with paths
@@ -4186,6 +4547,30 @@ spec:
                 execution:
                   description: values to be used for test workflow execution
                   properties:
+                    retry:
+                      description: |-
+                        Retry reruns the whole workflow when the execution ends for a cause the policy lists.
+                        It is not the step-level retry: that one reruns a step inside the same pod.
+                      properties:
+                        count:
+                          description: how many automatic retries follow a run that a person started or a schedule triggered; a manual rerun starts a new budget
+                          format: int32
+                          maximum: 10
+                          minimum: 1
+                          type: integer
+                        "on":
+                          description: 'the causes that are retried (defaults to: infrastructure)'
+                          items:
+                            description: ExecutionRetryCause is a class of failure that an execution retry may answer.
+                            enum:
+                              - infrastructure
+                              - timeout
+                              - oom
+                            type: string
+                          type: array
+                      required:
+                        - count
+                      type: object
                     silent:
                       description: When true, SilentMode is activated for all executions (Webhooks, Insights, Health, Metrics, Cdevents all set to true).
                       type: boolean
@@ -4305,8 +4690,17 @@ spec:
                           - ip
                         type: object
                       type: array
+                    hostIPC:
+                      description: Use the host's IPC namespace. Like hostPID, it is only allowed when low security fields are enabled.
+                      type: boolean
+                    hostNetwork:
+                      description: Use the host's network namespace. Like hostPID, it is only allowed when low security fields are enabled.
+                      type: boolean
                     hostPID:
                       description: Whether to allow a pod to have access to the host process ID namespace
+                      type: boolean
+                    hostUsers:
+                      description: Use the host's user namespace. Set to false to run the pod in its own user namespace.
                       type: boolean
                     hostname:
                       description: Specifies the hostname of the Pod
@@ -4356,6 +4750,34 @@ spec:
                           - name
                         type: object
                       type: array
+                    resources:
+                      description: |-
+                        Pod-level resource requests and limits, shared by all containers in the pod,
+                        including the ones Testkube adds. Requires Kubernetes 1.34+ (PodLevelResources).
+                      properties:
+                        limits:
+                          additionalProperties:
+                            anyOf:
+                              - type: integer
+                              - type: string
+                            x-kubernetes-int-or-string: true
+                          description: resource limits for the container
+                          type: object
+                        requests:
+                          additionalProperties:
+                            anyOf:
+                              - type: integer
+                              - type: string
+                            x-kubernetes-int-or-string: true
+                          description: resource requests for the container
+                          type: object
+                      type: object
+                    runtimeClassName:
+                      description: RuntimeClassName refers to a RuntimeClass object to run the pod with, for example a sandboxed runtime.
+                      type: string
+                    schedulerName:
+                      description: If specified, the pod will be dispatched by the specified scheduler.
+                      type: string
                     schedulingGates:
                       items:
                         properties:
@@ -4451,6 +4873,9 @@ spec:
                     serviceAccountName:
                       description: default service account name for the scheduled pod
                       type: string
+                    setHostnameAsFQDN:
+                      description: If true, the pod's hostname is set to its fully qualified domain name, built from hostname and subdomain.
+                      type: boolean
                     subdomain:
                       description: If specified, the fully qualified Pod hostname will be "<hostname>.<subdomain>.<pod namespace>.svc.<cluster domain>".
                       type: string
@@ -4682,6 +5107,7 @@ spec:
                                   - basic
                                   - header
                                   - github
+                                  - gitlab
                                 type: string
                               cone:
                                 description: enable cone mode for sparse checkout with paths
@@ -4971,10 +5397,10 @@ spec:
                             type: array
                         type: object
                       count:
+                        description: static number of sharded instances to spawn
                         anyOf:
                           - type: integer
                           - type: string
-                        description: static number of sharded instances to spawn
                         x-kubernetes-int-or-string: true
                       description:
                         description: service description to display
@@ -5103,10 +5529,10 @@ spec:
                         type: object
                         x-kubernetes-preserve-unknown-fields: true
                       maxCount:
+                        description: dynamic number of sharded instances to spawn - it will be lowered if there is not enough sharded values
                         anyOf:
                           - type: integer
                           - type: string
-                        description: dynamic number of sharded instances to spawn - it will be lowered if there is not enough sharded values
                         x-kubernetes-int-or-string: true
                       pod:
                         description: configuration for the scheduled pod
@@ -5164,8 +5590,17 @@ spec:
                                 - ip
                               type: object
                             type: array
+                          hostIPC:
+                            description: Use the host's IPC namespace. Like hostPID, it is only allowed when low security fields are enabled.
+                            type: boolean
+                          hostNetwork:
+                            description: Use the host's network namespace. Like hostPID, it is only allowed when low security fields are enabled.
+                            type: boolean
                           hostPID:
                             description: Whether to allow a pod to have access to the host process ID namespace
+                            type: boolean
+                          hostUsers:
+                            description: Use the host's user namespace. Set to false to run the pod in its own user namespace.
                             type: boolean
                           hostname:
                             description: Specifies the hostname of the Pod
@@ -5215,6 +5650,34 @@ spec:
                                 - name
                               type: object
                             type: array
+                          resources:
+                            description: |-
+                              Pod-level resource requests and limits, shared by all containers in the pod,
+                              including the ones Testkube adds. Requires Kubernetes 1.34+ (PodLevelResources).
+                            properties:
+                              limits:
+                                additionalProperties:
+                                  anyOf:
+                                    - type: integer
+                                    - type: string
+                                  x-kubernetes-int-or-string: true
+                                description: resource limits for the container
+                                type: object
+                              requests:
+                                additionalProperties:
+                                  anyOf:
+                                    - type: integer
+                                    - type: string
+                                  x-kubernetes-int-or-string: true
+                                description: resource requests for the container
+                                type: object
+                            type: object
+                          runtimeClassName:
+                            description: RuntimeClassName refers to a RuntimeClass object to run the pod with, for example a sandboxed runtime.
+                            type: string
+                          schedulerName:
+                            description: If specified, the pod will be dispatched by the specified scheduler.
+                            type: string
                           schedulingGates:
                             items:
                               properties:
@@ -5310,6 +5773,9 @@ spec:
                           serviceAccountName:
                             description: default service account name for the scheduled pod
                             type: string
+                          setHostnameAsFQDN:
+                            description: If true, the pod's hostname is set to its fully qualified domain name, built from hostname and subdomain.
+                            type: boolean
                           subdomain:
                             description: If specified, the fully qualified Pod hostname will be "<hostname>.<subdomain>.<pod namespace>.svc.<cluster domain>".
                             type: string
@@ -5654,6 +6120,115 @@ spec:
                   description: steps for setting up the workflow
                   items:
                     properties:
+                      agent:
+                        description: run an AI Agent of the environment
+                        properties:
+                          autoApprove:
+                            description: |-
+                              exact names of the tools that run with no approval in this step only, with no wildcard;
+                              a Testkube tool that changes or runs a workflow is refused. Without the list, a tool that
+                              needs approval fails the step
+                            items:
+                              type: string
+                            type: array
+                          model:
+                            description: model for the turn; when empty, the AI Agent uses its default model
+                            type: string
+                          name:
+                            description: |-
+                              name of the AI Agent: a literal name or one config value of the workflow. The processor
+                              refuses other expressions, because the Control Plane checks the name in the stored workflow.
+                            minLength: 1
+                            type: string
+                          outputs:
+                            additionalProperties:
+                              properties:
+                                default:
+                                  description: default value - if not provided, the parameter is required
+                                  anyOf:
+                                    - type: integer
+                                    - type: string
+                                  x-kubernetes-int-or-string: true
+                                description:
+                                  description: parameter description
+                                  type: string
+                                enum:
+                                  description: the list of allowed values, when limited
+                                  items:
+                                    type: string
+                                  type: array
+                                example:
+                                  description: exemplary value
+                                  anyOf:
+                                    - type: integer
+                                    - type: string
+                                  x-kubernetes-int-or-string: true
+                                exclusiveMaximum:
+                                  description: maximum value for the number (exclusive)
+                                  format: int64
+                                  type: integer
+                                exclusiveMinimum:
+                                  description: minimum value for the number (exclusive)
+                                  format: int64
+                                  type: integer
+                                format:
+                                  description: predefined format for the string
+                                  type: string
+                                maxLength:
+                                  description: maximum length for the string
+                                  format: int64
+                                  type: integer
+                                maximum:
+                                  description: maximum value for the number (inclusive)
+                                  format: int64
+                                  type: integer
+                                minLength:
+                                  description: minimum length for the string
+                                  format: int64
+                                  type: integer
+                                minimum:
+                                  description: minimum value for the number (inclusive)
+                                  format: int64
+                                  type: integer
+                                multipleOf:
+                                  description: the number needs to be multiple of this value
+                                  format: int64
+                                  type: integer
+                                pattern:
+                                  description: regular expression to match
+                                  type: string
+                                sensitive:
+                                  description: whether this value should be stored in the secret
+                                  type: boolean
+                                type:
+                                  default: string
+                                  description: type of the parameter
+                                  enum:
+                                    - string
+                                    - integer
+                                    - number
+                                    - boolean
+                                  type: string
+                              type: object
+                            description: |-
+                              values that the AI Agent must give with its answer, at most 32; the step checks each value
+                              against its schema and publishes it as a step output. The default of a value also applies
+                              when the turn fails, so it must be a value that is safe for a later step to act on.
+                              The AI Agent chooses each value, and it can read text from an attacker, for example in a
+                              log. A string with no enum is untrusted text: anchor its pattern with ^ and $, and give it
+                              to a shell through an environment variable or shellquote(), never in the command line
+                            type: object
+                          prompt:
+                            description: message for the AI Agent
+                            type: string
+                          thinking:
+                            description: |-
+                              reasoning effort for the turn: none, minimal, low, medium, high, xhigh or max;
+                              when empty, the AI Agent uses its default effort
+                            type: string
+                        required:
+                          - name
+                        type: object
                       artifacts:
                         description: scrape artifacts from the volumes
                         properties:
@@ -5675,6 +6250,49 @@ spec:
                           workingDir:
                             description: working directory to override, so it will be used as a base dir
                             type: string
+                        type: object
+                      cache:
+                        description: dependency cache to restore before and save after this step's operations
+                        properties:
+                          key:
+                            description: |-
+                              key to store the entry under, usually derived from a lockfile,
+                              e.g. 'npm-{{ hash_files("package-lock.json") }}'
+                            maxLength: 512
+                            minLength: 1
+                            type: string
+                          mount:
+                            description: |-
+                              should a volume be mounted at every cached path that is not part of one already
+                              (true if not specified); a path outside any volume would otherwise be restored
+                              into a container's own filesystem, where the step that needs it cannot see it
+                            type: boolean
+                          paths:
+                            description: paths to store in the cache, relative to the working directory
+                            items:
+                              type: string
+                            minItems: 1
+                            type: array
+                          restoreKeys:
+                            description: |-
+                              key prefixes to fall back to when there is no entry for the exact key,
+                              tried in order, where the most recently saved match wins
+                            items:
+                              type: string
+                            maxItems: 10
+                            type: array
+                          scope:
+                            description: how widely the entry is shared (defaults to workflow)
+                            enum:
+                              - workflow
+                              - environment
+                            type: string
+                          workingDir:
+                            description: working directory to override, so it will be used as a base dir
+                            type: string
+                        required:
+                          - key
+                          - paths
                         type: object
                       condition:
                         description: |-
@@ -6036,6 +6654,7 @@ spec:
                                   - basic
                                   - header
                                   - github
+                                  - gitlab
                                 type: string
                               cone:
                                 description: enable cone mode for sparse checkout with paths
@@ -6343,10 +6962,10 @@ spec:
                             items:
                               properties:
                                 count:
+                                  description: static number of sharded instances to spawn
                                   anyOf:
                                     - type: integer
                                     - type: string
-                                  description: static number of sharded instances to spawn
                                   x-kubernetes-int-or-string: true
                                 description:
                                   description: test execution description to display
@@ -6638,10 +7257,10 @@ spec:
                                   type: object
                                   x-kubernetes-preserve-unknown-fields: true
                                 maxCount:
+                                  description: dynamic number of sharded instances to spawn - it will be lowered if there is not enough sharded values
                                   anyOf:
                                     - type: integer
                                     - type: string
-                                  description: dynamic number of sharded instances to spawn - it will be lowered if there is not enough sharded values
                                   x-kubernetes-int-or-string: true
                                 name:
                                   description: test name to run
@@ -6665,6 +7284,12 @@ spec:
                                 as:
                                   description: name to reference this execution by in the execution() expression, defaults to the workflow name
                                   type: string
+                                baseExecutionId:
+                                  description: |-
+                                    id of the execution to record this one as a rerun of, so that it resolves
+                                    execution("rerun"). Runs the current definition, not the base's snapshot.
+                                    The base must be one the scheduling execution may itself read.
+                                  type: string
                                 config:
                                   additionalProperties:
                                     anyOf:
@@ -6674,10 +7299,10 @@ spec:
                                   description: configuration to pass for the workflow
                                   type: object
                                 count:
+                                  description: static number of sharded instances to spawn
                                   anyOf:
                                     - type: integer
                                     - type: string
-                                  description: static number of sharded instances to spawn
                                   x-kubernetes-int-or-string: true
                                 description:
                                   description: test workflow execution description to display
@@ -6712,10 +7337,10 @@ spec:
                                   type: object
                                   x-kubernetes-preserve-unknown-fields: true
                                 maxCount:
+                                  description: dynamic number of sharded instances to spawn - it will be lowered if there is not enough sharded values
                                   anyOf:
                                     - type: integer
                                     - type: string
-                                  description: dynamic number of sharded instances to spawn - it will be lowered if there is not enough sharded values
                                   x-kubernetes-int-or-string: true
                                 name:
                                   description: workflow name to run
@@ -6803,6 +7428,115 @@ spec:
                       parallel:
                         description: instructions for parallel execution
                         properties:
+                          agent:
+                            description: run an AI Agent of the environment
+                            properties:
+                              autoApprove:
+                                description: |-
+                                  exact names of the tools that run with no approval in this step only, with no wildcard;
+                                  a Testkube tool that changes or runs a workflow is refused. Without the list, a tool that
+                                  needs approval fails the step
+                                items:
+                                  type: string
+                                type: array
+                              model:
+                                description: model for the turn; when empty, the AI Agent uses its default model
+                                type: string
+                              name:
+                                description: |-
+                                  name of the AI Agent: a literal name or one config value of the workflow. The processor
+                                  refuses other expressions, because the Control Plane checks the name in the stored workflow.
+                                minLength: 1
+                                type: string
+                              outputs:
+                                additionalProperties:
+                                  properties:
+                                    default:
+                                      description: default value - if not provided, the parameter is required
+                                      anyOf:
+                                        - type: integer
+                                        - type: string
+                                      x-kubernetes-int-or-string: true
+                                    description:
+                                      description: parameter description
+                                      type: string
+                                    enum:
+                                      description: the list of allowed values, when limited
+                                      items:
+                                        type: string
+                                      type: array
+                                    example:
+                                      description: exemplary value
+                                      anyOf:
+                                        - type: integer
+                                        - type: string
+                                      x-kubernetes-int-or-string: true
+                                    exclusiveMaximum:
+                                      description: maximum value for the number (exclusive)
+                                      format: int64
+                                      type: integer
+                                    exclusiveMinimum:
+                                      description: minimum value for the number (exclusive)
+                                      format: int64
+                                      type: integer
+                                    format:
+                                      description: predefined format for the string
+                                      type: string
+                                    maxLength:
+                                      description: maximum length for the string
+                                      format: int64
+                                      type: integer
+                                    maximum:
+                                      description: maximum value for the number (inclusive)
+                                      format: int64
+                                      type: integer
+                                    minLength:
+                                      description: minimum length for the string
+                                      format: int64
+                                      type: integer
+                                    minimum:
+                                      description: minimum value for the number (inclusive)
+                                      format: int64
+                                      type: integer
+                                    multipleOf:
+                                      description: the number needs to be multiple of this value
+                                      format: int64
+                                      type: integer
+                                    pattern:
+                                      description: regular expression to match
+                                      type: string
+                                    sensitive:
+                                      description: whether this value should be stored in the secret
+                                      type: boolean
+                                    type:
+                                      default: string
+                                      description: type of the parameter
+                                      enum:
+                                        - string
+                                        - integer
+                                        - number
+                                        - boolean
+                                      type: string
+                                  type: object
+                                description: |-
+                                  values that the AI Agent must give with its answer, at most 32; the step checks each value
+                                  against its schema and publishes it as a step output. The default of a value also applies
+                                  when the turn fails, so it must be a value that is safe for a later step to act on.
+                                  The AI Agent chooses each value, and it can read text from an attacker, for example in a
+                                  log. A string with no enum is untrusted text: anchor its pattern with ^ and $, and give it
+                                  to a shell through an environment variable or shellquote(), never in the command line
+                                type: object
+                              prompt:
+                                description: message for the AI Agent
+                                type: string
+                              thinking:
+                                description: |-
+                                  reasoning effort for the turn: none, minimal, low, medium, high, xhigh or max;
+                                  when empty, the AI Agent uses its default effort
+                                type: string
+                            required:
+                              - name
+                            type: object
                           artifacts:
                             description: scrape artifacts from the volumes
                             properties:
@@ -6825,11 +7559,54 @@ spec:
                                 description: working directory to override, so it will be used as a base dir
                                 type: string
                             type: object
+                          cache:
+                            description: dependency cache to restore before and save after this step's operations
+                            properties:
+                              key:
+                                description: |-
+                                  key to store the entry under, usually derived from a lockfile,
+                                  e.g. 'npm-{{ hash_files("package-lock.json") }}'
+                                maxLength: 512
+                                minLength: 1
+                                type: string
+                              mount:
+                                description: |-
+                                  should a volume be mounted at every cached path that is not part of one already
+                                  (true if not specified); a path outside any volume would otherwise be restored
+                                  into a container's own filesystem, where the step that needs it cannot see it
+                                type: boolean
+                              paths:
+                                description: paths to store in the cache, relative to the working directory
+                                items:
+                                  type: string
+                                minItems: 1
+                                type: array
+                              restoreKeys:
+                                description: |-
+                                  key prefixes to fall back to when there is no entry for the exact key,
+                                  tried in order, where the most recently saved match wins
+                                items:
+                                  type: string
+                                maxItems: 10
+                                type: array
+                              scope:
+                                description: how widely the entry is shared (defaults to workflow)
+                                enum:
+                                  - workflow
+                                  - environment
+                                type: string
+                              workingDir:
+                                description: working directory to override, so it will be used as a base dir
+                                type: string
+                            required:
+                              - key
+                              - paths
+                            type: object
                           count:
+                            description: static number of sharded instances to spawn
                             anyOf:
                               - type: integer
                               - type: string
-                            description: static number of sharded instances to spawn
                             x-kubernetes-int-or-string: true
                           delay:
                             description: delay before the step
@@ -6853,10 +7630,10 @@ spec:
                                 items:
                                   properties:
                                     count:
+                                      description: static number of sharded instances to spawn
                                       anyOf:
                                         - type: integer
                                         - type: string
-                                      description: static number of sharded instances to spawn
                                       x-kubernetes-int-or-string: true
                                     description:
                                       description: test execution description to display
@@ -7148,10 +7925,10 @@ spec:
                                       type: object
                                       x-kubernetes-preserve-unknown-fields: true
                                     maxCount:
+                                      description: dynamic number of sharded instances to spawn - it will be lowered if there is not enough sharded values
                                       anyOf:
                                         - type: integer
                                         - type: string
-                                      description: dynamic number of sharded instances to spawn - it will be lowered if there is not enough sharded values
                                       x-kubernetes-int-or-string: true
                                     name:
                                       description: test name to run
@@ -7175,6 +7952,12 @@ spec:
                                     as:
                                       description: name to reference this execution by in the execution() expression, defaults to the workflow name
                                       type: string
+                                    baseExecutionId:
+                                      description: |-
+                                        id of the execution to record this one as a rerun of, so that it resolves
+                                        execution("rerun"). Runs the current definition, not the base's snapshot.
+                                        The base must be one the scheduling execution may itself read.
+                                      type: string
                                     config:
                                       additionalProperties:
                                         anyOf:
@@ -7184,10 +7967,10 @@ spec:
                                       description: configuration to pass for the workflow
                                       type: object
                                     count:
+                                      description: static number of sharded instances to spawn
                                       anyOf:
                                         - type: integer
                                         - type: string
-                                      description: static number of sharded instances to spawn
                                       x-kubernetes-int-or-string: true
                                     description:
                                       description: test workflow execution description to display
@@ -7222,10 +8005,10 @@ spec:
                                       type: object
                                       x-kubernetes-preserve-unknown-fields: true
                                     maxCount:
+                                      description: dynamic number of sharded instances to spawn - it will be lowered if there is not enough sharded values
                                       anyOf:
                                         - type: integer
                                         - type: string
-                                      description: dynamic number of sharded instances to spawn - it will be lowered if there is not enough sharded values
                                       x-kubernetes-int-or-string: true
                                     name:
                                       description: workflow name to run
@@ -7314,10 +8097,10 @@ spec:
                             type: object
                             x-kubernetes-preserve-unknown-fields: true
                           maxCount:
+                            description: dynamic number of sharded instances to spawn - it will be lowered if there is not enough sharded values
                             anyOf:
                               - type: integer
                               - type: string
-                            description: dynamic number of sharded instances to spawn - it will be lowered if there is not enough sharded values
                             x-kubernetes-int-or-string: true
                           negative:
                             description: is the step expected to fail
@@ -7327,8 +8110,10 @@ spec:
                             type: boolean
                           parallelism:
                             description: how many resources could be scheduled in parallel
-                            format: int32
-                            type: integer
+                            anyOf:
+                              - type: integer
+                              - type: string
+                            x-kubernetes-int-or-string: true
                           paused:
                             description: pause the step initially
                             type: boolean
@@ -8011,6 +8796,7 @@ spec:
                                         - basic
                                         - header
                                         - github
+                                        - gitlab
                                       type: string
                                     cone:
                                       description: enable cone mode for sparse checkout with paths
@@ -8300,10 +9086,10 @@ spec:
                                   type: array
                               type: object
                             count:
+                              description: static number of sharded instances to spawn
                               anyOf:
                                 - type: integer
                                 - type: string
-                              description: static number of sharded instances to spawn
                               x-kubernetes-int-or-string: true
                             description:
                               description: service description to display
@@ -8432,10 +9218,10 @@ spec:
                               type: object
                               x-kubernetes-preserve-unknown-fields: true
                             maxCount:
+                              description: dynamic number of sharded instances to spawn - it will be lowered if there is not enough sharded values
                               anyOf:
                                 - type: integer
                                 - type: string
-                              description: dynamic number of sharded instances to spawn - it will be lowered if there is not enough sharded values
                               x-kubernetes-int-or-string: true
                             pod:
                               description: configuration for the scheduled pod
@@ -8493,8 +9279,17 @@ spec:
                                       - ip
                                     type: object
                                   type: array
+                                hostIPC:
+                                  description: Use the host's IPC namespace. Like hostPID, it is only allowed when low security fields are enabled.
+                                  type: boolean
+                                hostNetwork:
+                                  description: Use the host's network namespace. Like hostPID, it is only allowed when low security fields are enabled.
+                                  type: boolean
                                 hostPID:
                                   description: Whether to allow a pod to have access to the host process ID namespace
+                                  type: boolean
+                                hostUsers:
+                                  description: Use the host's user namespace. Set to false to run the pod in its own user namespace.
                                   type: boolean
                                 hostname:
                                   description: Specifies the hostname of the Pod
@@ -8544,6 +9339,34 @@ spec:
                                       - name
                                     type: object
                                   type: array
+                                resources:
+                                  description: |-
+                                    Pod-level resource requests and limits, shared by all containers in the pod,
+                                    including the ones Testkube adds. Requires Kubernetes 1.34+ (PodLevelResources).
+                                  properties:
+                                    limits:
+                                      additionalProperties:
+                                        anyOf:
+                                          - type: integer
+                                          - type: string
+                                        x-kubernetes-int-or-string: true
+                                      description: resource limits for the container
+                                      type: object
+                                    requests:
+                                      additionalProperties:
+                                        anyOf:
+                                          - type: integer
+                                          - type: string
+                                        x-kubernetes-int-or-string: true
+                                      description: resource requests for the container
+                                      type: object
+                                  type: object
+                                runtimeClassName:
+                                  description: RuntimeClassName refers to a RuntimeClass object to run the pod with, for example a sandboxed runtime.
+                                  type: string
+                                schedulerName:
+                                  description: If specified, the pod will be dispatched by the specified scheduler.
+                                  type: string
                                 schedulingGates:
                                   items:
                                     properties:
@@ -8639,6 +9462,9 @@ spec:
                                 serviceAccountName:
                                   description: default service account name for the scheduled pod
                                   type: string
+                                setHostnameAsFQDN:
+                                  description: If true, the pod's hostname is set to its fully qualified domain name, built from hostname and subdomain.
+                                  type: boolean
                                 subdomain:
                                   description: If specified, the fully qualified Pod hostname will be "<hostname>.<subdomain>.<pod namespace>.svc.<cluster domain>".
                                   type: string
@@ -9000,6 +9826,115 @@ spec:
                   description: steps to execute in the workflow
                   items:
                     properties:
+                      agent:
+                        description: run an AI Agent of the environment
+                        properties:
+                          autoApprove:
+                            description: |-
+                              exact names of the tools that run with no approval in this step only, with no wildcard;
+                              a Testkube tool that changes or runs a workflow is refused. Without the list, a tool that
+                              needs approval fails the step
+                            items:
+                              type: string
+                            type: array
+                          model:
+                            description: model for the turn; when empty, the AI Agent uses its default model
+                            type: string
+                          name:
+                            description: |-
+                              name of the AI Agent: a literal name or one config value of the workflow. The processor
+                              refuses other expressions, because the Control Plane checks the name in the stored workflow.
+                            minLength: 1
+                            type: string
+                          outputs:
+                            additionalProperties:
+                              properties:
+                                default:
+                                  description: default value - if not provided, the parameter is required
+                                  anyOf:
+                                    - type: integer
+                                    - type: string
+                                  x-kubernetes-int-or-string: true
+                                description:
+                                  description: parameter description
+                                  type: string
+                                enum:
+                                  description: the list of allowed values, when limited
+                                  items:
+                                    type: string
+                                  type: array
+                                example:
+                                  description: exemplary value
+                                  anyOf:
+                                    - type: integer
+                                    - type: string
+                                  x-kubernetes-int-or-string: true
+                                exclusiveMaximum:
+                                  description: maximum value for the number (exclusive)
+                                  format: int64
+                                  type: integer
+                                exclusiveMinimum:
+                                  description: minimum value for the number (exclusive)
+                                  format: int64
+                                  type: integer
+                                format:
+                                  description: predefined format for the string
+                                  type: string
+                                maxLength:
+                                  description: maximum length for the string
+                                  format: int64
+                                  type: integer
+                                maximum:
+                                  description: maximum value for the number (inclusive)
+                                  format: int64
+                                  type: integer
+                                minLength:
+                                  description: minimum length for the string
+                                  format: int64
+                                  type: integer
+                                minimum:
+                                  description: minimum value for the number (inclusive)
+                                  format: int64
+                                  type: integer
+                                multipleOf:
+                                  description: the number needs to be multiple of this value
+                                  format: int64
+                                  type: integer
+                                pattern:
+                                  description: regular expression to match
+                                  type: string
+                                sensitive:
+                                  description: whether this value should be stored in the secret
+                                  type: boolean
+                                type:
+                                  default: string
+                                  description: type of the parameter
+                                  enum:
+                                    - string
+                                    - integer
+                                    - number
+                                    - boolean
+                                  type: string
+                              type: object
+                            description: |-
+                              values that the AI Agent must give with its answer, at most 32; the step checks each value
+                              against its schema and publishes it as a step output. The default of a value also applies
+                              when the turn fails, so it must be a value that is safe for a later step to act on.
+                              The AI Agent chooses each value, and it can read text from an attacker, for example in a
+                              log. A string with no enum is untrusted text: anchor its pattern with ^ and $, and give it
+                              to a shell through an environment variable or shellquote(), never in the command line
+                            type: object
+                          prompt:
+                            description: message for the AI Agent
+                            type: string
+                          thinking:
+                            description: |-
+                              reasoning effort for the turn: none, minimal, low, medium, high, xhigh or max;
+                              when empty, the AI Agent uses its default effort
+                            type: string
+                        required:
+                          - name
+                        type: object
                       artifacts:
                         description: scrape artifacts from the volumes
                         properties:
@@ -9021,6 +9956,49 @@ spec:
                           workingDir:
                             description: working directory to override, so it will be used as a base dir
                             type: string
+                        type: object
+                      cache:
+                        description: dependency cache to restore before and save after this step's operations
+                        properties:
+                          key:
+                            description: |-
+                              key to store the entry under, usually derived from a lockfile,
+                              e.g. 'npm-{{ hash_files("package-lock.json") }}'
+                            maxLength: 512
+                            minLength: 1
+                            type: string
+                          mount:
+                            description: |-
+                              should a volume be mounted at every cached path that is not part of one already
+                              (true if not specified); a path outside any volume would otherwise be restored
+                              into a container's own filesystem, where the step that needs it cannot see it
+                            type: boolean
+                          paths:
+                            description: paths to store in the cache, relative to the working directory
+                            items:
+                              type: string
+                            minItems: 1
+                            type: array
+                          restoreKeys:
+                            description: |-
+                              key prefixes to fall back to when there is no entry for the exact key,
+                              tried in order, where the most recently saved match wins
+                            items:
+                              type: string
+                            maxItems: 10
+                            type: array
+                          scope:
+                            description: how widely the entry is shared (defaults to workflow)
+                            enum:
+                              - workflow
+                              - environment
+                            type: string
+                          workingDir:
+                            description: working directory to override, so it will be used as a base dir
+                            type: string
+                        required:
+                          - key
+                          - paths
                         type: object
                       condition:
                         description: |-
@@ -9382,6 +10360,7 @@ spec:
                                   - basic
                                   - header
                                   - github
+                                  - gitlab
                                 type: string
                               cone:
                                 description: enable cone mode for sparse checkout with paths
@@ -9689,10 +10668,10 @@ spec:
                             items:
                               properties:
                                 count:
+                                  description: static number of sharded instances to spawn
                                   anyOf:
                                     - type: integer
                                     - type: string
-                                  description: static number of sharded instances to spawn
                                   x-kubernetes-int-or-string: true
                                 description:
                                   description: test execution description to display
@@ -9984,10 +10963,10 @@ spec:
                                   type: object
                                   x-kubernetes-preserve-unknown-fields: true
                                 maxCount:
+                                  description: dynamic number of sharded instances to spawn - it will be lowered if there is not enough sharded values
                                   anyOf:
                                     - type: integer
                                     - type: string
-                                  description: dynamic number of sharded instances to spawn - it will be lowered if there is not enough sharded values
                                   x-kubernetes-int-or-string: true
                                 name:
                                   description: test name to run
@@ -10011,6 +10990,12 @@ spec:
                                 as:
                                   description: name to reference this execution by in the execution() expression, defaults to the workflow name
                                   type: string
+                                baseExecutionId:
+                                  description: |-
+                                    id of the execution to record this one as a rerun of, so that it resolves
+                                    execution("rerun"). Runs the current definition, not the base's snapshot.
+                                    The base must be one the scheduling execution may itself read.
+                                  type: string
                                 config:
                                   additionalProperties:
                                     anyOf:
@@ -10020,10 +11005,10 @@ spec:
                                   description: configuration to pass for the workflow
                                   type: object
                                 count:
+                                  description: static number of sharded instances to spawn
                                   anyOf:
                                     - type: integer
                                     - type: string
-                                  description: static number of sharded instances to spawn
                                   x-kubernetes-int-or-string: true
                                 description:
                                   description: test workflow execution description to display
@@ -10058,10 +11043,10 @@ spec:
                                   type: object
                                   x-kubernetes-preserve-unknown-fields: true
                                 maxCount:
+                                  description: dynamic number of sharded instances to spawn - it will be lowered if there is not enough sharded values
                                   anyOf:
                                     - type: integer
                                     - type: string
-                                  description: dynamic number of sharded instances to spawn - it will be lowered if there is not enough sharded values
                                   x-kubernetes-int-or-string: true
                                 name:
                                   description: workflow name to run
@@ -10149,6 +11134,115 @@ spec:
                       parallel:
                         description: instructions for parallel execution
                         properties:
+                          agent:
+                            description: run an AI Agent of the environment
+                            properties:
+                              autoApprove:
+                                description: |-
+                                  exact names of the tools that run with no approval in this step only, with no wildcard;
+                                  a Testkube tool that changes or runs a workflow is refused. Without the list, a tool that
+                                  needs approval fails the step
+                                items:
+                                  type: string
+                                type: array
+                              model:
+                                description: model for the turn; when empty, the AI Agent uses its default model
+                                type: string
+                              name:
+                                description: |-
+                                  name of the AI Agent: a literal name or one config value of the workflow. The processor
+                                  refuses other expressions, because the Control Plane checks the name in the stored workflow.
+                                minLength: 1
+                                type: string
+                              outputs:
+                                additionalProperties:
+                                  properties:
+                                    default:
+                                      description: default value - if not provided, the parameter is required
+                                      anyOf:
+                                        - type: integer
+                                        - type: string
+                                      x-kubernetes-int-or-string: true
+                                    description:
+                                      description: parameter description
+                                      type: string
+                                    enum:
+                                      description: the list of allowed values, when limited
+                                      items:
+                                        type: string
+                                      type: array
+                                    example:
+                                      description: exemplary value
+                                      anyOf:
+                                        - type: integer
+                                        - type: string
+                                      x-kubernetes-int-or-string: true
+                                    exclusiveMaximum:
+                                      description: maximum value for the number (exclusive)
+                                      format: int64
+                                      type: integer
+                                    exclusiveMinimum:
+                                      description: minimum value for the number (exclusive)
+                                      format: int64
+                                      type: integer
+                                    format:
+                                      description: predefined format for the string
+                                      type: string
+                                    maxLength:
+                                      description: maximum length for the string
+                                      format: int64
+                                      type: integer
+                                    maximum:
+                                      description: maximum value for the number (inclusive)
+                                      format: int64
+                                      type: integer
+                                    minLength:
+                                      description: minimum length for the string
+                                      format: int64
+                                      type: integer
+                                    minimum:
+                                      description: minimum value for the number (inclusive)
+                                      format: int64
+                                      type: integer
+                                    multipleOf:
+                                      description: the number needs to be multiple of this value
+                                      format: int64
+                                      type: integer
+                                    pattern:
+                                      description: regular expression to match
+                                      type: string
+                                    sensitive:
+                                      description: whether this value should be stored in the secret
+                                      type: boolean
+                                    type:
+                                      default: string
+                                      description: type of the parameter
+                                      enum:
+                                        - string
+                                        - integer
+                                        - number
+                                        - boolean
+                                      type: string
+                                  type: object
+                                description: |-
+                                  values that the AI Agent must give with its answer, at most 32; the step checks each value
+                                  against its schema and publishes it as a step output. The default of a value also applies
+                                  when the turn fails, so it must be a value that is safe for a later step to act on.
+                                  The AI Agent chooses each value, and it can read text from an attacker, for example in a
+                                  log. A string with no enum is untrusted text: anchor its pattern with ^ and $, and give it
+                                  to a shell through an environment variable or shellquote(), never in the command line
+                                type: object
+                              prompt:
+                                description: message for the AI Agent
+                                type: string
+                              thinking:
+                                description: |-
+                                  reasoning effort for the turn: none, minimal, low, medium, high, xhigh or max;
+                                  when empty, the AI Agent uses its default effort
+                                type: string
+                            required:
+                              - name
+                            type: object
                           artifacts:
                             description: scrape artifacts from the volumes
                             properties:
@@ -10171,11 +11265,54 @@ spec:
                                 description: working directory to override, so it will be used as a base dir
                                 type: string
                             type: object
+                          cache:
+                            description: dependency cache to restore before and save after this step's operations
+                            properties:
+                              key:
+                                description: |-
+                                  key to store the entry under, usually derived from a lockfile,
+                                  e.g. 'npm-{{ hash_files("package-lock.json") }}'
+                                maxLength: 512
+                                minLength: 1
+                                type: string
+                              mount:
+                                description: |-
+                                  should a volume be mounted at every cached path that is not part of one already
+                                  (true if not specified); a path outside any volume would otherwise be restored
+                                  into a container's own filesystem, where the step that needs it cannot see it
+                                type: boolean
+                              paths:
+                                description: paths to store in the cache, relative to the working directory
+                                items:
+                                  type: string
+                                minItems: 1
+                                type: array
+                              restoreKeys:
+                                description: |-
+                                  key prefixes to fall back to when there is no entry for the exact key,
+                                  tried in order, where the most recently saved match wins
+                                items:
+                                  type: string
+                                maxItems: 10
+                                type: array
+                              scope:
+                                description: how widely the entry is shared (defaults to workflow)
+                                enum:
+                                  - workflow
+                                  - environment
+                                type: string
+                              workingDir:
+                                description: working directory to override, so it will be used as a base dir
+                                type: string
+                            required:
+                              - key
+                              - paths
+                            type: object
                           count:
+                            description: static number of sharded instances to spawn
                             anyOf:
                               - type: integer
                               - type: string
-                            description: static number of sharded instances to spawn
                             x-kubernetes-int-or-string: true
                           delay:
                             description: delay before the step
@@ -10199,10 +11336,10 @@ spec:
                                 items:
                                   properties:
                                     count:
+                                      description: static number of sharded instances to spawn
                                       anyOf:
                                         - type: integer
                                         - type: string
-                                      description: static number of sharded instances to spawn
                                       x-kubernetes-int-or-string: true
                                     description:
                                       description: test execution description to display
@@ -10494,10 +11631,10 @@ spec:
                                       type: object
                                       x-kubernetes-preserve-unknown-fields: true
                                     maxCount:
+                                      description: dynamic number of sharded instances to spawn - it will be lowered if there is not enough sharded values
                                       anyOf:
                                         - type: integer
                                         - type: string
-                                      description: dynamic number of sharded instances to spawn - it will be lowered if there is not enough sharded values
                                       x-kubernetes-int-or-string: true
                                     name:
                                       description: test name to run
@@ -10521,6 +11658,12 @@ spec:
                                     as:
                                       description: name to reference this execution by in the execution() expression, defaults to the workflow name
                                       type: string
+                                    baseExecutionId:
+                                      description: |-
+                                        id of the execution to record this one as a rerun of, so that it resolves
+                                        execution("rerun"). Runs the current definition, not the base's snapshot.
+                                        The base must be one the scheduling execution may itself read.
+                                      type: string
                                     config:
                                       additionalProperties:
                                         anyOf:
@@ -10530,10 +11673,10 @@ spec:
                                       description: configuration to pass for the workflow
                                       type: object
                                     count:
+                                      description: static number of sharded instances to spawn
                                       anyOf:
                                         - type: integer
                                         - type: string
-                                      description: static number of sharded instances to spawn
                                       x-kubernetes-int-or-string: true
                                     description:
                                       description: test workflow execution description to display
@@ -10568,10 +11711,10 @@ spec:
                                       type: object
                                       x-kubernetes-preserve-unknown-fields: true
                                     maxCount:
+                                      description: dynamic number of sharded instances to spawn - it will be lowered if there is not enough sharded values
                                       anyOf:
                                         - type: integer
                                         - type: string
-                                      description: dynamic number of sharded instances to spawn - it will be lowered if there is not enough sharded values
                                       x-kubernetes-int-or-string: true
                                     name:
                                       description: workflow name to run
@@ -10660,10 +11803,10 @@ spec:
                             type: object
                             x-kubernetes-preserve-unknown-fields: true
                           maxCount:
+                            description: dynamic number of sharded instances to spawn - it will be lowered if there is not enough sharded values
                             anyOf:
                               - type: integer
                               - type: string
-                            description: dynamic number of sharded instances to spawn - it will be lowered if there is not enough sharded values
                             x-kubernetes-int-or-string: true
                           negative:
                             description: is the step expected to fail
@@ -10673,8 +11816,10 @@ spec:
                             type: boolean
                           parallelism:
                             description: how many resources could be scheduled in parallel
-                            format: int32
-                            type: integer
+                            anyOf:
+                              - type: integer
+                              - type: string
+                            x-kubernetes-int-or-string: true
                           paused:
                             description: pause the step initially
                             type: boolean
@@ -11357,6 +12502,7 @@ spec:
                                         - basic
                                         - header
                                         - github
+                                        - gitlab
                                       type: string
                                     cone:
                                       description: enable cone mode for sparse checkout with paths
@@ -11646,10 +12792,10 @@ spec:
                                   type: array
                               type: object
                             count:
+                              description: static number of sharded instances to spawn
                               anyOf:
                                 - type: integer
                                 - type: string
-                              description: static number of sharded instances to spawn
                               x-kubernetes-int-or-string: true
                             description:
                               description: service description to display
@@ -11778,10 +12924,10 @@ spec:
                               type: object
                               x-kubernetes-preserve-unknown-fields: true
                             maxCount:
+                              description: dynamic number of sharded instances to spawn - it will be lowered if there is not enough sharded values
                               anyOf:
                                 - type: integer
                                 - type: string
-                              description: dynamic number of sharded instances to spawn - it will be lowered if there is not enough sharded values
                               x-kubernetes-int-or-string: true
                             pod:
                               description: configuration for the scheduled pod
@@ -11839,8 +12985,17 @@ spec:
                                       - ip
                                     type: object
                                   type: array
+                                hostIPC:
+                                  description: Use the host's IPC namespace. Like hostPID, it is only allowed when low security fields are enabled.
+                                  type: boolean
+                                hostNetwork:
+                                  description: Use the host's network namespace. Like hostPID, it is only allowed when low security fields are enabled.
+                                  type: boolean
                                 hostPID:
                                   description: Whether to allow a pod to have access to the host process ID namespace
+                                  type: boolean
+                                hostUsers:
+                                  description: Use the host's user namespace. Set to false to run the pod in its own user namespace.
                                   type: boolean
                                 hostname:
                                   description: Specifies the hostname of the Pod
@@ -11890,6 +13045,34 @@ spec:
                                       - name
                                     type: object
                                   type: array
+                                resources:
+                                  description: |-
+                                    Pod-level resource requests and limits, shared by all containers in the pod,
+                                    including the ones Testkube adds. Requires Kubernetes 1.34+ (PodLevelResources).
+                                  properties:
+                                    limits:
+                                      additionalProperties:
+                                        anyOf:
+                                          - type: integer
+                                          - type: string
+                                        x-kubernetes-int-or-string: true
+                                      description: resource limits for the container
+                                      type: object
+                                    requests:
+                                      additionalProperties:
+                                        anyOf:
+                                          - type: integer
+                                          - type: string
+                                        x-kubernetes-int-or-string: true
+                                      description: resource requests for the container
+                                      type: object
+                                  type: object
+                                runtimeClassName:
+                                  description: RuntimeClassName refers to a RuntimeClass object to run the pod with, for example a sandboxed runtime.
+                                  type: string
+                                schedulerName:
+                                  description: If specified, the pod will be dispatched by the specified scheduler.
+                                  type: string
                                 schedulingGates:
                                   items:
                                     properties:
@@ -11985,6 +13168,9 @@ spec:
                                 serviceAccountName:
                                   description: default service account name for the scheduled pod
                                   type: string
+                                setHostnameAsFQDN:
+                                  description: If true, the pod's hostname is set to its fully qualified domain name, built from hostname and subdomain.
+                                  type: boolean
                                 subdomain:
                                   description: If specified, the fully qualified Pod hostname will be "<hostname>.<subdomain>.<pod namespace>.svc.<cluster domain>".
                                   type: string
@@ -12356,7 +13542,9 @@ spec:
                   description: per-workflow timeout configuration
                   properties:
                     initialization:
-                      description: maximum time for initialization/transitioning before steps run
+                      description: |-
+                        maximum time from the job creation until the first step container starts, as a Go duration (for example 2m).
+                        When it ends, the runner aborts the execution and keeps the cause that Kubernetes reported.
                       type: string
                     queue:
                       description: maximum time the execution may spend in queue before starting

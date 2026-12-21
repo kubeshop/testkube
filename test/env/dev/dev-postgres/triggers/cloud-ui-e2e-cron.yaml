@@ -5,6 +5,8 @@ metadata:
   labels:
     core-tests: workflows-suite-trigger
     type: workflow-trigger
+  annotations:
+    testkube.io/description: "Starts the cloud-ui-e2e dashboard tests every 4 hours, to catch dashboard regressions on .dev."
 spec:
   container:
     resources:
@@ -17,4 +19,4 @@ spec:
       - name: cloud-ui-e2e
   events:
   - cronjob:
-      cron: "10 0,8,16 * * *" # 3 times a day at 00:10, 08:10 and 16:10
+      cron: "20 0/4 * * *"

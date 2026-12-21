@@ -102,6 +102,8 @@ result:
       # String (ISO 8601). When the container finished.
       finishedAt: ""
 # Array. Additional output information from steps, like referenced executed tests or artifacts.
+# Not returned by query_executions, which reads execution summaries. For the values a step
+# published to /testkube/outputs/<key>, read outputs from get_execution_info or wait_for_executions.
 output:
   # Object. Item in the array representing step output.
   - # String. Reference to the step that produced this output.
@@ -138,6 +140,7 @@ resourceAggregations:
     # Number. Average memory usage in bytes.
     avg: 0
 # Object. The workflow definition that was executed. Follows the workflow_schema.yaml structure.
+# Execution summaries and get_execution_info leave its spec out; read it with get_execution_workflow.
 workflow:
   # Object. Workflow metadata.
   metadata:
@@ -148,6 +151,7 @@ workflow:
   # Object. Workflow specification.
   spec: {}
 # Object. The resolved workflow after template expansion and variable substitution.
+# Read it with get_execution_workflow and resolved set to true.
 resolvedWorkflow: {}
 # String. Name of parent execution if this was triggered by another workflow.
 testWorkflowExecutionName: ""

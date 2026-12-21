@@ -422,6 +422,14 @@ func (m *MockFilter) StatusesDefined() bool {
 	return m.Called().Bool(0)
 }
 
+func (m *MockFilter) StatusDetailsTypes() []string {
+	return m.Called().Get(0).([]string)
+}
+
+func (m *MockFilter) StatusDetailsTypesDefined() bool {
+	return m.Called().Bool(0)
+}
+
 func (m *MockFilter) Page() int {
 	return m.Called().Int(0)
 }
@@ -460,6 +468,18 @@ func (m *MockFilter) LabelSelector() *testworkflow.LabelSelector {
 
 func (m *MockFilter) ActorName() string {
 	return m.Called().String(0)
+}
+
+func (m *MockFilter) MinDurationMs() int64 {
+	return m.Called().Get(0).(int64)
+}
+
+func (m *MockFilter) MaxDurationMs() int64 {
+	return m.Called().Get(0).(int64)
+}
+
+func (m *MockFilter) DurationDefined() bool {
+	return m.Called().Bool(0)
 }
 
 func (m *MockFilter) ActorNameDefined() bool {
@@ -551,10 +571,12 @@ func createTestFilter() *MockFilter {
 	filter.On("EndDateDefined").Return(false)
 	filter.On("LastNDaysDefined").Return(false)
 	filter.On("StatusesDefined").Return(false)
+	filter.On("StatusDetailsTypesDefined").Return(false)
 	filter.On("RunnerIDDefined").Return(false)
 	filter.On("AssignedDefined").Return(false)
 	filter.On("ActorNameDefined").Return(false)
 	filter.On("ActorTypeDefined").Return(false)
+	filter.On("DurationDefined").Return(false)
 	filter.On("GroupIDDefined").Return(false)
 	filter.On("InitializedDefined").Return(false)
 	filter.On("HealthRangesDefined").Return(false)

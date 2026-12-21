@@ -1,32 +1,36 @@
 package testworkflow
 
 import (
+	"strings"
 	"time"
 
 	"github.com/kubeshop/testkube/pkg/api/v1/testkube"
 )
 
 type FilterImpl struct {
-	FName          string
-	FNames         []string
-	FLastNDays     int
-	FStartDate     *time.Time
-	FEndDate       *time.Time
-	FStatuses      []testkube.TestWorkflowStatus
-	FPage          int
-	FPageSize      int
-	FSkip          *int
-	FTextSearch    string
-	FSelector      string
-	FTagSelector   string
-	FLabelSelector *LabelSelector
-	FActorName     string
-	FActorType     testkube.TestWorkflowRunningContextActorType
-	FGroupID       string
-	FRunnerID      string
-	FInitialized   *bool
-	FAssigned      *bool
-	FHealthRanges  [][2]float64
+	FName               string
+	FNames              []string
+	FLastNDays          int
+	FStartDate          *time.Time
+	FEndDate            *time.Time
+	FStatuses           []testkube.TestWorkflowStatus
+	FStatusDetailsTypes []string
+	FPage               int
+	FPageSize           int
+	FSkip               *int
+	FTextSearch         string
+	FSelector           string
+	FTagSelector        string
+	FLabelSelector      *LabelSelector
+	FActorName          string
+	FActorType          testkube.TestWorkflowRunningContextActorType
+	FMinDurationMs      int64
+	FMaxDurationMs      int64
+	FGroupID            string
+	FRunnerID           string
+	FInitialized        *bool
+	FAssigned           *bool
+	FHealthRanges       [][2]float64
 }
 
 func NewExecutionsFilter() *FilterImpl {
@@ -63,6 +67,18 @@ func (f *FilterImpl) WithStatus(status string) *FilterImpl {
 	statuses, err := testkube.ParseTestWorkflowStatusList(status, ",")
 	if err == nil {
 		f.FStatuses = statuses
+	}
+	return f
+}
+
+// WithStatusDetailsTypes selects the executions whose status details name one of the types. The
+// value is a comma separated list, because the query parameter holds a single value.
+func (f *FilterImpl) WithStatusDetailsTypes(types string) *FilterImpl {
+	for _, t := range strings.Split(types, ",") {
+		t = strings.TrimSpace(t)
+		if t != "" {
+			f.FStatusDetailsTypes = append(f.FStatusDetailsTypes, t)
+		}
 	}
 	return f
 }
@@ -104,6 +120,18 @@ func (f *FilterImpl) WithActorName(actorName string) *FilterImpl {
 
 func (f *FilterImpl) WithActorType(actorType testkube.TestWorkflowRunningContextActorType) *FilterImpl {
 	f.FActorType = actorType
+	return f
+}
+
+// WithMinDurationMs keeps only the executions that ran at least this long. Zero means no minimum.
+func (f *FilterImpl) WithMinDurationMs(durationMs int64) *FilterImpl {
+	f.FMinDurationMs = durationMs
+	return f
+}
+
+// WithMaxDurationMs keeps only the executions that ran at most this long. Zero means no maximum.
+func (f *FilterImpl) WithMaxDurationMs(durationMs int64) *FilterImpl {
+	f.FMaxDurationMs = durationMs
 	return f
 }
 
@@ -185,6 +213,14 @@ func (f FilterImpl) Statuses() []testkube.TestWorkflowStatus {
 	return f.FStatuses
 }
 
+func (f FilterImpl) StatusDetailsTypesDefined() bool {
+	return len(f.FStatusDetailsTypes) != 0
+}
+
+func (f FilterImpl) StatusDetailsTypes() []string {
+	return f.FStatusDetailsTypes
+}
+
 func (f FilterImpl) Page() int {
 	return f.FPage
 }
@@ -238,6 +274,18 @@ func (f FilterImpl) ActorNameDefined() bool {
 
 func (f FilterImpl) ActorTypeDefined() bool {
 	return f.FActorType != ""
+}
+
+func (f FilterImpl) MinDurationMs() int64 {
+	return f.FMinDurationMs
+}
+
+func (f FilterImpl) MaxDurationMs() int64 {
+	return f.FMaxDurationMs
+}
+
+func (f FilterImpl) DurationDefined() bool {
+	return f.FMinDurationMs > 0 || f.FMaxDurationMs > 0
 }
 
 func (f FilterImpl) GroupIDDefined() bool {

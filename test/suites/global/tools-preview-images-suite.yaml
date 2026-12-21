@@ -5,6 +5,8 @@ metadata:
   labels:
     core-tests: tools-preview-images-suite
     type: suite
+  annotations:
+    testkube.io/description: "Groups the smoke workflows that use the latest and master tool images, to catch a break in a new release of Artillery, JMeter, k6, Locust or Postman."
 spec:
   container:
     resources:
@@ -16,6 +18,7 @@ spec:
       parallelism: 2
       workflows:
       - name: artillery-workflow-smoke-latest-image
+      - name: artillery-workflow-smoke-template-latest
       - name: k6-workflow-smoke-latest-image
       - name: k6-workflow-smoke-master-image
       - name: locust-workflow-smoke-latest-image

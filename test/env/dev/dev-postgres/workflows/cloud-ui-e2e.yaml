@@ -10,6 +10,10 @@ metadata:
     playwright-traces: "on"
     category: e2e-ui-testing
     dev-quality-gate: "true"
+    team-backend: "true"
+    team-frontend: "true"
+  annotations:
+    testkube.io/description: "Checks a revision of the cloud dashboard end to end with Playwright against .dev, with a scenario coverage report."
 spec:
   config:
     revision:
@@ -23,67 +27,102 @@ spec:
       paths:
       - js
   job:
-    activeDeadlineSeconds: 1200
+    activeDeadlineSeconds: 1380
   container:
     workingDir: /data/repo/js/packages/e2e-tests
-    image: mcr.microsoft.com/playwright:v1.62.1-noble
+    image: mcr.microsoft.com/playwright:v1.65.1-noble
+    env:
+    - name: npm_config_cache
+      value: /root/.npm
+    - name: CLOUD_API_URL
+      value: https://api.testkube.dev
+    - name: TEST_ORG_ID
+      value: tkcorg_9deb42dda2197657
+    - name: TEST_ORG_SLUG
+      value: testkube
+    - name: TEST_ENV_ID
+      value: tkcenv_f2eedeef4063f90f
+    - name: TEST_ENV_SLUG
+      value: testkube-cloud-test-dev-e2e
+    - name: TEST_FIXTURE_USER
+      value: test-user-10
+    - name: TESTKUBE_NAMESPACE
+      value: testkube-agent-e2e
     resources:
       requests:
-        cpu: 2
-        memory: 2Gi
-  services:
-    ui:
-      count: 'config.revision == "main" ? 0 : 1'
-      image: node:24-bookworm
-      transfer:
-      - from: /data/repo
-      workingDir: /data/repo/js
-      shell: |
-        npm ci
-        npm run build --workspace=@testkube/web
-        (cd packages/web && npm run env:vercel)
-        (cd packages/web && npx vite preview --host 0.0.0.0 --port 5173)
-      resources:
-        requests:
-          cpu: 2
-          memory: 2Gi
-      timeout: 10m
-      readinessProbe:
-        httpGet:
-          path: /
-          port: 5173
-        periodSeconds: 2
+        cpu: 3
+        memory: 3Gi
   steps:
   - name: Install dependencies
-    shell: npm install
-  - name: Run tests
-    timeout: 15m
-    run:
-      env:
-      - name: CLOUD_BASE_URL
-        value: '{{ config.revision == "main" ? "https://app.testkube.dev" : "http://" + services.ui.0.ip + ":5173" }}'
-      - name: CLOUD_API_URL
-        value: https://api.testkube.dev
-      - name: TEST_ORG_ID
-        value: tkcorg_9deb42dda2197657
-      - name: TEST_ORG_SLUG
-        value: testkube
-      - name: TEST_ENV_ID
-        value: tkcenv_f2eedeef4063f90f
-      - name: TEST_ENV_SLUG
-        value: testkube-cloud-test-dev-e2e
-      - name: TEST_FIXTURE_USER
-        value: test-user-10
-      - name: TESTKUBE_NAMESPACE
-        value: testkube-agent-e2e
-      shell: npx playwright test --retries=1
-    artifacts:
+    workingDir: /data/repo/js
+    shell: npm ci --prefer-offline
+    cache:
+      key: cloud-ui-e2e-v1-npm-{{hash_files("/data/repo/js/package-lock.json")}}
+      restoreKeys:
+      - cloud-ui-e2e-v1-npm-
       paths:
-      - playwright-report/**
-      - test-results/**
+      - /root/.npm/_cacache
+  - name: Build UI
+    condition: 'passed && config.revision != "main"'
+    timeout: 10m
+    workingDir: /data/repo/js/packages/web
+    shell: |
+      # Build performance optimisation: minification disabled; e2e mode skips production-only minifier settings
+      npx vite build --mode e2e --minify false
+      test -s dist/index.html
+  - name: Prepare UI preview
+    condition: 'passed && config.revision != "main"'
+    workingDir: /data/repo/js/packages/web
+    shell: npm run env:vercel
+  - name: Run tests
+    services:
+      ui:
+        count: 'config.revision == "main" ? 0 : 1'
+        image: nginx:1.29-alpine
+        transfer:
+        - from: /data/repo/js/packages/web/dist
+        # The dashboard uses browser routes, so unknown paths must return index.html.
+        shell: |
+          cat > /etc/nginx/conf.d/default.conf <<'EOF'
+          server {
+            listen 5173;
+            root /data/repo/js/packages/web/dist;
+            location /assets/ { try_files $uri =404; }
+            location / { try_files $uri /index.html; }
+          }
+          EOF
+          exec nginx -g 'daemon off;'
+        resources:
+          requests:
+            cpu: 200m
+            memory: 128Mi
+        timeout: 10m
+        readinessProbe:
+          httpGet:
+            path: /
+            port: 5173
+          periodSeconds: 2
+    steps:
+    - name: Run Playwright tests
+      timeout: 18m
+      run:
+        env:
+        # Resolve the preview URL only after the UI service has started.
+        - name: CLOUD_BASE_URL
+          value: '{{ config.revision == "main" ? "https://app.testkube.dev" : "http://" + services.ui.0.ip + ":5173" }}'
+        shell: npx playwright test --retries=1 --workers=2
+      artifacts:
+        paths:
+        - playwright-report/**
+        - test-results/**
   - name: E2E Test Coverage report
     optional: true
     shell: npm run scenario-coverage
+  - name: Cleanup test resources
+    timeout: 2m
+    condition: always
+    optional: true
+    shell: npm run resources:cleanup
 ---
 kind: TestWorkflow
 apiVersion: testworkflows.testkube.io/v1
@@ -97,13 +136,15 @@ metadata:
     playwright-traces: "on"
     category: e2e-ui-testing
     distributed: "true"
+  annotations:
+    testkube.io/description: "Checks the cloud dashboard end to end with Playwright against .dev, sharded across parallel workers."
 spec:
   content:
     git:
       uri: https://github.com/kubeshop/testkube-cloud-api.git
       revision: '{{ config.revision }}'
       paths:
-      - js/packages/e2e-tests
+      - js
       usernameFrom:
         secretKeyRef:
           name: 'testkube-agent-secrets'
@@ -113,19 +154,21 @@ spec:
           name: 'testkube-agent-secrets'
           key: 'CLOUD_UI_E2E_GITHUB_TOKEN'
   job:
-    activeDeadlineSeconds: 1200
+    activeDeadlineSeconds: 1380
   config:
     CLOUD_BASE_URL: {type: string, default: 'https://app.testkube.dev'}
     revision: {type: string, default: 'main'}
     SHARDS: {type: integer, default: 10}
   container:
     workingDir: /data/repo/js/packages/e2e-tests
-    image: mcr.microsoft.com/playwright:v1.62.1-noble
+    image: mcr.microsoft.com/playwright:v1.65.1-noble
     resources:
       requests:
         cpu: 256m
         memory: 256Mi
     env:
+    - name: npm_config_cache
+      value: /root/.npm
     - name: CLOUD_BASE_URL
       value: '{{ config.CLOUD_BASE_URL }}'
     - name: CLOUD_API_URL
@@ -144,7 +187,13 @@ spec:
       value: 'testkube-agent-e2e'
   steps:
   - name: Install dependencies
-    shell: npm install
+    shell: npm ci --prefer-offline
+    cache:
+      key: cloud-ui-e2e-distributed-v1-npm-{{hash_files("/data/repo/js/package-lock.json")}}
+      restoreKeys:
+      - cloud-ui-e2e-distributed-v1-npm-
+      paths:
+      - /root/.npm/_cacache
   - name: Run tests
     parallel:
       description: "Shard: {{ index + 1 }}/{{ count }}"

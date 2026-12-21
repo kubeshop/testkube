@@ -150,6 +150,55 @@ Define TESTKUBE_WATCHER_NAMESPACES variable
 {{- end -}}
 {{- end }}
 
+{{/*
+Value of GITOPS_NAMESPACES. Each entry is a namespace, a namespace=<Environment id>, or * for all namespaces.
+The * goes first, so the Environment ids of a map still apply to their namespaces when all namespaces are watched.
+*/}}
+{{- define "testkube-runner.gitops.namespaces" -}}
+{{- $entries := list -}}
+{{- if .Values.gitops.watchAllNamespaces -}}
+{{- $entries = append $entries "*" -}}
+{{- end -}}
+{{- $namespaces := default (list) .Values.gitops.namespaces -}}
+{{- if kindIs "map" $namespaces -}}
+{{- range $name := keys $namespaces | sortAlpha -}}
+{{- $env := get $namespaces $name | default "" | toString -}}
+{{- if $env -}}
+{{- $entries = append $entries (printf "%s=%s" $name $env) -}}
+{{- else -}}
+{{- $entries = append $entries $name -}}
+{{- end -}}
+{{- end -}}
+{{- else -}}
+{{- range $name := $namespaces -}}
+{{- $entries = append $entries (toString $name) -}}
+{{- end -}}
+{{- end -}}
+{{- join "," $entries -}}
+{{- end }}
+
+{{- define "testkube-runner.gitops.namespaceNames" -}}
+{{- if .Values.gitops.enabled -}}
+{{- $namespaces := default (list) .Values.gitops.namespaces -}}
+{{- if kindIs "map" $namespaces -}}
+{{- join "," (keys $namespaces | sortAlpha) -}}
+{{- else -}}
+{{- join "," $namespaces -}}
+{{- end -}}
+{{- end -}}
+{{- end }}
+
+{{/*
+Whether the GitOps runner syncs the Control Plane resources: "true", or empty. Values reused from a
+release made before gitops.controlPlaneResources existed (helm upgrade --reuse-values) lack it, so
+it is read with a default rather than directly.
+*/}}
+{{- define "testkube-runner.gitops.controlPlaneResources" -}}
+{{- if and .Values.gitops.enabled (get (default dict .Values.gitops.controlPlaneResources) "enabled") -}}
+true
+{{- end -}}
+{{- end }}
+
 {{- define "testkube-runner.listener.watchers.rules" -}}
 rules:
   - apiGroups:
@@ -210,6 +259,38 @@ rules:
       - get
       - list
       - watch
+  {{- if include "testkube-runner.gitops.controlPlaneResources" . }}
+  # Control Plane resources (Insights Boards, AI Agents, MCP servers, LLM providers, Skills and
+  # Quality Gates), which the GitOps runner syncs to the Control Plane. It only reads them, and the
+  # ConfigMaps above that a Skill's skillFrom reads its SKILL.md from.
+  - apiGroups:
+      - "insights.testkube.io"
+    resources:
+      - boards
+    verbs:
+      - get
+      - list
+      - watch
+  - apiGroups:
+      - "ai.testkube.io"
+    resources:
+      - aiagents
+      - mcpservers
+      - llmproviders
+      - skills
+    verbs:
+      - get
+      - list
+      - watch
+  - apiGroups:
+      - "qualitygates.testkube.io"
+    resources:
+      - qualitygates
+    verbs:
+      - get
+      - list
+      - watch
+  {{- end }}
   {{- with .Values.listener.extraWatchedResources }}
   # User-declared GVKs for TestTrigger / WorkflowTrigger `resourceRef` targets
   # that aren't covered by the built-in resource list above.

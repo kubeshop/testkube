@@ -57,6 +57,15 @@ global:
     createServiceAccountTemplates: true
     # -- Create TestWorkflowTemplates with automatically configured execution
     createOfficialTemplates: true
+    # -- Image used by the built-in TestWorkflowTemplate installer hook Job
+    builtinTemplatesInstaller:
+      image:
+        registry: docker.io
+        repository: kubeshop/testkube-kubectl
+        tag: 1.37.1
+        digest: ""
+        pullPolicy: IfNotPresent
+        pullSecrets: []
     # -- Global TestWorkflowTemplate that will be automatically included for all executions
     globalTemplate:
       # -- Is global template enabled
@@ -125,7 +134,7 @@ mongodb:
     # -- MongoDB image repository
     repository: kubeshop/bitnami-mongodb
     # -- MongoDB image tag
-    tag: 8.3.8
+    tag: 9.0.8-2
     # -- MongoDB image pull Secret
     pullSecrets: []
   # -- Target MongoDB Feature Compatibility Version used by the FCV hook jobs.
@@ -330,7 +339,7 @@ postgresql:
     # -- PostgreSQL image repository
     repository: kubeshop/testkube-postgres
     # -- PostgreSQL image tag
-    tag: 18.6
+    tag: 18.7-2
     # -- PostgreSQL image pull Secret
     pullSecrets: []
 
@@ -550,6 +559,12 @@ testkube-api:
   # -- Testkube API name override
   nameOverride: api-server
 
+  # -- Deployment update strategy. Leave empty to use Kubernetes defaults.
+  # Example for non-overlapping upgrades:
+  # deploymentStrategy:
+  #   type: Recreate
+  deploymentStrategy: {}
+
   # -- Toggle whether to deploy Testkube API RBAC
   rbac:
     create: true
@@ -711,7 +726,7 @@ testkube-api:
   testServiceAccount:
     # -- Specifies whether a service account should be created
     create: true
-    # -- Annotations to add to the service account
+    # -- Annotations to add to the test job service accounts. When empty, they get `serviceAccount.annotations`
     annotations: {}
 
   # -- Enable a [pod distruption budget](https://kubernetes.io/docs/tasks/run-application/configure-pdb/) to help dealing with [disruptions](https://kubernetes.io/docs/concepts/workloads/pods/disruptions/).
@@ -819,6 +834,10 @@ testkube-api:
       syncCloudToKubernetes: false
       ## Should it copy data from Kubernetes to Control Plane
       syncKubernetesToCloud: true
+      ## Should it also sync the Control Plane resources: Insights Boards, MCP servers, LLM
+      ## providers, Skills, AI Agents and Quality Gates. Needs syncKubernetesToCloud. A Control Plane that does not serve
+      ## a kind is not sent it.
+      syncControlPlaneResources: false
       ## Define the naming patterns for resources in different sources
       namePatterns:
         ## Name pattern for resources in the Control Plane
@@ -923,8 +942,8 @@ testkube-api:
     # -- Minio image from DockerHub
     image:
       registry: docker.io
-      repository: minio/minio
-      tag: RELEASE.2025-06-13T11-33-47Z
+      repository: kubeshop/testkube-minio
+      tag: "2025.10-2"
       pullSecrets: []
     # -- ServiceAccount name to use for Minio
     serviceAccountName: ""
@@ -1055,6 +1074,12 @@ testkube-api:
     bucket: "testkube-artifacts"
     # -- MinIO Expiration period in days
     expiration: 0
+    # -- Expiration period in days for step dependency caches (the .tkcache/v1 prefix).
+    # Defaults to 1 day, the shortest an object store lifecycle can express; 0 disables
+    # it and leaves them to the bucket-wide `expiration`, which stays at 0 because that
+    # rule is unfiltered and would expire artifacts too. Testkube preserves lifecycle
+    # rules it did not write, so neither setting disturbs one managed elsewhere.
+    cacheExpiration: 1
     # -- MinIO Use SSL
     SSL: false
     # -- Toggle whether to verify TLS certificates
@@ -1203,7 +1228,7 @@ testkube-api:
   # -- docker image versionof Testkube Agent
   dockerImageVersion: ""
 
-  # -- allow to use low securiy fields for test workflow pod and container configurations
+  # -- allow to use low security fields for test workflow pod and container configurations
   allowLowSecurityFields: false
 
   # Testkube log server parameters
@@ -1313,7 +1338,7 @@ testkube-operator:
       # -- Testkube Operator rbac-proxy image repository
       repository: brancz/kube-rbac-proxy
       # -- Testkube Operator rbac-proxy image tag
-      tag: "v0.22.1"
+      tag: "v0.23.0"
       # -- Testkube Operator rbac-proxy k8s secret for private registries
       pullSecrets: []
     # -- Testkube Operator rbac-proxy resource settings
@@ -1582,3 +1607,79 @@ testkube-operator:
     # ref: https://cloud.google.com/kubernetes-engine/docs/how-to/prepare-arm-workloads-for-deployment#node-affinity-multi-arch-arm
     # -- Tolerations to schedule a workload to nodes with any architecture type. Required for deployment to GKE cluster.
     tolerations: []
+
+# Mongo -> Postgres conversion Job
+#
+# One-shot migration of control-plane data (Test Workflow executions and their
+# execution-number counters) from MongoDB into PostgreSQL, for installations
+# moving off MongoDB.
+#
+# The DSNs are read from `testkube-api.mongodb` and `testkube-api.postgresql`, so
+# there is nothing to configure here beyond enabling the Job.
+#
+# Usage: set `convert.enabled=true`, wait for the Job to complete, point the API
+# at PostgreSQL, then set it back to false. The Job is safe to re-run.
+convert:
+  # -- Toggle whether to run the Mongo to Postgres conversion Job
+  enabled: false
+
+  image:
+    # -- Convert tool image registry
+    registry: docker.io
+    # -- Convert tool image repository
+    repository: kubeshop/testkube-convert
+    # -- Convert tool image tag; defaults to the chart's appVersion when empty
+    tag: ""
+    # -- Convert tool image pull policy
+    pullPolicy: IfNotPresent
+    # -- Convert tool image pull Secret
+    pullSecrets: []
+
+  # -- MongoDB database to read from
+  mongoDatabase: "testkube"
+
+  # -- Executions committed per transaction
+  batchSize: 10000
+  # -- MongoDB cursor batch size
+  readBatchSize: 1000
+
+  # -- Read and serialize everything without writing; useful as a pre-flight check
+  dryRun: false
+  # -- Continue past documents that cannot be migrated instead of aborting
+  skipErrors: false
+  # -- Compare source and target counts after migrating
+  verify: true
+  # -- Tasks to leave out; valid values are `executions` and `sequences`
+  skip: []
+
+  # -- Retries. The Job resumes from its checkpoint, so a retry continues rather
+  # -- than restarting the migration.
+  backoffLimit: 3
+  # -- Delete the finished Job after this many seconds; empty keeps it for inspection
+  ttlSecondsAfterFinished: ""
+
+  # -- Job annotations
+  annotations: {}
+  # -- Job pod annotations
+  podAnnotations: {}
+  # -- Job service account name
+  serviceAccountName: ""
+  # -- Job pod security context
+  podSecurityContext: {}
+  # -- Job container security context
+  containerSecurityContext: {}
+  # -- Job node selector
+  nodeSelector: {}
+  # -- Job affinity
+  affinity: {}
+  # -- Job tolerations
+  tolerations: []
+  # -- Job resource requests and limits
+  resources:
+    requests:
+      cpu: 200m
+      memory: 256Mi
+    limits:
+      memory: 1Gi
+  # -- Additional environment variables for the Job container
+  extraEnv: []

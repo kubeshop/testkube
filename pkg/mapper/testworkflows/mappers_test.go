@@ -7,10 +7,10 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/util/intstr"
 
 	testworkflowsv1 "github.com/kubeshop/testkube/api/testworkflows/v1"
 	"github.com/kubeshop/testkube/internal/common"
+	"github.com/kubeshop/testkube/pkg/api/v1/testkube"
 )
 
 var (
@@ -58,13 +58,13 @@ var (
 		Command: common.Ptr([]string{"c", "d"}),
 		Args:    common.Ptr([]string{"ar", "gs"}),
 		Resources: &testworkflowsv1.Resources{
-			Limits: map[corev1.ResourceName]intstr.IntOrString{
-				corev1.ResourceCPU:    {Type: intstr.String, StrVal: "300m"},
-				corev1.ResourceMemory: {Type: intstr.Int, IntVal: 1024},
+			Limits: map[corev1.ResourceName]testworkflowsv1.ConfigValue{
+				corev1.ResourceCPU:    "300m",
+				corev1.ResourceMemory: "1024",
 			},
-			Requests: map[corev1.ResourceName]intstr.IntOrString{
-				corev1.ResourceCPU:    {Type: intstr.String, StrVal: "3800m"},
-				corev1.ResourceMemory: {Type: intstr.Int, IntVal: 10204},
+			Requests: map[corev1.ResourceName]testworkflowsv1.ConfigValue{
+				corev1.ResourceCPU:    "3800m",
+				corev1.ResourceMemory: "10204",
 			},
 		},
 		SecurityContext: testworkflowsv1.WorkflowSecurityContextFromKube(&corev1.SecurityContext{
@@ -203,8 +203,8 @@ var (
 			Command:         common.Ptr([]string{"ab"}),
 			Args:            common.Ptr([]string{"abrgs"}),
 			Resources: &testworkflowsv1.Resources{
-				Requests: map[corev1.ResourceName]intstr.IntOrString{
-					corev1.ResourceMemory: {Type: intstr.String, StrVal: "300m"},
+				Requests: map[corev1.ResourceName]testworkflowsv1.ConfigValue{
+					corev1.ResourceMemory: "300m",
 				},
 			},
 			SecurityContext: testworkflowsv1.WorkflowSecurityContextFromKube(&corev1.SecurityContext{
@@ -230,8 +230,8 @@ var (
 				Command: common.Ptr([]string{"c", "m", "d"}),
 				Args:    common.Ptr([]string{"arg", "s", "d"}),
 				Resources: &testworkflowsv1.Resources{
-					Limits: map[corev1.ResourceName]intstr.IntOrString{
-						corev1.ResourceCPU: {Type: intstr.Int, IntVal: 444},
+					Limits: map[corev1.ResourceName]testworkflowsv1.ConfigValue{
+						corev1.ResourceCPU: "444",
 					},
 				},
 				SecurityContext: testworkflowsv1.WorkflowSecurityContextFromKube(&corev1.SecurityContext{
@@ -250,8 +250,8 @@ var (
 			Workflows: []testworkflowsv1.StepExecuteWorkflow{{
 				Name: "some-workflow",
 				As:   "some-alias",
-				Config: map[string]intstr.IntOrString{
-					"id": {Type: intstr.String, StrVal: "xyzz"},
+				Config: map[string]testworkflowsv1.ConfigValue{
+					"id": "xyzz",
 				},
 				Fetch: []testworkflowsv1.StepExecuteFetch{{
 					From:  "some-alias",
@@ -266,6 +266,14 @@ var (
 			},
 			Paths: []string{"/get", "/from/there"},
 		},
+		Cache: &testworkflowsv1.StepCache{
+			Key:         "npm-some-key",
+			RestoreKeys: []string{"npm-", "deps-"},
+			Paths:       []string{"node_modules", "/root/.npm"},
+			WorkingDir:  common.Ptr("/data/repo"),
+			Scope:       testworkflowsv1.CacheScopeEnvironment,
+			Mount:       common.Ptr(false),
+		},
 	}
 	step = testworkflowsv1.Step{
 		StepMeta:       stepBaseMeta,
@@ -274,14 +282,14 @@ var (
 		StepOperations: stepBaseOperations,
 		StepDefaults:   stepBaseDefaults,
 		Use: []testworkflowsv1.TemplateRef{
-			{Name: "/abc", Config: map[string]intstr.IntOrString{
-				"xxx": {Type: intstr.Int, IntVal: 322},
+			{Name: "/abc", Config: map[string]testworkflowsv1.ConfigValue{
+				"xxx": "322",
 			}},
 		},
 		Template: &testworkflowsv1.TemplateRef{
 			Name: "other-one",
-			Config: map[string]intstr.IntOrString{
-				"foo": {Type: intstr.String, StrVal: "bar"},
+			Config: map[string]testworkflowsv1.ConfigValue{
+				"foo": "bar",
 			},
 		},
 		Steps: []testworkflowsv1.Step{
@@ -304,14 +312,8 @@ var (
 				Description: "some-description",
 				Type:        "integer",
 				Enum:        []string{"en", "um"},
-				Example: &intstr.IntOrString{
-					Type:   intstr.String,
-					StrVal: "some-vale",
-				},
-				Default: &intstr.IntOrString{
-					Type:   intstr.Int,
-					IntVal: 233,
-				},
+				Example:     testworkflowsv1.NewConfigValue("some-vale"),
+				Default:     testworkflowsv1.NewConfigValue("233"),
 				ParameterStringSchema: testworkflowsv1.ParameterStringSchema{
 					Format:    "url",
 					Pattern:   "^abc$",
@@ -339,6 +341,12 @@ var (
 			NodeSelector:       map[string]string{"some-key-3": "some-value"},
 			Labels:             map[string]string{"some-key-4": "some-value"},
 			Annotations:        map[string]string{"some-key=5": "some-value-2"},
+			RuntimeClassName:   common.Ptr("gvisor"),
+			SchedulerName:      "volcano",
+			HostUsers:          common.Ptr(false),
+			HostNetwork:        common.Ptr(true),
+			HostIPC:            common.Ptr(true),
+			SetHostnameAsFQDN:  common.Ptr(true),
 		},
 		Events: []testworkflowsv1.Event{
 			{
@@ -351,7 +359,8 @@ var (
 			},
 		},
 		Execution: &testworkflowsv1.TestWorkflowExecutionSchema{
-			Tags: map[string]string{"some-key": "some-value"},
+			Tags:  map[string]string{"some-key": "some-value"},
+			Retry: &testworkflowsv1.ExecutionRetryPolicy{Count: 2, On: []testworkflowsv1.ExecutionRetryCause{testworkflowsv1.ExecutionRetryCauseInfrastructure, testworkflowsv1.ExecutionRetryCauseOOM}},
 		},
 		Timeouts: &testworkflowsv1.TestWorkflowTimeouts{
 			Queue:          "30s",
@@ -374,9 +383,9 @@ func TestMapTestWorkflowBackAndForth(t *testing.T) {
 			Use: []testworkflowsv1.TemplateRef{
 				{
 					Name: "some-name",
-					Config: map[string]intstr.IntOrString{
-						"some-key":   {Type: intstr.String, StrVal: "some-value"},
-						"some-key-2": {Type: intstr.Int, IntVal: 444},
+					Config: map[string]testworkflowsv1.ConfigValue{
+						"some-key":   "some-value",
+						"some-key-2": "444",
 					},
 				},
 			},
@@ -500,4 +509,145 @@ func TestMapSecurityContextSeccompOnly(t *testing.T) {
 func TestMapSecurityContextNil(t *testing.T) {
 	assert.Nil(t, MapSecurityContextKubeToAPI(nil))
 	assert.Nil(t, MapSecurityContextAPIToKube(nil))
+}
+
+// Both directions of this mapper name every field, so one left out is dropped in
+// silence rather than failing to compile. For baseExecutionId that failure is
+// invisible and total: a workflow stored through the API comes back without it,
+// so what the author wrote as a rerun is scheduled as a first run and the child
+// can only ever take its original branch.
+func TestStepExecuteWorkflowRoundTripsBaseExecutionId(t *testing.T) {
+	kube := testworkflowsv1.StepExecuteWorkflow{
+		Name:            "my-tests",
+		As:              "repeat",
+		BaseExecutionId: "exec-base",
+	}
+
+	api := MapStepExecuteTestWorkflowKubeToAPI(kube)
+	assert.Equal(t, "exec-base", api.BaseExecutionId, "kube -> API dropped the base execution id")
+
+	back := MapStepExecuteTestWorkflowAPIToKube(api)
+	assert.Equal(t, "exec-base", back.BaseExecutionId, "API -> kube dropped the base execution id")
+	assert.Equal(t, kube.BaseExecutionId, back.BaseExecutionId)
+}
+
+func TestMapStepParallelRoundTripsParallelism(t *testing.T) {
+	tests := []struct {
+		name string
+		kube *testworkflowsv1.ConfigValue
+		api  *testkube.BoxedString
+	}{
+		{
+			name: "a static number survives the round trip",
+			kube: testworkflowsv1.NewConfigValue("2"),
+			api:  &testkube.BoxedString{Value: "2"},
+		},
+		{
+			name: "an expression survives the round trip",
+			kube: testworkflowsv1.NewConfigValue("config.PARALLELISM"),
+			api:  &testkube.BoxedString{Value: "config.PARALLELISM"},
+		},
+		{name: "an unset parallelism stays nil"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			api := MapStepParallelKubeToAPI(testworkflowsv1.StepParallel{Parallelism: tc.kube})
+			assert.Equal(t, tc.api, api.Parallelism)
+			assert.Equal(t, tc.kube, MapStepParallelAPIToKube(api).Parallelism)
+
+			independentAPI := MapIndependentStepParallelKubeToAPI(testworkflowsv1.IndependentStepParallel{Parallelism: tc.kube})
+			assert.Equal(t, tc.api, independentAPI.Parallelism)
+			assert.Equal(t, tc.kube, MapIndependentStepParallelAPIToKube(independentAPI).Parallelism)
+		})
+	}
+}
+
+func TestMapPodConfigResourcesRoundTrip(t *testing.T) {
+	tests := []struct {
+		name      string
+		resources *testworkflowsv1.Resources
+	}{
+		{
+			name: "keeps cpu and memory",
+			resources: &testworkflowsv1.Resources{
+				Requests: map[corev1.ResourceName]testworkflowsv1.ConfigValue{corev1.ResourceCPU: "200m", corev1.ResourceMemory: "256Mi"},
+				Limits:   map[corev1.ResourceName]testworkflowsv1.ConfigValue{corev1.ResourceCPU: "1", corev1.ResourceMemory: "512Mi"},
+			},
+		},
+		{
+			name: "keeps hugepages",
+			resources: &testworkflowsv1.Resources{
+				Requests: map[corev1.ResourceName]testworkflowsv1.ConfigValue{"hugepages-2Mi": "64Mi"},
+				Limits:   map[corev1.ResourceName]testworkflowsv1.ConfigValue{"hugepages-2Mi": "128Mi", "hugepages-1Gi": "{{config.pages}}"},
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			v := testworkflowsv1.PodConfig{Resources: tt.resources}
+
+			assert.Equal(t, v, MapPodConfigAPIToKube(MapPodConfigKubeToAPI(v)))
+		})
+	}
+}
+
+func TestMapStepAgentRoundTrips(t *testing.T) {
+	agent := &testworkflowsv1.StepAgent{
+		Name:        "failure-triage",
+		Prompt:      "Find the cause in {{ execution.id }}.",
+		Model:       "{{ config.model }}",
+		Thinking:    "high",
+		AutoApprove: []string{"create_issue", "{{ config.tool }}"},
+		Outputs: map[string]testworkflowsv1.ParameterSchema{
+			"verdict": {Type: testworkflowsv1.ParameterTypeString, Enum: []string{"go", "no-go"}},
+		},
+	}
+	operations := testworkflowsv1.StepOperations{Agent: agent}
+
+	tests := []struct {
+		name      string
+		roundTrip func() *testworkflowsv1.StepAgent
+		want      *testworkflowsv1.StepAgent
+	}{
+		{
+			name: "step",
+			want: agent,
+			roundTrip: func() *testworkflowsv1.StepAgent {
+				return MapStepAPIToKube(MapStepKubeToAPI(testworkflowsv1.Step{StepOperations: operations})).Agent
+			},
+		},
+		{
+			name: "independent step",
+			want: agent,
+			roundTrip: func() *testworkflowsv1.StepAgent {
+				return MapIndependentStepAPIToKube(MapIndependentStepKubeToAPI(testworkflowsv1.IndependentStep{StepOperations: operations})).Agent
+			},
+		},
+		{
+			name: "parallel step",
+			want: agent,
+			roundTrip: func() *testworkflowsv1.StepAgent {
+				return MapStepParallelAPIToKube(MapStepParallelKubeToAPI(testworkflowsv1.StepParallel{StepOperations: operations})).Agent
+			},
+		},
+		{
+			name: "independent parallel step",
+			want: agent,
+			roundTrip: func() *testworkflowsv1.StepAgent {
+				return MapIndependentStepParallelAPIToKube(MapIndependentStepParallelKubeToAPI(testworkflowsv1.IndependentStepParallel{StepOperations: operations})).Agent
+			},
+		},
+		{
+			name: "step with no agent",
+			roundTrip: func() *testworkflowsv1.StepAgent {
+				return MapStepAPIToKube(MapStepKubeToAPI(testworkflowsv1.Step{})).Agent
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, tt.roundTrip())
+		})
+	}
 }

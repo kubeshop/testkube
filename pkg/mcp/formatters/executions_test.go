@@ -2,6 +2,7 @@ package formatters
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -492,4 +493,98 @@ func TestFormatWaitForExecutions(t *testing.T) {
 		_, err := FormatWaitForExecutions(input)
 		assert.Error(t, err)
 	})
+}
+
+// TestFormatters_PublishedOutputs guards that the values steps write to /testkube/outputs reach
+// an MCP caller: merged across steps with the later step winning, as execution().outputs reads
+// them, and with no outputs field when the execution published nothing.
+func TestFormatters_PublishedOutputs(t *testing.T) {
+	published := `{
+		"id": "exec-1",
+		"name": "env-provision-1",
+		"result": {"status": "passed"},
+		"output": [
+			{"ref": "setup", "name": "pod", "value": {"nodeName": "node-1"}},
+			{"ref": "s1", "name": "outputs", "value": {"url": "http://old", "namespace": "env-1"}},
+			{"ref": "s2", "name": "outputs", "value": {"url": "http://podinfo.env-1.svc:9898"}}
+		]
+	}`
+	want := map[string]string{"url": "http://podinfo.env-1.svc:9898", "namespace": "env-1"}
+	nothingPublished := `{
+		"id": "exec-2",
+		"name": "plain-1",
+		"result": {"status": "passed"},
+		"output": [{"ref": "setup", "name": "pod", "value": {"nodeName": "node-1"}}]
+	}`
+
+	t.Run("get_execution_info", func(t *testing.T) {
+		result, err := FormatExecutionInfo(published)
+		require.NoError(t, err)
+		var got formattedExecutionInfo
+		require.NoError(t, json.Unmarshal([]byte(result), &got))
+		assert.Equal(t, want, got.Outputs)
+
+		result, err = FormatExecutionInfo(nothingPublished)
+		require.NoError(t, err)
+		assert.NotContains(t, result, `"outputs"`)
+	})
+
+	t.Run("wait_for_executions", func(t *testing.T) {
+		result, err := FormatWaitForExecutions("[" + published + "," + nothingPublished + "]")
+		require.NoError(t, err)
+		var got formattedWaitResult
+		require.NoError(t, json.Unmarshal([]byte(result), &got))
+		require.Len(t, got.Executions, 2)
+		assert.Equal(t, want, got.Executions[0].Outputs)
+		assert.Nil(t, got.Executions[1].Outputs)
+		assert.Equal(t, 1, strings.Count(result, `"outputs"`), "an execution that published nothing must carry no outputs field")
+	})
+}
+
+// TestFormatters_StatusDetailsWithholdsTheUser guards the contract of the status details object in a
+// tool response: the codes and the message reach the caller, and the person who canceled does not.
+// The formatters hold their own shape, so a field added to that shape would else leak the name.
+func TestFormatters_StatusDetailsWithholdsTheUser(t *testing.T) {
+	const statusDetails = `"statusDetails": {
+		"type": "user-cancel",
+		"reason": "force-cancel",
+		"step": "rstep1",
+		"actor": "user",
+		"message": "The execution has been canceled. (by the user)",
+		"user": {"name": "Ada Lovelace", "email": "ada@example.com"}
+	}`
+
+	tests := []struct {
+		name      string
+		formatter func(string) (string, error)
+		input     string
+	}{
+		{
+			name:      "the execution response",
+			formatter: FormatExecutionInfo,
+			input: `{"id": "exec-1", "name": "wf-1", "workflow": {"name": "wf", "spec": {}},
+				"result": {"status": "canceled", ` + statusDetails + `}}`,
+		},
+		{
+			name:      "the wait response",
+			formatter: FormatWaitForExecutions,
+			input: `[{"id": "exec-1", "name": "wf-1", "workflow": {"name": "wf", "spec": {}}, "output": [],
+				"result": {"status": "canceled", ` + statusDetails + `}}]`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := tt.formatter(tt.input)
+			require.NoError(t, err)
+
+			assert.Contains(t, got, "user-cancel", "the layer must reach the caller")
+			assert.Contains(t, got, "force-cancel", "the code must reach the caller")
+			assert.NotContains(t, got, "Ada Lovelace", "the name of the person must stay in the deployment")
+			assert.NotContains(t, got, "ada@example.com", "the address of the person must stay in the deployment")
+			// The actor code is also the word user, so the check names the object and not the word.
+			assert.NotContains(t, got, `"user":{`, "the response must hold no user object")
+			assert.Contains(t, got, `"actor":"user"`, "the actor code still names who decided the stop")
+		})
+	}
 }

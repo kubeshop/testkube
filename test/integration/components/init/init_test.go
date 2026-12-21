@@ -572,12 +572,14 @@ func updateConstants(testDir string) {
 	constants.InternalBinPath = filepath.Join(constants.InternalPath, "bin")
 	constants.InitPath = filepath.Join(constants.InternalPath, "init")
 	constants.ToolkitPath = filepath.Join(constants.InternalPath, "toolkit")
+	constants.StepErrorPath = filepath.Join(constants.InternalPath, "error")
 }
 
 type TestState struct {
 	CurrentGroupIndex int
 	Steps             map[string]interface{}
 	Output            map[string]string
+	StepOutputs       map[string]map[string]string
 }
 
 func loadStateFromPath(t *testing.T, path string) TestState {
@@ -589,8 +591,9 @@ func loadStateFromPath(t *testing.T, path string) TestState {
 	require.NoError(t, err)
 
 	state := TestState{
-		Steps:  make(map[string]interface{}),
-		Output: make(map[string]string),
+		Steps:       make(map[string]interface{}),
+		Output:      make(map[string]string),
+		StepOutputs: make(map[string]map[string]string),
 	}
 
 	if g, ok := rawState["g"].(float64); ok {
@@ -605,6 +608,19 @@ func loadStateFromPath(t *testing.T, path string) TestState {
 		for k, v := range output {
 			if str, ok := v.(string); ok {
 				state.Output[k] = str
+			}
+		}
+	}
+
+	if stepOutputs, ok := rawState["so"].(map[string]interface{}); ok {
+		for stepID, values := range stepOutputs {
+			state.StepOutputs[stepID] = make(map[string]string)
+			if values, ok := values.(map[string]interface{}); ok {
+				for name, v := range values {
+					if str, ok := v.(string); ok {
+						state.StepOutputs[stepID][name] = str
+					}
+				}
 			}
 		}
 	}

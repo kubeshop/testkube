@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/avast/retry-go/v5"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.uber.org/zap"
 
@@ -18,6 +17,7 @@ import (
 	"github.com/kubeshop/testkube/pkg/newclients/testworkflowclient"
 	"github.com/kubeshop/testkube/pkg/newclients/testworkflowtemplateclient"
 	"github.com/kubeshop/testkube/pkg/repository/testworkflow"
+	"github.com/kubeshop/testkube/pkg/retry"
 	"github.com/kubeshop/testkube/pkg/testworkflows"
 	"github.com/kubeshop/testkube/pkg/testworkflows/testworkflowexecutor"
 )
@@ -128,7 +128,7 @@ func (e *Enqueuer) Execute(ctx context.Context, req *cloud.ScheduleRequest) ([]t
 		exec := intermediateExecutions[i]
 		err = exec.Resolve(common.StandaloneOrganization, common.StandaloneOrganizationSlug, common.StandaloneEnvironment, common.StandaloneEnvironmentSlug, req.ParentExecutionIds, false)
 		if err != nil {
-			exec.SetError("Cannot process Test Workflow specification", err)
+			exec.SetError("Cannot process the workflow specification", string(testkube.StartReasonDefinitionInvalid), err)
 			continue
 		}
 	}
@@ -154,27 +154,36 @@ func (e *Enqueuer) Execute(ctx context.Context, req *cloud.ScheduleRequest) ([]t
 	return executions, nil
 }
 
+type resolvedExecution struct {
+	execution *cloud.ScheduleExecution
+	workflow  *testkube.TestWorkflow
+}
+
 // resolveExecutionLabelSelectors resolve the exact workflows which will get executed.
 //
 // ScheduleExecution has a `selector` which determines __what__ to execute (i.e. which workflows).
 // You can either select workflow execution by `name` or `labels`.
 // The resolving does the following transforms _one_ scheduled execution with `labels` selector into _many_ scheduled execution with `name` selectors.
-func (e *Enqueuer) resolveExecutionLabelSelectors(ctx context.Context, executions []*cloud.ScheduleExecution) ([]*cloud.ScheduleExecution, error) {
-	var result []*cloud.ScheduleExecution
+func (e *Enqueuer) resolveExecutionLabelSelectors(ctx context.Context, executions []*cloud.ScheduleExecution) ([]resolvedExecution, error) {
+	var result []resolvedExecution
 
 	for _, execution := range executions {
 		list, err := e.fetchWorkflow(ctx, execution.Selector)
 		if err != nil {
 			return nil, err
 		}
-		for _, w := range list {
-			result = append(result, &cloud.ScheduleExecution{
-				Selector:      &cloud.ScheduleResourceSelector{Name: w.Name},
-				Targets:       execution.Targets,
-				Config:        execution.Config,
-				Runtime:       execution.Runtime,
-				ExecutionName: execution.ExecutionName, // TODO: what to do when execution name is configured, but multiple requested?
-				Tags:          execution.Tags,
+		for i := range list {
+			w := &list[i]
+			result = append(result, resolvedExecution{
+				execution: &cloud.ScheduleExecution{
+					Selector:      &cloud.ScheduleResourceSelector{Name: w.Name},
+					Targets:       execution.Targets,
+					Config:        execution.Config,
+					Runtime:       execution.Runtime,
+					ExecutionName: execution.ExecutionName, // TODO: what to do when execution name is configured, but multiple requested?
+					Tags:          execution.Tags,
+				},
+				workflow: w,
 			})
 		}
 	}
@@ -196,7 +205,7 @@ func (e *Enqueuer) fetchWorkflow(ctx context.Context, selector *cloud.ScheduleRe
 // prepareExecutions scaffolds the execution with its targets, workflow, inject & apply config, apply templates etc.
 // It does not yet populate the execution sequence number or derived execution name.
 // This allows queue limits and policies to drop the prepared execution without sequence number gaps.
-func (e *Enqueuer) prepareExecutions(ctx context.Context, req *cloud.ScheduleRequest, executions []*cloud.ScheduleExecution) ([]*testworkflowexecutor.IntermediateExecution, error) {
+func (e *Enqueuer) prepareExecutions(ctx context.Context, req *cloud.ScheduleRequest, executions []resolvedExecution) ([]*testworkflowexecutor.IntermediateExecution, error) {
 	result := make([]*testworkflowexecutor.IntermediateExecution, 0, len(executions))
 
 	now := time.Now().UTC()
@@ -218,6 +227,25 @@ func (e *Enqueuer) prepareExecutions(ctx context.Context, req *cloud.ScheduleReq
 		})
 	}
 
+	// Derive the lineage once for the whole request. Loading the base is also the
+	// environment check the wire contract asks for: the repository is scoped to
+	// this organization and environment, so a base belonging to another one comes
+	// back not-found and the request is refused rather than silently honoured.
+	var baseLineage *testkube.TestWorkflowExecutionLineage
+	if baseID := req.GetBaseExecutionId(); baseID != "" {
+		base, err := e.executionRepository.Get(ctx, baseID)
+		if err != nil {
+			return nil, fmt.Errorf("cannot rerun execution %q: %w", baseID, err)
+		}
+		// Get resolves by id or name, and this field is defined as an id. A name
+		// that happens to match would derive the chain from whichever execution
+		// answered to it, so anything but an exact id match is refused.
+		if base.Id != baseID {
+			return nil, fmt.Errorf("cannot rerun execution %q: it is not an execution id", baseID)
+		}
+		baseLineage = deriveLineage(&base)
+	}
+
 	hasResolvedWorkflow := len(req.ResolvedWorkflow) != 0
 	if hasResolvedWorkflow {
 		var workflow testkube.TestWorkflow
@@ -233,11 +261,8 @@ func (e *Enqueuer) prepareExecutions(ctx context.Context, req *cloud.ScheduleReq
 		}
 	}
 
-	for _, exec := range executions {
-		var workflow *testkube.TestWorkflow
-		if !hasResolvedWorkflow {
-			workflow, _ = e.workflowRepository.Get(ctx, common.StandaloneEnvironment, exec.Selector.Name)
-		}
+	for _, item := range executions {
+		exec := item.execution
 
 		// Note: Standalone does not support targeting so override to empty targets
 		originalTarget := testkube.ExecutionTarget{}
@@ -250,8 +275,16 @@ func (e *Enqueuer) prepareExecutions(ctx context.Context, req *cloud.ScheduleReq
 			SetTarget(target).
 			SetOriginalTarget(originalTarget)
 
+		// The root is per-execution: a label-selector request fans out, and each
+		// original run starts a chain of its own.
+		if baseLineage != nil {
+			current.SetLineage(baseLineage)
+		} else {
+			current.SetLineage(&testkube.TestWorkflowExecutionLineage{RootId: current.ID(), Attempt: 1})
+		}
+
 		if !hasResolvedWorkflow {
-			current.SetWorkflow(testworkflows2.MapAPIToKube(workflow))
+			current.SetWorkflow(testworkflows2.MapAPIToKube(item.workflow))
 		}
 
 		result = append(result, current)
@@ -265,9 +298,14 @@ func (e *Enqueuer) prepareExecutions(ctx context.Context, req *cloud.ScheduleReq
 			current.StoreConfig(exec.Config)
 		}
 
+		// Git provenance is recorded whether or not the workflow declares it, and whatever
+		// the configuration weighs, because its absence is meaningful: the dependency cache
+		// reads it to tell a pull request's run from a trusted one.
+		current.StoreGitMetadata(exec.Config)
+
 		// Apply the configuration
 		if err := current.ApplyConfig(exec.Config); err != nil {
-			current.SetError("Cannot inline Test Workflow configuration", err)
+			current.SetError("Cannot apply the config of the workflow", string(testkube.StartReasonDefinitionInvalid), err)
 			continue
 		}
 
@@ -275,13 +313,13 @@ func (e *Enqueuer) prepareExecutions(ctx context.Context, req *cloud.ScheduleReq
 			// Load the required Test Workflow Templates
 			templates, err := e.fetchTemplates(ctx, current.TemplateNames())
 			if err != nil {
-				current.SetError("Cannot fetch required Test Workflow Templates", err)
+				current.SetError("Cannot fetch the templates of the workflow", string(testkube.StopReasonTemplateMissing), err)
 				continue
 			}
 
 			// Apply the Test Workflow Templates
 			if err = current.ApplyTemplates(templates); err != nil {
-				current.SetError("Cannot inline Test Workflow Templates", err)
+				current.SetError("Cannot apply the templates of the workflow", string(testkube.StartReasonDefinitionInvalid), err)
 				continue
 			}
 		}
@@ -371,11 +409,7 @@ func (e *Enqueuer) persistExecution(ctx context.Context, executions []*testworkf
 		exec := executions[i]
 
 		// Insert the execution
-		err := retry.New(
-			retry.DelayType(retry.FixedDelay),
-			retry.Delay(300*time.Millisecond),
-			retry.Attempts(5),
-		).Do(
+		err := retry.Policy{Attempts: 5, Delay: 300 * time.Millisecond, Growth: retry.Fixed}.Do(ctx,
 			func() error {
 				err := e.executionRepository.Insert(ctx, *exec.Execution())
 				if err != nil {
@@ -407,4 +441,20 @@ func countMapBytes(m map[string]string) int {
 		totalBytes += len(k) + len(v)
 	}
 	return totalBytes
+}
+
+// deriveLineage works out the lineage of a rerun of base.
+//
+// The root is carried down from the base rather than set to it, so that every
+// execution of a chain shares one root however deep the chain gets - a rerun of
+// a rerun still points at the original. EffectiveLineage supplies the defaults
+// for a base recorded before lineage existed, which is why a nil Lineage on the
+// base yields attempt 2 rather than attempt 1.
+func deriveLineage(base *testkube.TestWorkflowExecution) *testkube.TestWorkflowExecutionLineage {
+	parent := base.EffectiveLineage()
+	return &testkube.TestWorkflowExecutionLineage{
+		BaseId:  base.Id,
+		RootId:  parent.RootId,
+		Attempt: parent.Attempt + 1,
+	}
 }

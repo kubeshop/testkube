@@ -16,6 +16,7 @@ import (
 
 	testkube "github.com/kubeshop/testkube/pkg/api/v1/testkube"
 	cloud "github.com/kubeshop/testkube/pkg/cloud"
+	executioncache "github.com/kubeshop/testkube/pkg/executioncache"
 	gomock "go.uber.org/mock/gomock"
 )
 
@@ -55,6 +56,21 @@ func (m *MockClient) AppendExecutionReport(ctx context.Context, environmentId, e
 func (mr *MockClientMockRecorder) AppendExecutionReport(ctx, environmentId, executionId, legacyWorkflowName, stepRef, filePath, report any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "AppendExecutionReport", reflect.TypeOf((*MockClient)(nil).AppendExecutionReport), ctx, environmentId, executionId, legacyWorkflowName, stepRef, filePath, report)
+}
+
+// CancelAgentTurn mocks base method.
+func (m *MockClient) CancelAgentTurn(ctx context.Context, turnId string) (*cloud.AgentTurn, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "CancelAgentTurn", ctx, turnId)
+	ret0, _ := ret[0].(*cloud.AgentTurn)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// CancelAgentTurn indicates an expected call of CancelAgentTurn.
+func (mr *MockClientMockRecorder) CancelAgentTurn(ctx, turnId any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CancelAgentTurn", reflect.TypeOf((*MockClient)(nil).CancelAgentTurn), ctx, turnId)
 }
 
 // CreateTestTrigger mocks base method.
@@ -273,6 +289,21 @@ func (mr *MockClientMockRecorder) FinishExecutionResult(ctx, environmentId, exec
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FinishExecutionResult", reflect.TypeOf((*MockClient)(nil).FinishExecutionResult), ctx, environmentId, executionId, result)
 }
 
+// GetAgentTurn mocks base method.
+func (m *MockClient) GetAgentTurn(ctx context.Context, turnId string, after uint32) (*cloud.AgentTurn, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetAgentTurn", ctx, turnId, after)
+	ret0, _ := ret[0].(*cloud.AgentTurn)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetAgentTurn indicates an expected call of GetAgentTurn.
+func (mr *MockClientMockRecorder) GetAgentTurn(ctx, turnId, after any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetAgentTurn", reflect.TypeOf((*MockClient)(nil).GetAgentTurn), ctx, turnId, after)
+}
+
 // GetCredential mocks base method.
 func (m *MockClient) GetCredential(ctx context.Context, environmentId, executionId, name string) ([]byte, error) {
 	m.ctrl.T.Helper()
@@ -318,6 +349,36 @@ func (mr *MockClientMockRecorder) GetExecution(ctx, environmentId, executionId a
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetExecution", reflect.TypeOf((*MockClient)(nil).GetExecution), ctx, environmentId, executionId)
 }
 
+// GetExecutionCachePresignedURL mocks base method.
+func (m *MockClient) GetExecutionCachePresignedURL(ctx context.Context, environmentId, executionId string, req executioncache.RestoreRequest) (executioncache.RestoreResult, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetExecutionCachePresignedURL", ctx, environmentId, executionId, req)
+	ret0, _ := ret[0].(executioncache.RestoreResult)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetExecutionCachePresignedURL indicates an expected call of GetExecutionCachePresignedURL.
+func (mr *MockClientMockRecorder) GetExecutionCachePresignedURL(ctx, environmentId, executionId, req any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetExecutionCachePresignedURL", reflect.TypeOf((*MockClient)(nil).GetExecutionCachePresignedURL), ctx, environmentId, executionId, req)
+}
+
+// GetGitAccess mocks base method.
+func (m *MockClient) GetGitAccess(ctx context.Context, url, revision string) (*cloud.GetGitAccessResponse, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetGitAccess", ctx, url, revision)
+	ret0, _ := ret[0].(*cloud.GetGitAccessResponse)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetGitAccess indicates an expected call of GetGitAccess.
+func (mr *MockClientMockRecorder) GetGitAccess(ctx, url, revision any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetGitAccess", reflect.TypeOf((*MockClient)(nil).GetGitAccess), ctx, url, revision)
+}
+
 // GetGitHubToken mocks base method.
 func (m *MockClient) GetGitHubToken(ctx context.Context, url string) (string, error) {
 	m.ctrl.T.Helper()
@@ -331,6 +392,21 @@ func (m *MockClient) GetGitHubToken(ctx context.Context, url string) (string, er
 func (mr *MockClientMockRecorder) GetGitHubToken(ctx, url any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetGitHubToken", reflect.TypeOf((*MockClient)(nil).GetGitHubToken), ctx, url)
+}
+
+// GetIdentityToken mocks base method.
+func (m *MockClient) GetIdentityToken(ctx context.Context, environmentId, executionId, audience string) (string, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetIdentityToken", ctx, environmentId, executionId, audience)
+	ret0, _ := ret[0].(string)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetIdentityToken indicates an expected call of GetIdentityToken.
+func (mr *MockClientMockRecorder) GetIdentityToken(ctx, environmentId, executionId, audience any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetIdentityToken", reflect.TypeOf((*MockClient)(nil).GetIdentityToken), ctx, environmentId, executionId, audience)
 }
 
 // GetRunnerOngoingExecutions mocks base method.
@@ -623,6 +699,21 @@ func (mr *MockClientMockRecorder) SaveExecutionArtifactGetPresignedURL(ctx, envi
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SaveExecutionArtifactGetPresignedURL", reflect.TypeOf((*MockClient)(nil).SaveExecutionArtifactGetPresignedURL), ctx, environmentId, executionId, legacyWorkflowName, stepRef, filePath, contentType)
 }
 
+// SaveExecutionCacheGetPresignedURL mocks base method.
+func (m *MockClient) SaveExecutionCacheGetPresignedURL(ctx context.Context, environmentId, executionId string, req executioncache.SaveRequest) (executioncache.SaveResult, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "SaveExecutionCacheGetPresignedURL", ctx, environmentId, executionId, req)
+	ret0, _ := ret[0].(executioncache.SaveResult)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// SaveExecutionCacheGetPresignedURL indicates an expected call of SaveExecutionCacheGetPresignedURL.
+func (mr *MockClientMockRecorder) SaveExecutionCacheGetPresignedURL(ctx, environmentId, executionId, req any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SaveExecutionCacheGetPresignedURL", reflect.TypeOf((*MockClient)(nil).SaveExecutionCacheGetPresignedURL), ctx, environmentId, executionId, req)
+}
+
 // SaveExecutionLogs mocks base method.
 func (m *MockClient) SaveExecutionLogs(ctx context.Context, environmentId, executionId, legacyWorkflowName string, buffer io.Reader) error {
 	m.ctrl.T.Helper()
@@ -664,6 +755,21 @@ func (m *MockClient) ScheduleExecution(ctx context.Context, environmentId string
 func (mr *MockClientMockRecorder) ScheduleExecution(ctx, environmentId, request any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ScheduleExecution", reflect.TypeOf((*MockClient)(nil).ScheduleExecution), ctx, environmentId, request)
+}
+
+// StartAgentTurn mocks base method.
+func (m *MockClient) StartAgentTurn(ctx context.Context, req *cloud.StartAgentTurnRequest) (*cloud.AgentTurn, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "StartAgentTurn", ctx, req)
+	ret0, _ := ret[0].(*cloud.AgentTurn)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// StartAgentTurn indicates an expected call of StartAgentTurn.
+func (mr *MockClientMockRecorder) StartAgentTurn(ctx, req any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "StartAgentTurn", reflect.TypeOf((*MockClient)(nil).StartAgentTurn), ctx, req)
 }
 
 // UpdateExecutionOutput mocks base method.

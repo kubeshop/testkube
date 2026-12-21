@@ -18,6 +18,15 @@ type OSSControlPlaneConfig struct {
 	// Server
 	GRPCServerPort int `envconfig:"GRPCSERVER_PORT" default:"8089"`
 
+	// GRPCMaxConnectionAge recycles long-lived agent streams with GOAWAY so the
+	// load balancer can pick a different replica. Agent connections are HTTP/2, so
+	// kube-proxy and Ingress only choose a backend when a new TCP connection is made;
+	// without this, agents stay pinned to whichever replica they first reached.
+	// Recycling breaks live notification streams, which then resume from the agent's
+	// seqNo replay buffer, so keep this long. Zero disables it.
+	GRPCMaxConnectionAge      time.Duration `envconfig:"GRPC_MAX_CONNECTION_AGE" default:"30m"`
+	GRPCMaxConnectionAgeGrace time.Duration `envconfig:"GRPC_MAX_CONNECTION_AGE_GRACE" default:"30s"`
+
 	// Mongo
 	APIMongoDSN               string `envconfig:"API_MONGO_DSN" default:""`
 	APIMongoAllowTLS          bool   `envconfig:"API_MONGO_ALLOW_TLS" default:"false"`
@@ -36,9 +45,24 @@ type OSSControlPlaneConfig struct {
 	APIPostgresDSN string `envconfig:"API_POSTGRES_DSN" default:""`
 
 	// Minio
-	StorageEndpoint              string `envconfig:"STORAGE_ENDPOINT" default:"localhost:9000"`
-	StorageBucket                string `envconfig:"STORAGE_BUCKET" default:"testkube-logs"`
-	StorageExpiration            int    `envconfig:"STORAGE_EXPIRATION"`
+	StorageEndpoint   string `envconfig:"STORAGE_ENDPOINT" default:"localhost:9000"`
+	StorageBucket     string `envconfig:"STORAGE_BUCKET" default:"testkube-logs"`
+	StorageExpiration int    `envconfig:"STORAGE_EXPIRATION"`
+	// StorageCacheExpiration expires step dependency caches, in days. 0 disables it.
+	//
+	// One day, because a cache entry is disposable by construction: it is keyed on the
+	// contents of a lockfile, so an entry that is still wanted is rewritten by the next
+	// run that misses it, and one that is not wanted is dead weight in the bucket. Days
+	// are the finest granularity an object store's lifecycle offers, so 1 is the
+	// shortest expiry that can be expressed - it is 24 hours, not a rounding of one.
+	//
+	// A default is only safe because SetExpirationPolicies merges rather than replaces.
+	// Applying a lifecycle rewrites the bucket's configuration wholesale, so before that
+	// merge existed, defaulting this would have dropped the rules of any installation
+	// managing its bucket lifecycle elsewhere, by nothing but an upgrade. Do not give
+	// StorageExpiration a default on this reasoning: that rule is unfiltered and governs
+	// every object in the bucket, where this one is confined to the cache prefix.
+	StorageCacheExpiration       int    `envconfig:"STORAGE_CACHE_EXPIRATION" default:"1"`
 	StorageAccessKeyID           string `envconfig:"STORAGE_ACCESSKEYID" default:""`
 	StorageSecretAccessKey       string `envconfig:"STORAGE_SECRETACCESSKEY" default:""`
 	StorageRegion                string `envconfig:"STORAGE_REGION" default:""`
@@ -53,6 +77,22 @@ type OSSControlPlaneConfig struct {
 	LogsBucket       string `envconfig:"LOGS_BUCKET" default:""`
 	LogsStorage      string `envconfig:"LOGS_STORAGE" default:""`
 	ArtifactsStorage string `envconfig:"ARTIFACTS_STORAGE" default:""`
+
+	// Execution dispatch
+	//
+	// The batch size bounds what one GetExecutionUpdates poll returns. Unbounded,
+	// a burst of workflows sharing a cron minute made a single poll exceed the
+	// runner's call deadline, and the resulting backoff stopped the backlog ever
+	// draining.
+	ExecutionDispatchBatchSize int `envconfig:"EXECUTION_DISPATCH_BATCH_SIZE" default:"25"`
+	// How long a dispatched execution may sit in STARTING before it is offered to
+	// a runner again. Must be shorter than ExecutionStartTimeout.
+	ExecutionRedispatchAfter time.Duration `envconfig:"EXECUTION_REDISPATCH_AFTER" default:"60s"`
+	// How long a dispatched execution may sit in STARTING before it is failed
+	// explicitly rather than left stuck while the control plane reports healthy.
+	ExecutionStartTimeout time.Duration `envconfig:"EXECUTION_START_TIMEOUT" default:"10m"`
+	// How often the reaper looks for executions that were never acknowledged.
+	ExecutionReaperInterval time.Duration `envconfig:"EXECUTION_REAPER_INTERVAL" default:"1m"`
 }
 
 type LegacyExecutorConfig struct {
@@ -173,10 +213,39 @@ type RunnerConfig struct {
 	IsGlobal                  bool              `envconfig:"RUNNER_IS_GLOBAL" default:"false"`
 	RunnerGroup               string            `envconfig:"RUNNER_GROUP" default:""`
 	RunnerLabelsPrefix        string            `envconfig:"RUNNER_LABELS_PREFIX" default:"runner.testkube.io/"`
+
+	// Execution update polling
+	//
+	// PollInterval is a latency floor, not a throughput cap: one poll returns a
+	// whole batch. PollMaxBackoff is the ceiling on the retry delay after a failed
+	// poll - unbounded, it reached hours and stopped the runner consuming work at
+	// all.
+	RunnerPollInterval   time.Duration `envconfig:"RUNNER_POLL_INTERVAL" default:"1s"`
+	RunnerCallTimeout    time.Duration `envconfig:"RUNNER_CALL_TIMEOUT" default:"30s"`
+	RunnerPollMaxBackoff time.Duration `envconfig:"RUNNER_POLL_MAX_BACKOFF" default:"15s"`
+	// RunnerStartConcurrency bounds how many executions from one batch start at once.
+	RunnerStartConcurrency int `envconfig:"RUNNER_START_CONCURRENCY" default:"4"`
+	// RunnerPollStaleAfter is how long without a successful poll before the
+	// readiness check reports the runner as not ready. It must exceed
+	// RunnerCallTimeout + RunnerPollMaxBackoff so one slow poll cannot flap it.
+	RunnerPollStaleAfter time.Duration `envconfig:"RUNNER_POLL_STALE_AFTER" default:"2m"`
+	// MaintenancePollInterval is how often the agent asks the Control Plane for the
+	// maintenance mode of the Control Plane and of this runner. See pkg/maintenance.
+	MaintenancePollInterval time.Duration `envconfig:"MAINTENANCE_POLL_INTERVAL" default:"15s"`
 }
 
 type GitOpsSyncConfig struct {
 	GitOpsSyncKubernetesToCloudEnabled bool `envconfig:"GITOPS_KUBERNETES_TO_CLOUD_ENABLED" default:"false"`
+	// GitOpsNamespaces lists the namespaces the controller manager watches, comma separated.
+	// An entry is ns, ns=<envId> (sync ns into that Environment) or * (every namespace).
+	// Empty means TESTKUBE_NAMESPACE. See ParseGitOpsNamespaces.
+	GitOpsNamespaces string `envconfig:"GITOPS_NAMESPACES" default:""`
+	// GitOpsSyncControlPlaneResourcesEnabled also syncs the Control Plane resources (Insights
+	// Boards, the AI kinds and Quality Gates), which a GitOps runner syncs only when it is set.
+	GitOpsSyncControlPlaneResourcesEnabled bool `envconfig:"GITOPS_CONTROLPLANE_RESOURCES_ENABLED" default:"false"`
+	// GitOpsExecuteInSourceNamespace makes a GitOps-synced workflow run in the namespace of its CR,
+	// when the runner allows that namespace.
+	GitOpsExecuteInSourceNamespace bool `envconfig:"GITOPS_EXECUTE_IN_SOURCE_NAMESPACE" default:"false"`
 }
 
 type CronJobConfig struct {

@@ -9,24 +9,28 @@
  */
 package testkube
 
+// EventType : The type of an event. The events end-testworkflow-test-failure, end-testworkflow-infrastructure-failure and end-testworkflow-configuration-error select executions by the cause of the failure.
 type EventType string
 
 // List of EventType
 const (
-	QUEUE_TESTWORKFLOW_EventType             EventType = "queue-testworkflow"
-	START_TESTWORKFLOW_EventType             EventType = "start-testworkflow"
-	END_TESTWORKFLOW_SUCCESS_EventType       EventType = "end-testworkflow-success"
-	END_TESTWORKFLOW_FAILED_EventType        EventType = "end-testworkflow-failed"
-	END_TESTWORKFLOW_ABORTED_EventType       EventType = "end-testworkflow-aborted"
-	END_TESTWORKFLOW_CANCELED_EventType      EventType = "end-testworkflow-canceled"
-	END_TESTWORKFLOW_NOT_PASSED_EventType    EventType = "end-testworkflow-not-passed"
-	BECOME_TESTWORKFLOW_UP_EventType         EventType = "become-testworkflow-up"
-	BECOME_TESTWORKFLOW_DOWN_EventType       EventType = "become-testworkflow-down"
-	BECOME_TESTWORKFLOW_FAILED_EventType     EventType = "become-testworkflow-failed"
-	BECOME_TESTWORKFLOW_ABORTED_EventType    EventType = "become-testworkflow-aborted"
-	BECOME_TESTWORKFLOW_CANCELED_EventType   EventType = "become-testworkflow-canceled"
-	BECOME_TESTWORKFLOW_NOT_PASSED_EventType EventType = "become-testworkflow-not-passed"
-	CREATED_EventType                        EventType = "created"
-	UPDATED_EventType                        EventType = "updated"
-	DELETED_EventType                        EventType = "deleted"
+	QUEUE_TESTWORKFLOW_EventType                      EventType = "queue-testworkflow"
+	START_TESTWORKFLOW_EventType                      EventType = "start-testworkflow"
+	END_TESTWORKFLOW_SUCCESS_EventType                EventType = "end-testworkflow-success"
+	END_TESTWORKFLOW_FAILED_EventType                 EventType = "end-testworkflow-failed"
+	END_TESTWORKFLOW_ABORTED_EventType                EventType = "end-testworkflow-aborted"
+	END_TESTWORKFLOW_CANCELED_EventType               EventType = "end-testworkflow-canceled"
+	END_TESTWORKFLOW_NOT_PASSED_EventType             EventType = "end-testworkflow-not-passed"
+	END_TESTWORKFLOW_TEST_FAILURE_EventType           EventType = "end-testworkflow-test-failure"
+	END_TESTWORKFLOW_INFRASTRUCTURE_FAILURE_EventType EventType = "end-testworkflow-infrastructure-failure"
+	END_TESTWORKFLOW_CONFIGURATION_ERROR_EventType    EventType = "end-testworkflow-configuration-error"
+	BECOME_TESTWORKFLOW_UP_EventType                  EventType = "become-testworkflow-up"
+	BECOME_TESTWORKFLOW_DOWN_EventType                EventType = "become-testworkflow-down"
+	BECOME_TESTWORKFLOW_FAILED_EventType              EventType = "become-testworkflow-failed"
+	BECOME_TESTWORKFLOW_ABORTED_EventType             EventType = "become-testworkflow-aborted"
+	BECOME_TESTWORKFLOW_CANCELED_EventType            EventType = "become-testworkflow-canceled"
+	BECOME_TESTWORKFLOW_NOT_PASSED_EventType          EventType = "become-testworkflow-not-passed"
+	CREATED_EventType                                 EventType = "created"
+	UPDATED_EventType                                 EventType = "updated"
+	DELETED_EventType                                 EventType = "deleted"
 )

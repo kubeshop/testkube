@@ -1,0 +1,18 @@
+kind: TestWorkflow
+apiVersion: testworkflows.testkube.io/v1
+metadata:
+  name: release-cloud-ui-e2e
+  labels:
+    release-quality-gate: "true"
+description: "Runs cloud-ui-e2e against the target release environment"
+spec:
+  config:
+    releaseEnv:
+      type: string
+      description: Release environment suffix, for example 2-16.
+      pattern: '^[0-9]+-[0-9]+$'
+  use:
+  - name: release-workflow-template
+    config:
+      releaseEnv: '{{ config.releaseEnv }}'
+      workflowName: cloud-ui-e2e

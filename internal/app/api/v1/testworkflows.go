@@ -201,16 +201,15 @@ func (s *TestkubeAPI) CreateTestWorkflowHandler() fiber.Handler {
 		}
 		obj.Namespace = s.Namespace
 
-		// Get information about execution namespace
-		// TODO: Think what to do when it is dynamic - create in all execution namespaces?
-		execNamespace := obj.Namespace
-		if obj.Spec.Job != nil && obj.Spec.Job.Namespace != "" {
-			execNamespace = obj.Spec.Job.Namespace
-		}
-
 		// Handle secrets auto-creation
 		secrets := s.SecretManager.Batch("tw-", obj.Name)
 		err = testworkflowresolver.ExtractCredentialsInWorkflow(obj, secrets.Append)
+		if err != nil {
+			return s.BadRequest(c, errPrefix, "auto-creating secrets", err)
+		}
+
+		// Get information about execution namespace
+		execNamespace, err := secretsNamespace(obj.Namespace, obj.Spec.Job, secrets.HasData())
 		if err != nil {
 			return s.BadRequest(c, errPrefix, "auto-creating secrets", err)
 		}
@@ -323,16 +322,15 @@ func (s *TestkubeAPI) UpdateTestWorkflowHandler() fiber.Handler {
 		obj.Namespace = workflow.Namespace
 		obj.Name = workflow.Name
 
-		// Get information about execution namespace
-		// TODO: Think what to do when it is dynamic - create in all execution namespaces?
-		execNamespace := obj.Namespace
-		if obj.Spec.Job != nil && obj.Spec.Job.Namespace != "" {
-			execNamespace = obj.Spec.Job.Namespace
-		}
-
 		// Handle secrets auto-creation
 		secrets := s.SecretManager.Batch("tw-", obj.Name)
 		err = testworkflowresolver.ExtractCredentialsInWorkflow(obj, secrets.Append)
+		if err != nil {
+			return s.BadRequest(c, errPrefix, "auto-creating secrets", err)
+		}
+
+		// Get information about execution namespace
+		execNamespace, err := secretsNamespace(obj.Namespace, obj.Spec.Job, secrets.HasData())
 		if err != nil {
 			return s.BadRequest(c, errPrefix, "auto-creating secrets", err)
 		}
@@ -569,7 +567,7 @@ func (s *TestkubeAPI) ExecuteTestWorkflowHandler() fiber.Handler {
 		})
 
 		if err != nil {
-			return s.InternalError(c, errPrefix, "execution error", err)
+			return s.ExecutionError(c, errPrefix, err)
 		}
 
 		s.Log.Debugw("executing test workflow", "name", name, "selector", selector)
@@ -650,7 +648,7 @@ func (s *TestkubeAPI) ReRunTestWorkflowExecutionHandler() fiber.Handler {
 		request.Config = make(map[string]string)
 		for key, value := range execution.ConfigParams {
 			if value.Sensitive {
-				return s.ClientError(c, errPrefix, errors.New("can't rerun test workflow execution with sensitive prameters"))
+				return s.ClientError(c, errPrefix, errors.New("can't rerun test workflow execution with sensitive parameters"))
 			}
 
 			if value.Truncated {
@@ -716,12 +714,18 @@ func (s *TestkubeAPI) ReRunTestWorkflowExecutionHandler() fiber.Handler {
 			RunningContext:     runningContext,
 			User:               user,
 			ExecutionReference: &executionID,
-			ResolvedWorkflow:   resolvedWorkflow,
-			SilentMode:         silentMode,
+			// The resolved id, not the path parameter: this endpoint accepts an
+			// execution name too, and the wire field is defined as an id.
+			//
+			// Unconditional, unlike Rerun above: every rerun records where it came
+			// from, not just one narrowed to specific test cases.
+			BaseExecutionId:  &execution.Id,
+			ResolvedWorkflow: resolvedWorkflow,
+			SilentMode:       silentMode,
 		})
 
 		if err != nil {
-			return s.InternalError(c, errPrefix, "execution error", err)
+			return s.ExecutionError(c, errPrefix, err)
 		}
 
 		s.Log.Debugw("rerunning test workflow execution", "id", executionID, "latest", latest)

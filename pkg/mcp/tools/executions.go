@@ -35,6 +35,7 @@ type ExecutionLogger interface {
 
 func FetchExecutionLogs(client ExecutionLogger) (tool mcp.Tool, handler server.ToolHandlerFunc) {
 	tool = mcp.NewTool("fetch_execution_logs",
+		readOnlyTool(),
 		mcp.WithDescription(FetchExecutionLogsDescription),
 		mcp.WithString("executionId",
 			mcp.Required(),
@@ -44,16 +45,16 @@ func FetchExecutionLogs(client ExecutionLogger) (tool mcp.Tool, handler server.T
 			mcp.Description("Return the last N lines of the log. Example: '50'"),
 		),
 		mcp.WithString("startLine",
-			mcp.Description("1-based line number to start reading from. Use with endLine for a range."),
+			mcp.Description("1-based line number of the whole log to start reading from, as shown in results. Use with endLine for a range."),
 		),
 		mcp.WithString("endLine",
-			mcp.Description("1-based line number to stop reading at (inclusive). Use with startLine for a range."),
+			mcp.Description("1-based line number of the whole log to stop reading at (inclusive). Use with startLine for a range."),
 		),
 		mcp.WithString("grep",
-			mcp.Description("Filter to lines containing this substring (e.g., grep=ERROR)."),
+			mcp.Description("Filter to lines containing this text, in any case (e.g., grep=error)."),
 		),
 		mcp.WithString("step",
-			mcp.Description("Filter to logs from a specific workflow step by reference name (e.g., 'run-tests', 'setup-env')."),
+			mcp.Description("Filter to logs from one workflow step by its ref (e.g., 'rljcn6k'), such as statusDetails.step from get_execution_info. Step names are not accepted."),
 		),
 		mcp.WithString("workerRef",
 			mcp.Description("Worker instance ref from the 'workers' array returned by get_execution_info (e.g., 'r72qph9'). ONLY use values from that array — do NOT use step refs from the main log metadata. When set, fetches that specific worker's logs instead of the main execution log."),
@@ -172,6 +173,7 @@ type ExecutionLister interface {
 
 func ListExecutions(client ExecutionLister) (tool mcp.Tool, handler server.ToolHandlerFunc) {
 	tool = mcp.NewTool("list_executions",
+		readOnlyTool(),
 		mcp.WithDescription(ListExecutionsDescription),
 		mcp.WithString("workflowName", mcp.Description(WorkflowNameDescription)),
 		mcp.WithString("selector", mcp.Description(SelectorDescription)),
@@ -230,6 +232,7 @@ type ExecutionInfoGetter interface {
 
 func GetExecutionInfo(client ExecutionInfoGetter) (tool mcp.Tool, handler server.ToolHandlerFunc) {
 	tool = mcp.NewTool("get_execution_info",
+		readOnlyTool(),
 		mcp.WithDescription(GetExecutionInfoDescription),
 		mcp.WithString("executionId", mcp.Required(), mcp.Description(ExecutionIdDescription)),
 		mcp.WithString("workflowName", mcp.Description(GetExecutionInfoWorkflowNameDescription)),
@@ -262,12 +265,94 @@ func GetExecutionInfo(client ExecutionInfoGetter) (tool mcp.Tool, handler server
 	return tool, handler
 }
 
+func GetExecutionWorkflow(client ExecutionInfoGetter) (tool mcp.Tool, handler server.ToolHandlerFunc) {
+	tool = mcp.NewTool("get_execution_workflow",
+		readOnlyTool(),
+		mcp.WithDescription(GetExecutionWorkflowDescription),
+		mcp.WithString("executionId", mcp.Required(), mcp.Description(ExecutionIdDescription)),
+		mcp.WithBoolean("resolved", mcp.Description(ResolvedWorkflowDescription)),
+	)
+
+	handler = func(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		executionId, err := RequiredParam[string](request, "executionId")
+		if err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
+
+		resolved, err := OptionalParam[bool](request, "resolved")
+		if err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
+
+		result, err := client.GetExecutionInfo(ctx, "", executionId)
+		if err != nil {
+			return mcp.NewToolResultError(fmt.Sprintf("Failed to get execution workflow: %v", err)), nil
+		}
+
+		formatted, err := formatters.FormatExecutionWorkflow(result, resolved)
+		if err != nil {
+			return mcp.NewToolResultError(fmt.Sprintf("Failed to get execution workflow: %v", err)), nil
+		}
+
+		return mcp.NewToolResultText(formatted), nil
+	}
+
+	return tool, handler
+}
+
+func CompareExecutionWorkflows(client ExecutionInfoGetter) (tool mcp.Tool, handler server.ToolHandlerFunc) {
+	tool = mcp.NewTool("compare_execution_workflows",
+		readOnlyTool(),
+		mcp.WithDescription(CompareExecutionWorkflowsDescription),
+		mcp.WithString("baseExecutionId", mcp.Required(), mcp.Description(BaseExecutionIdDescription)),
+		mcp.WithString("executionId", mcp.Required(), mcp.Description(ExecutionIdDescription)),
+		mcp.WithBoolean("resolved", mcp.Description(ResolvedWorkflowDescription)),
+	)
+
+	handler = func(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		baseExecutionId, err := RequiredParam[string](request, "baseExecutionId")
+		if err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
+
+		executionId, err := RequiredParam[string](request, "executionId")
+		if err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
+
+		resolved, err := OptionalParam[bool](request, "resolved")
+		if err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
+
+		base, err := client.GetExecutionInfo(ctx, "", baseExecutionId)
+		if err != nil {
+			return mcp.NewToolResultError(fmt.Sprintf("Failed to compare execution workflows: %v", err)), nil
+		}
+
+		result, err := client.GetExecutionInfo(ctx, "", executionId)
+		if err != nil {
+			return mcp.NewToolResultError(fmt.Sprintf("Failed to compare execution workflows: %v", err)), nil
+		}
+
+		formatted, err := formatters.FormatExecutionWorkflowDiff(base, result, resolved)
+		if err != nil {
+			return mcp.NewToolResultError(fmt.Sprintf("Failed to compare execution workflows: %v", err)), nil
+		}
+
+		return mcp.NewToolResultText(formatted), nil
+	}
+
+	return tool, handler
+}
+
 type ExecutionLookup interface {
 	LookupExecutionID(ctx context.Context, executionName string) (string, error)
 }
 
 func LookupExecutionId(client ExecutionLookup) (tool mcp.Tool, handler server.ToolHandlerFunc) {
 	tool = mcp.NewTool("lookup_execution_id",
+		readOnlyTool(),
 		mcp.WithDescription(LookupExecutionIdDescription),
 		mcp.WithString("executionName", mcp.Required(), mcp.Description(ExecutionNameDescription)),
 	)
@@ -360,6 +445,7 @@ type ExecutionTagUpdater interface {
 
 func UpdateExecutionTags(client ExecutionTagUpdater) (tool mcp.Tool, handler server.ToolHandlerFunc) {
 	tool = mcp.NewTool("update_execution_tags",
+		destructiveTool(),
 		mcp.WithDescription(UpdateExecutionTagsDescription),
 		mcp.WithString("executionId", mcp.Required(), mcp.Description(ExecutionIdDescription)),
 		mcp.WithObject("tags", mcp.Required(), mcp.Description(`Key-value tag pairs (e.g., {"env":"prod","bug":"found"}). Replaces all existing tags. Use {} to clear all tags.`)),
@@ -408,6 +494,7 @@ type WorkflowExecutionAborter interface {
 
 func AbortWorkflowExecution(client WorkflowExecutionAborter) (tool mcp.Tool, handler server.ToolHandlerFunc) {
 	tool = mcp.NewTool("abort_workflow_execution",
+		destructiveTool(),
 		mcp.WithDescription(AbortWorkflowExecutionDescription),
 		mcp.WithString("workflowName", mcp.Required(), mcp.Description(WorkflowNameDescription)),
 		mcp.WithString("executionId", mcp.Required(), mcp.Description(ExecutionIdDescription)),
@@ -440,12 +527,17 @@ func AbortWorkflowExecution(client WorkflowExecutionAborter) (tool mcp.Tool, han
 	return tool, handler
 }
 
+// ExecutionWaiter waits until every execution reaches a terminal status.
+// WaitForExecutions returns a JSON array of the final TestWorkflowExecution
+// records, in the order of executionIds, because FormatWaitForExecutions reads
+// id, name and result from them.
 type ExecutionWaiter interface {
 	WaitForExecutions(ctx context.Context, executionIds []string) (string, error)
 }
 
 func WaitForExecutions(client ExecutionWaiter) (tool mcp.Tool, handler server.ToolHandlerFunc) {
 	tool = mcp.NewTool("wait_for_executions",
+		readOnlyTool(),
 		mcp.WithDescription(WaitForExecutionsDescription),
 		mcp.WithString("executionIds", mcp.Required(), mcp.Description(ExecutionIdsDescription)),
 		mcp.WithString("timeoutMinutes", mcp.Description(TimeoutMinutesDescription)),

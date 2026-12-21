@@ -2,11 +2,20 @@ package commands
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/kubeshop/testkube/pkg/api/v1/testkube"
+	"github.com/kubeshop/testkube/pkg/cloud"
+
+	"github.com/kballard/go-shellquote"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -553,4 +562,329 @@ func TestSetupCredentialStore(t *testing.T) {
 		_, err := os.Stat(filepath.Join(tmpDir, ".gitconfig"))
 		assert.True(t, os.IsNotExist(err), "git config should not be created without credentials")
 	})
+}
+
+func TestCloneError_Reason(t *testing.T) {
+	tests := []struct {
+		name string
+		err  error
+		want testkube.StopReason
+	}{
+		{
+			name: "a repository without a credential",
+			err:  fmt.Errorf("error cloning repository: %w", gitOutputError("fatal: could not read Username for 'https://github.com': terminal prompts disabled")),
+			want: testkube.StopReasonGitAuthFailed,
+		},
+		{
+			name: "a credential that the server refused",
+			err:  gitOutputError("remote: Invalid username or token.", "fatal: Authentication failed for 'https://github.com/org/private.git/'"),
+			want: testkube.StopReasonGitAuthFailed,
+		},
+		{
+			name: "an SSH key that the server refused",
+			err:  gitOutputError("git@github.com: Permission denied (publickey).", "fatal: Could not read from remote repository."),
+			want: testkube.StopReasonGitAuthFailed,
+		},
+		{
+			name: "a token without access to the repository",
+			err:  gitOutputError("fatal: unable to access 'https://github.com/org/private.git/': The requested URL returned error: HTTP 403"),
+			want: testkube.StopReasonGitAuthFailed,
+		},
+		{
+			name: "a repository that does not exist",
+			err:  gitOutputError("fatal: repository 'https://github.com/org/absent.git/' not found"),
+			want: testkube.StopReasonGitCloneFailed,
+		},
+		{
+			name: "a revision that does not exist",
+			err:  gitOutputError("fatal: couldn't find remote ref refs/heads/absent"),
+			want: testkube.StopReasonGitCloneFailed,
+		},
+		{
+			name: "a host that does not resolve is unreachable",
+			err:  gitOutputError("fatal: unable to access 'https://git.invalid/': Could not resolve host: git.invalid"),
+			want: testkube.StopReasonGitUnreachable,
+		},
+		{
+			name: "a server that refuses the connection is unreachable",
+			err:  gitOutputError("fatal: unable to access 'https://git.example.com/org/repo.git/': Failed to connect to git.example.com port 443: Connection refused"),
+			want: testkube.StopReasonGitUnreachable,
+		},
+		{
+			name: "an error that git did not write is a clone failure, even with the text of a refusal",
+			err:  errors.New("setting up authentication: GitHub App token: Authentication failed"),
+			want: testkube.StopReasonGitCloneFailed,
+		},
+		{
+			name: "a token that git sends and the server refuses with 403",
+			err:  gitOutputError("fatal: unable to access 'https://github.com/org/private.git/': The requested URL returned error: 403"),
+			want: testkube.StopReasonGitAuthFailed,
+		},
+		{
+			name: "a branch that the remote does not have",
+			err:  gitOutputError("warning: Could not find remote branch absent to clone.", "fatal: Remote branch absent not found in upstream origin"),
+			want: testkube.StopReasonGitCloneFailed,
+		},
+		{
+			name: "a revision that checkout does not know",
+			err:  fmt.Errorf("checking out revision: %w", gitOutputError("error: pathspec 'absent' did not match any file(s) known to git")),
+			want: testkube.StopReasonGitCloneFailed,
+		},
+		{
+			name: "a URI that does not parse",
+			err:  errors.New("invalid repository URI: parse \"://bad\": missing protocol scheme"),
+			want: testkube.StopReasonGitCloneFailed,
+		},
+		{
+			name: "a toolkit image without git has no code",
+			err:  fmt.Errorf("error cloning repository: %w", errors.New("exec: \"git\": executable file not found in $PATH")),
+			want: "",
+		},
+		{
+			name: "a certificate that git does not trust has no code",
+			err:  gitOutputError("fatal: unable to access 'https://git.example.com/org/repo.git/': SSL certificate problem: unable to get local issuer certificate"),
+			want: "",
+		},
+		{
+			name: "a server error from a proxy has no code",
+			err:  gitOutputError("fatal: unable to access 'https://git.example.com/org/repo.git/': The requested URL returned error: 502"),
+			want: "",
+		},
+		{
+			name: "a text of a refusal outside the output of git does not count",
+			err:  fmt.Errorf("Authentication failed: %w", gitOutputError("fatal: repository 'https://github.com/org/absent.git/' not found")),
+			want: testkube.StopReasonGitCloneFailed,
+		},
+		{
+			name: "a text of the network outside the output of git does not count",
+			err:  fmt.Errorf("connection refused: %w", gitOutputError("fatal: couldn't find remote ref refs/heads/absent")),
+			want: testkube.StopReasonGitCloneFailed,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, (&cloneError{err: tt.err}).Reason())
+		})
+	}
+}
+
+// gitOutputError builds the error that runGit returns when git writes the lines to its standard error
+// and exits with the code 128.
+func gitOutputError(lines ...string) error {
+	diagnostic := &diagnosticLine{diagnostics: gitDiagnostics}
+	for _, line := range lines {
+		_, _ = diagnostic.Write([]byte(line + "\n"))
+	}
+	return &CommandError{Err: errors.New("exit status 128"), Line: diagnostic.Line(), Note: diagnostic.note}
+}
+
+func TestCloneMessage(t *testing.T) {
+	tests := []struct {
+		name string
+		uri  string
+		err  error
+		want string
+	}{
+		{
+			name: "a repository without credentials says that git received none",
+			uri:  "https://github.com/org/private.git",
+			err:  fmt.Errorf("error cloning repository: initializing sparse repository: %w", gitOutputError("fatal: could not read Username for 'https://github.com': terminal prompts disabled")),
+			want: "Git cannot authenticate to github.com: the repository needs credentials, and git received none.",
+		},
+		{
+			name: "refused credentials say that the server refused them",
+			uri:  "https://github.com/org/private.git",
+			err:  fmt.Errorf("error cloning repository: %w", gitOutputError("fatal: Authentication failed for 'https://github.com/org/private.git/'")),
+			want: "Git cannot authenticate to github.com: the server refused the credentials.",
+		},
+		{
+			name: "a token without access says that the server refused the credentials",
+			uri:  "https://github.com/org/private.git",
+			err:  fmt.Errorf("error cloning repository: %w", gitOutputError("fatal: unable to access 'https://github.com/org/private.git/': The requested URL returned error: HTTP 403")),
+			want: "Git cannot authenticate to github.com: the server refused the credentials.",
+		},
+		{
+			name: "a refusal in another case of letters is found",
+			uri:  "https://github.com/org/private.git",
+			err:  fmt.Errorf("error cloning repository: %w", gitOutputError("remote: Invalid username or password.")),
+			want: "Git cannot authenticate to github.com: the server refused the credentials.",
+		},
+		{
+			name: "a refused SSH key in the line of git says that the server refused the key",
+			uri:  "git@gitlab.com:org/private.git",
+			err:  fmt.Errorf("error cloning repository: %w", gitOutputError("fatal: Could not read from remote repository. Permission denied (publickey).")),
+			want: "Git cannot authenticate to gitlab.com: the server refused the SSH key.",
+		},
+		{
+			name: "a refused SSH key on its own line says that the server refused the key",
+			uri:  "git@github.com:org/private.git",
+			err:  fmt.Errorf("error cloning repository: %w", gitOutputError("git@github.com: Permission denied (publickey).", "fatal: Could not read from remote repository.")),
+			want: "Git cannot authenticate to github.com: the server refused the SSH key.",
+		},
+		{
+			name: "another failure keeps the line of git without its severity",
+			uri:  "https://github.com/org/absent.git",
+			err:  fmt.Errorf("error cloning repository: %w", gitOutputError("fatal: repository 'https://github.com/org/absent.git/' not found")),
+			want: "repository 'https://github.com/org/absent.git/' not found",
+		},
+		{
+			name: "a failure without a line of git keeps the error",
+			uri:  "https://github.com/org/repo.git",
+			err:  errors.New("setting up SSH key: invalid key"),
+			want: "setting up SSH key: invalid key",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, cloneMessage(tt.uri, tt.err))
+		})
+	}
+}
+
+type fixtureGitLabAccess struct {
+	url, revision string
+	err           error
+}
+
+func (f *fixtureGitLabAccess) GetGitAccess(_ context.Context, url, revision string) (*cloud.GetGitAccessResponse, error) {
+	f.url = url
+	f.revision = revision
+	return &cloud.GetGitAccessResponse{Url: "https://relay.example.test/git-relay/lease/repo.git", Username: "testkube", Token: "temporary-lease-token"}, f.err
+}
+
+// Checkout requests the exact revision and receives relay access instead of a provider token.
+func TestGitLabCheckoutAuthentication(t *testing.T) {
+	uri, err := url.Parse("https://gitlab.example.test/group/nested/repo.git")
+	require.NoError(t, err)
+	client := &fixtureGitLabAccess{}
+	opts := &CloneOptions{AuthType: "gitlab", Revision: "exact-admitted-sha"}
+	require.NoError(t, setupGitLabAuthentication(t.Context(), uri, opts, client))
+	require.Equal(t, "exact-admitted-sha", client.revision)
+	require.Equal(t, "https://gitlab.example.test/group/nested/repo.git", client.url)
+	require.Equal(t, "relay.example.test", uri.Host)
+	token, ok := uri.User.Password()
+	require.True(t, ok)
+	require.Equal(t, "temporary-lease-token", token)
+	client.err = errors.New("unsupported RPC")
+	err = setupGitLabAuthentication(t.Context(), uri, opts, client)
+	require.ErrorContains(t, err, "update the control plane and Runner")
+}
+
+// A branch advancing after admission must not change the commit checked out by the toolkit.
+func TestCloneUsesAdmittedCommitAfterBranchAdvances(t *testing.T) {
+	source := t.TempDir()
+	git := func(dir string, args ...string) string {
+		cmd := exec.CommandContext(t.Context(), "git", args...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
+		output, err := cmd.CombinedOutput()
+		require.NoError(t, err, string(output))
+		return strings.TrimSpace(string(output))
+	}
+	git(source, "init", "--initial-branch=main")
+	git(source, "config", "user.name", "Fixture")
+	git(source, "config", "user.email", "fixture@example.test")
+	require.NoError(t, os.WriteFile(filepath.Join(source, "commit.txt"), []byte("admitted"), 0600))
+	git(source, "add", "commit.txt")
+	git(source, "commit", "-m", "initial")
+	admitted := git(source, "rev-parse", "HEAD")
+	require.NoError(t, os.WriteFile(filepath.Join(source, "commit.txt"), []byte("newer"), 0600))
+	git(source, "commit", "-am", "advance")
+	for _, sparse := range []bool{false, true} {
+		t.Run(fmt.Sprintf("sparse=%t", sparse), func(t *testing.T) {
+			uri, err := url.Parse("https://testkube:fixture-lease-token@relay.example.test/git-relay/lease/repo.git")
+			require.NoError(t, err)
+			cleanup, configArgs, err := setupGitLabCredentialStore(uri)
+			require.NoError(t, err)
+			defer cleanup()
+			destination := filepath.Join(t.TempDir(), "checkout")
+			var paths []string
+			if sparse {
+				paths = []string{"commit.txt"}
+			}
+			require.NoError(t, performClone((&url.URL{Scheme: "file", Path: source}).String(), destination, configArgs, nil, &CloneOptions{Revision: admitted, Verbosity: "quiet"}, paths))
+			require.Equal(t, admitted, git(destination, "rev-parse", "HEAD"))
+			data, err := os.ReadFile(filepath.Join(destination, "commit.txt"))
+			require.NoError(t, err)
+			require.Equal(t, "admitted", string(data))
+			repoConfig, err := os.ReadFile(filepath.Join(destination, ".git", "config"))
+			require.NoError(t, err)
+			require.NotContains(t, string(repoConfig), "credential")
+			require.NotContains(t, string(repoConfig), "fixture-lease-token")
+		})
+	}
+}
+
+// The production toolkit runs without a writable HOME. Git must still receive
+// its relay lease, and cleanup must remove the private credential file.
+func TestGitLabCredentialStoreWithoutWritableHome(t *testing.T) {
+	home := filepath.Join(t.TempDir(), "not-a-directory")
+	require.NoError(t, os.WriteFile(home, []byte("fixture"), 0600))
+	t.Setenv("HOME", home)
+	t.Setenv("GIT_CONFIG_GLOBAL", "/dev/null")
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	t.Setenv("GIT_TERMINAL_PROMPT", "0")
+	uri, err := url.Parse("http://testkube:fixture-lease-token@relay.example.test/git-relay/lease/repo.git")
+	require.NoError(t, err)
+	cleanup, configArgs, err := setupGitLabCredentialStore(uri)
+	require.NoError(t, err)
+	defer cleanup()
+	helper, err := shellquote.Split(strings.TrimPrefix(configArgs[len(configArgs)-1], "credential.helper="))
+	require.NoError(t, err)
+	require.Len(t, helper, 3)
+	credentialFile := helper[2]
+	info, err := os.Stat(credentialFile)
+	require.NoError(t, err)
+	require.Equal(t, os.FileMode(0600), info.Mode().Perm())
+	cmd := exec.CommandContext(t.Context(), "git", append(configArgs, "credential", "fill")...)
+	cmd.Stdin = strings.NewReader("protocol=http\nhost=relay.example.test\n\n")
+	data, err := cmd.Output()
+	require.NoError(t, err)
+	require.Contains(t, string(data), "username=testkube")
+	require.Contains(t, string(data), "password=fixture-lease-token")
+	uri.User = nil
+	require.NotContains(t, uri.String(), "fixture-lease-token")
+	cleanup()
+	require.Equal(t, "/dev/null", os.Getenv("GIT_CONFIG_GLOBAL"))
+	_, err = os.Stat(filepath.Dir(credentialFile))
+	require.True(t, os.IsNotExist(err))
+}
+
+// Private relay credentials must not hide the Runner's CA or proxy configuration.
+func TestGitLabCredentialStorePreservesConnectionSettings(t *testing.T) {
+	for _, explicit := range []bool{false, true} {
+		t.Run(fmt.Sprintf("explicit-global-config=%t", explicit), func(t *testing.T) {
+			home := t.TempDir()
+			config := filepath.Join(home, ".gitconfig")
+			require.NoError(t, os.WriteFile(config, []byte("[http]\n\tsslCAInfo = /mounted/organization-ca.pem\n\tproxy = http://egress-proxy.example.test:3128\n[credential]\n\thelper = !exit 77\n\tuseHttpPath = true\n"), 0600))
+			t.Setenv("HOME", home)
+			t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+			t.Setenv("GIT_TERMINAL_PROMPT", "0")
+			t.Setenv("GIT_CONFIG_GLOBAL", config)
+			if !explicit {
+				require.NoError(t, os.Unsetenv("GIT_CONFIG_GLOBAL"))
+			}
+			before, existed := os.LookupEnv("GIT_CONFIG_GLOBAL")
+			uri, err := url.Parse("https://testkube:fixture-lease-token@relay.example.test/git-relay/lease/repo.git")
+			require.NoError(t, err)
+			cleanup, configArgs, err := setupGitLabCredentialStore(uri)
+			require.NoError(t, err)
+			defer cleanup()
+			after, exists := os.LookupEnv("GIT_CONFIG_GLOBAL")
+			require.Equal(t, existed, exists)
+			require.Equal(t, before, after)
+			for key, expected := range map[string]string{"http.sslCAInfo": "/mounted/organization-ca.pem", "http.proxy": "http://egress-proxy.example.test:3128"} {
+				cmd := exec.CommandContext(t.Context(), "git", append(configArgs, "config", "--get", key)...)
+				data, err := cmd.Output()
+				require.NoError(t, err)
+				require.Equal(t, expected, strings.TrimSpace(string(data)))
+			}
+			// useHttpPath and an inherited helper must not interfere with relay access.
+			cmd := exec.CommandContext(t.Context(), "git", append(configArgs, "credential", "fill")...)
+			cmd.Stdin = strings.NewReader("protocol=https\nhost=relay.example.test\npath=git-relay/lease/repo.git\n\n")
+			data, err := cmd.Output()
+			require.NoError(t, err)
+			require.Contains(t, string(data), "password=fixture-lease-token")
+		})
+	}
 }

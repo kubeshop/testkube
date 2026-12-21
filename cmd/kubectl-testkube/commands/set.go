@@ -4,6 +4,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/kubeshop/testkube/cmd/kubectl-testkube/commands/context"
+	"github.com/kubeshop/testkube/cmd/kubectl-testkube/commands/maintenance"
 	"github.com/kubeshop/testkube/pkg/ui"
 )
 
@@ -21,6 +22,7 @@ func NewSetCmd() *cobra.Command {
 	}
 
 	cmd.AddCommand(context.NewSetContextCmd())
+	cmd.AddCommand(maintenance.NewSetMaintenanceModeCmd())
 
 	return cmd
 }

@@ -55,11 +55,13 @@ func TestAgentCapabilities_Features(t *testing.T) {
 		cfg.EnableCronJobs = "true"
 		cfg.EnableCloudWebhooks = true
 		cfg.GitOpsSyncKubernetesToCloudEnabled = true
+		cfg.GitOpsSyncControlPlaneResourcesEnabled = true
 		cfg.FeatureCloudStorage = true
 		cfg.TracingEnabled = true
 		cfg.FloatingRunner = true
 
 		caps := AgentCapabilities(cfg)
+		assert.Contains(t, caps, "execution")
 		assert.Contains(t, caps, "runner")
 		assert.Contains(t, caps, "floating-runner")
 		assert.Contains(t, caps, "k8s-controllers")
@@ -68,6 +70,7 @@ func TestAgentCapabilities_Features(t *testing.T) {
 		assert.Contains(t, caps, "webhooks")
 		assert.Contains(t, caps, "cloud-webhooks")
 		assert.Contains(t, caps, "gitops-sync")
+		assert.Contains(t, caps, "gitops-controlplane-resources")
 		assert.Contains(t, caps, "cloud-storage")
 		assert.Contains(t, caps, "tracing")
 	})
@@ -79,6 +82,7 @@ func TestAgentCapabilities_Features(t *testing.T) {
 		cfg.EnableCronJobs = "false"
 
 		caps := AgentCapabilities(cfg)
+		assert.NotContains(t, caps, "execution")
 		assert.NotContains(t, caps, "runner")
 		assert.NotContains(t, caps, "webhooks")
 		assert.NotContains(t, caps, "cron-jobs")
@@ -86,6 +90,7 @@ func TestAgentCapabilities_Features(t *testing.T) {
 		assert.NotContains(t, caps, "k8s-controllers")
 		assert.NotContains(t, caps, "cloud-webhooks")
 		assert.NotContains(t, caps, "gitops-sync")
+		assert.NotContains(t, caps, "gitops-controlplane-resources")
 		assert.NotContains(t, caps, "cloud-storage")
 		assert.NotContains(t, caps, "tracing")
 	})

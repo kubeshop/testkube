@@ -15,6 +15,7 @@ import (
 	"github.com/kubeshop/testkube/pkg/api/v1/testkube"
 	"github.com/kubeshop/testkube/pkg/cloud"
 	"github.com/kubeshop/testkube/pkg/event"
+	"github.com/kubeshop/testkube/pkg/maintenance"
 	"github.com/kubeshop/testkube/pkg/runner"
 )
 
@@ -35,6 +36,19 @@ type executor struct {
 	agentId              string
 	emitter              event.Interface
 	runner               runner.RunnerExecute
+	maintenance          maintenance.State
+}
+
+// Option configures the executor.
+type Option func(*executor)
+
+// WithMaintenance makes Execute refuse with an error wrapping maintenance.ErrMaintenance while
+// state is in cordon or read-only. It covers every local source of executions: the API, the
+// TestWorkflowExecution controller, crons and triggers.
+func WithMaintenance(state maintenance.State) Option {
+	return func(e *executor) {
+		e.maintenance = state
+	}
 }
 
 func New(
@@ -45,8 +59,9 @@ func New(
 	organizationId string,
 	defaultEnvironmentId string,
 	agentId string,
+	opts ...Option,
 ) TestWorkflowExecutor {
-	return &executor{
+	e := &executor{
 		agentId:              agentId,
 		grpcClient:           grpcClient,
 		apiKey:               apiKey,
@@ -55,9 +70,27 @@ func New(
 		organizationId:       organizationId,
 		defaultEnvironmentId: defaultEnvironmentId,
 	}
+	for _, opt := range opts {
+		opt(e)
+	}
+	return e
 }
 
+// ScheduleInterruptedError reports that the reply stream of a schedule request broke after the
+// request was accepted. Executions may have been created even though the reply is incomplete, so
+// callers must not repeat the request.
+type ScheduleInterruptedError struct {
+	Err error
+}
+
+func (e *ScheduleInterruptedError) Error() string { return e.Err.Error() }
+
+func (e *ScheduleInterruptedError) Unwrap() error { return e.Err }
+
 func (e *executor) Execute(ctx context.Context, req *cloud.ScheduleRequest) ([]testkube.TestWorkflowExecution, error) {
+	if err := maintenance.CheckNewWork(e.maintenance); err != nil {
+		return nil, err
+	}
 	environmentId := e.defaultEnvironmentId
 
 	ch := make(chan *testkube.TestWorkflowExecution)
@@ -99,7 +132,9 @@ func (e *executor) Execute(ctx context.Context, req *cloud.ScheduleRequest) ([]t
 	}
 
 	if resultStream.Error() != nil {
-		return nil, resultStream.Error()
+		// The scheduler saves the executions before it replies, so a broken reply stream does not
+		// mean that nothing was scheduled. Return what was received and tag the error.
+		return results, &ScheduleInterruptedError{Err: resultStream.Error()}
 	}
 
 	return results, nil

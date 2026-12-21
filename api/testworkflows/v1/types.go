@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 
 	corev1 "k8s.io/api/core/v1"
-	"k8s.io/apimachinery/pkg/util/intstr"
 
 	commonv1 "github.com/kubeshop/testkube/api/common/v1"
 )
@@ -43,10 +42,10 @@ type ContainerConfig struct {
 
 type Resources struct {
 	// resource limits for the container
-	Limits map[corev1.ResourceName]intstr.IntOrString `json:"limits,omitempty" expr:"template,template"`
+	Limits map[corev1.ResourceName]ConfigValue `json:"limits,omitempty" expr:"template,template"`
 
 	// resource requests for the container
-	Requests map[corev1.ResourceName]intstr.IntOrString `json:"requests,omitempty" expr:"template,template"`
+	Requests map[corev1.ResourceName]ConfigValue `json:"requests,omitempty" expr:"template,template"`
 }
 
 type EnvVar struct {
@@ -63,7 +62,7 @@ type JobConfig struct {
 	Annotations map[string]string `json:"annotations,omitempty" expr:"template,template"`
 
 	// namespace for execution of test workflow
-	Namespace string `json:"namespace,omitempty"`
+	Namespace string `json:"namespace,omitempty" expr:"template"`
 
 	// duration in seconds the job may be active on the node
 	ActiveDeadlineSeconds *int64 `json:"activeDeadlineSeconds,omitempty" expr:"ignore"`
@@ -125,6 +124,15 @@ type PodConfig struct {
 	// If specified, indicates the pod's priority.
 	PriorityClassName string `json:"priorityClassName,omitempty" expr:"template"`
 
+	// RuntimeClassName refers to a RuntimeClass object to run the pod with, for example a sandboxed runtime.
+	RuntimeClassName *string `json:"runtimeClassName,omitempty" expr:"template"`
+
+	// If specified, the pod will be dispatched by the specified scheduler.
+	SchedulerName string `json:"schedulerName,omitempty" expr:"template"`
+
+	// Use the host's user namespace. Set to false to run the pod in its own user namespace.
+	HostUsers *bool `json:"hostUsers,omitempty" expr:"template"`
+
 	// The priority value. Various system components use this field to find the priority of the pod.
 	Priority *int32 `json:"priority,omitempty" expr:"ignore"`
 
@@ -147,6 +155,19 @@ type PodConfig struct {
 
 	// Whether to allow a pod to have access to the host process ID namespace
 	HostPID *bool `json:"hostPID,omitempty" expr:"template"`
+
+	// Use the host's network namespace. Like hostPID, it is only allowed when low security fields are enabled.
+	HostNetwork *bool `json:"hostNetwork,omitempty" expr:"template"`
+
+	// Use the host's IPC namespace. Like hostPID, it is only allowed when low security fields are enabled.
+	HostIPC *bool `json:"hostIPC,omitempty" expr:"template"`
+
+	// If true, the pod's hostname is set to its fully qualified domain name, built from hostname and subdomain.
+	SetHostnameAsFQDN *bool `json:"setHostnameAsFQDN,omitempty" expr:"template"`
+
+	// Pod-level resource requests and limits, shared by all containers in the pod,
+	// including the ones Testkube adds. Requires Kubernetes 1.34+ (PodLevelResources).
+	Resources *Resources `json:"resources,omitempty" expr:"include"`
 }
 
 type NotificationsConfig struct {
@@ -235,7 +256,7 @@ type CronJobConfig struct {
 	// annotations to attach to the cron job
 	Annotations map[string]string `json:"annotations,omitempty" expr:"template,template"`
 	// configuration to pass for the workflow
-	Config map[string]intstr.IntOrString `json:"config,omitempty" expr:"template,template"`
+	Config map[string]ConfigValue `json:"config,omitempty" expr:"template,template"`
 	// Targets helps decide on which runner the execution is scheduled.
 	Target *commonv1.Target `json:"target,omitempty" expr:"include"`
 	// cron timezone
@@ -251,4 +272,32 @@ type TestWorkflowExecutionSchema struct {
 
 	// When true, SilentMode is activated for all executions (Webhooks, Insights, Health, Metrics, Cdevents all set to true).
 	Silent *bool `json:"silent,omitempty" expr:"template"`
+
+	// Retry reruns the whole workflow when the execution ends for a cause the policy lists.
+	// It is not the step-level retry: that one reruns a step inside the same pod.
+	Retry *ExecutionRetryPolicy `json:"retry,omitempty" expr:"include"`
+}
+
+// ExecutionRetryCause is a class of failure that an execution retry may answer.
+// +kubebuilder:validation:Enum=infrastructure;timeout;oom
+type ExecutionRetryCause string
+
+const (
+	// ExecutionRetryCauseInfrastructure is the cluster taking the pod away: evicted, preempted, node-shutdown, unschedulable.
+	ExecutionRetryCauseInfrastructure ExecutionRetryCause = "infrastructure"
+	// ExecutionRetryCauseTimeout is an execution-timeout stop.
+	ExecutionRetryCauseTimeout ExecutionRetryCause = "timeout"
+	// ExecutionRetryCauseOOM is an oom-killed stop.
+	ExecutionRetryCauseOOM ExecutionRetryCause = "oom"
+)
+
+type ExecutionRetryPolicy struct {
+	// how many automatic retries follow a run that a person started or a schedule triggered; a manual rerun starts a new budget
+	// +kubebuilder:validation:Required
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=10
+	Count int32 `json:"count,omitempty"`
+
+	// the causes that are retried (defaults to: infrastructure)
+	On []ExecutionRetryCause `json:"on,omitempty"`
 }

@@ -34,7 +34,7 @@ func AgentCapabilities(cfg *config.Config) []string {
 	}
 
 	if !cfg.DisableRunner {
-		caps = append(caps, "runner")
+		caps = append(caps, "execution", "runner")
 	}
 	if cfg.FloatingRunner {
 		caps = append(caps, "floating-runner")
@@ -59,6 +59,9 @@ func AgentCapabilities(cfg *config.Config) []string {
 	}
 	if cfg.GitOpsSyncKubernetesToCloudEnabled {
 		caps = append(caps, "gitops-sync")
+		if cfg.GitOpsSyncControlPlaneResourcesEnabled {
+			caps = append(caps, "gitops-controlplane-resources")
+		}
 	}
 	if cfg.FeatureCloudStorage {
 		caps = append(caps, "cloud-storage")

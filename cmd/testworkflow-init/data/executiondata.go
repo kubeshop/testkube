@@ -16,13 +16,25 @@ import (
 func ExecutionRegistry() *executiondata.Registry {
 	registry := executiondata.NewRegistry()
 	for _, raw := range GetState().GetOutputsWithPrefix(executiondata.ExecutionInstructionPrefix) {
-		var entries []executiondata.Execution
-		if err := json.Unmarshal([]byte(raw), &entries); err != nil {
+		// Writers emit {"executions":[...]}. A previous version emitted a bare array and we still
+		// parse that here in case there is a pod running the previous binary.
+		trimmed := strings.TrimSpace(raw)
+		var group executiondata.ExecutionGroup
+		var err error
+		if trimmed != "" && trimmed[0] == '[' {
+			err = json.Unmarshal([]byte(trimmed), &group.Executions)
+		} else {
+			err = json.Unmarshal([]byte(trimmed), &group)
+		}
+		if err != nil {
 			output.Std.Warnf("warn: could not read executed test workflow: %s\n", err.Error())
 			continue
 		}
-		for _, entry := range entries {
+		for _, entry := range group.Executions {
 			registry.Add(entry)
+		}
+		if group.Ambiguous && len(group.Executions) > 0 {
+			registry.MarkAmbiguous(group.Executions[0].Key())
 		}
 	}
 	return registry
@@ -42,6 +54,7 @@ func ExecutionDataMachineFor(registry *executiondata.Registry) expressions.Machi
 		Registry:       registry,
 		Repository:     ExecutionDataRepository(),
 		ParentIds:      ParentExecutionIds(),
+		RerunId:        RerunExecutionId(),
 		ArtifactClient: ArtifactClient(),
 	})
 }
@@ -64,6 +77,7 @@ func ExecutionResolver(registry *executiondata.Registry) executiondata.Resolver 
 		Registry:   registry,
 		Repository: ExecutionDataRepository(),
 		ParentIds:  ParentExecutionIds(),
+		RerunId:    RerunExecutionId(),
 	}
 }
 
@@ -87,4 +101,17 @@ func ParentExecutionIds() []string {
 		}
 	}
 	return ids
+}
+
+// RerunExecutionId is the execution this one is a rerun of, empty when it is not
+// one. It is what the reserved "rerun" reference resolves to.
+//
+// An original run records a lineage whose BaseId is empty and must return ""
+// here: returning RootId instead would make every execution a rerun of itself.
+func RerunExecutionId() string {
+	lineage := GetState().InternalConfig.Execution.Lineage
+	if lineage == nil {
+		return ""
+	}
+	return lineage.BaseId
 }

@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -49,9 +50,9 @@ func handleRetryAction(step *data.StepData, action *lite.ActionRetry) {
 	})
 }
 
-func handleContainerTransition(container *lite.LiteActionContainer, actions []lite.LiteAction, currentIndex int, state interface{ GetStep(string) *data.StepData }, stdout interface{ SetSensitiveWords([]string) }) (*lite.LiteActionContainer, error) {
+func handleContainerTransition(execCtx context.Context, container *lite.LiteActionContainer, actions []lite.LiteAction, currentIndex int, state interface{ GetStep(string) *data.StepData }, stdout interface{ SetSensitiveWords([]string) }) (*lite.LiteActionContainer, error) {
 	orchestration.Setup.SetConfig(container.Config)
-	err := orchestration.Setup.AdvanceEnv()
+	err := orchestration.Setup.AdvanceEnv(execCtx)
 	if err != nil {
 		for _, next := range actions[currentIndex:] {
 			if next.Type() != lite.ActionTypeStart || *next.Start == "" {
@@ -76,7 +77,7 @@ func handleSetupAction(action *lite.ActionSetup, ctx *ExecutionContext) (bool, e
 	default:
 	}
 
-	err := orchestration.Setup.UseEnv(constants.EnvGroupDebug)
+	err := orchestration.Setup.UseEnv(ctx.Context, constants.EnvGroupDebug)
 	if err != nil {
 		return false, err
 	}
@@ -109,7 +110,7 @@ func handleExecuteAction(action *lite.ActionExecute, ctx *ExecutionContext) Acti
 		return ActionResult{ContinueExecution: true}
 	}
 
-	err := orchestration.Setup.UseCurrentEnv()
+	err := orchestration.Setup.UseCurrentEnv(ctx.Context)
 	if err != nil {
 		return ActionResult{
 			ContinueExecution: false,
@@ -120,9 +121,13 @@ func handleExecuteAction(action *lite.ActionExecute, ctx *ExecutionContext) Acti
 	if action.Toolkit {
 		serialized, _ := json.Marshal(ctx.InternalConfig)
 		_ = os.Setenv("TK_CFG", string(serialized))
+		_ = os.Setenv(constants.EnvStepErrorFile, constants.StepErrorPath)
+		_ = os.Setenv(constants.EnvStepReasonFile, constants.StepReasonPath)
 	} else {
 		_ = os.Unsetenv("TK_REF")
 		_ = os.Unsetenv("TK_CFG")
+		_ = os.Unsetenv(constants.EnvStepErrorFile)
+		_ = os.Unsetenv(constants.EnvStepReasonFile)
 	}
 
 	leaf := []*data.StepData{step}
@@ -177,6 +182,10 @@ func handleExecuteAction(action *lite.ActionExecute, ctx *ExecutionContext) Acti
 	finalizeTimeout()
 
 	if step.IsFinished() {
+		// The timeout of the step or of a parent group can end before the step starts. The run command does not run then.
+		if *step.Status == constants.StepStatusTimeout {
+			orchestration.FinishTimedOutExecution(step)
+		}
 		return ActionResult{ContinueExecution: true}
 	}
 
@@ -219,7 +228,7 @@ func handleExecuteAction(action *lite.ActionExecute, ctx *ExecutionContext) Acti
 			func() {
 				commands.Run(ctx.Context, *action, *ctx.CurrentContainer)
 			},
-			scrapeMetricsPostProcessor(config.Dir, step.Ref, ctx.InternalConfig),
+			scrapeMetricsPostProcessor(ctx.Context, config.Dir, step.Ref, ctx.InternalConfig),
 		)
 
 		stopTimeoutWatcher()
@@ -230,7 +239,13 @@ func handleExecuteAction(action *lite.ActionExecute, ctx *ExecutionContext) Acti
 
 		_ = orchestration.Executions.Kill()
 
-		if !shouldRetry(step, hasTimeout.Load(), hasOwnTimeout.Load(), ctx.Stdout) {
+		// A signal from outside aborted the execution group, so the next attempt cannot run.
+		// Stop before the iteration hint, because that hint starts a new attempt and clears the message of this attempt.
+		if orchestration.Executions.IsAborted() {
+			break
+		}
+
+		if !shouldRetry(ctx.Context, step, hasTimeout.Load(), hasOwnTimeout.Load(), ctx.Stdout) {
 			break
 		}
 
@@ -377,7 +392,7 @@ func uploadMetricsFiles(storage artifacts.InternalArtifactStorage, files []metri
 	return errors.Join(errs...)
 }
 
-func scrapeMetricsPostProcessor(path, step string, config testworkflowconfig.InternalConfig) func() error {
+func scrapeMetricsPostProcessor(ctx context.Context, path, step string, config testworkflowconfig.InternalConfig) func() error {
 	return func() error {
 		// When the recorder produced nothing, there is nothing to upload and
 		// connecting to the storage would only stall the step for the
@@ -387,7 +402,7 @@ func scrapeMetricsPostProcessor(path, step string, config testworkflowconfig.Int
 			return err
 		}
 
-		err = orchestration.Setup.UseCurrentEnv()
+		err = orchestration.Setup.UseCurrentEnv(ctx)
 		if err != nil {
 			return fmt.Errorf("failed to configure environment for scraping metrics: %v", err)
 		}
@@ -407,7 +422,7 @@ func scrapeMetricsPostProcessor(path, step string, config testworkflowconfig.Int
 	}
 }
 
-func shouldRetry(step *data.StepData, hasTimeout bool, hasOwnTimeout bool, stdout interface {
+func shouldRetry(ctx context.Context, step *data.StepData, hasTimeout bool, hasOwnTimeout bool, stdout interface {
 	Printf(format string, args ...interface{})
 }) bool {
 	if step.Iteration >= step.Retry.Count || (!hasOwnTimeout && hasTimeout) {
@@ -418,7 +433,7 @@ func shouldRetry(step *data.StepData, hasTimeout bool, hasOwnTimeout bool, stdou
 	if until == "" {
 		until = "passed"
 	}
-	expr, err := expressions.CompileAndResolve(until, data.LocalMachine, runtime.GetInternalTestWorkflowMachine(), expressions.FinalizerFail)
+	expr, err := expressions.CompileAndResolve(until, data.LocalMachine, runtime.GetInternalTestWorkflowMachine(ctx), expressions.FinalizerFail)
 	if err != nil {
 		stdout.Printf("failed to execute retry condition: %s: %s\n", until, err.Error())
 		return false

@@ -6,6 +6,9 @@ metadata:
     core-tests: workflows-suite
     type: suite
     tool: testkube
+    team-support: "true"
+  annotations:
+    testkube.io/description: "Groups the installation tests, to check that Testkube Enterprise and standalone Testkube OSS still install and run workflows."
 spec:
   container:
     resources:

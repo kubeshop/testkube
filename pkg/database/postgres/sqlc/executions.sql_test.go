@@ -33,10 +33,13 @@ func TestSQLCTestWorkflowExecutionQueries_GetTestWorkflowExecutionsTotals(t *tes
 		pgtype.Timestamptz{}, // end_date
 		int32(0),             // last_n_days
 		[]string{},           // statuses
+		[]string{},           // status_details_types
 		"",                   // runner_id
 		pgtype.Bool{},        // assigned
 		"",                   // actor_name
 		"",                   // actor_type
+		int64(0),             // min_duration_ms
+		int64(0),             // max_duration_ms
 		"",                   // group_id
 		pgtype.Bool{},        // initialized
 		[]byte("[]"),         // health_ranges
@@ -59,6 +62,7 @@ func TestSQLCTestWorkflowExecutionQueries_GetTestWorkflowExecutionsTotals(t *tes
 		EndDate:            pgtype.Timestamptz{},
 		LastNDays:          0,
 		Statuses:           []string{},
+		StatusDetailsTypes: []string{},
 		RunnerID:           "",
 		Assigned:           pgtype.Bool{},
 		ActorName:          "",
@@ -105,10 +109,13 @@ func TestSQLCTestWorkflowExecutionQueries_CountTestWorkflowExecutions(t *testing
 		pgtype.Timestamptz{}, // end_date
 		int32(0),             // last_n_days
 		[]string{},           // statuses
+		[]string{},           // status_details_types
 		"",                   // runner_id
 		pgtype.Bool{},        // assigned
 		"",                   // actor_name
 		"",                   // actor_type
+		int64(0),             // min_duration_ms
+		int64(0),             // max_duration_ms
 		"",                   // group_id
 		pgtype.Bool{},        // initialized
 		[]byte("[]"),         // health_ranges
@@ -131,6 +138,7 @@ func TestSQLCTestWorkflowExecutionQueries_CountTestWorkflowExecutions(t *testing
 		EndDate:            pgtype.Timestamptz{},
 		LastNDays:          0,
 		Statuses:           []string{},
+		StatusDetailsTypes: []string{},
 		RunnerID:           "",
 		Assigned:           pgtype.Bool{},
 		ActorName:          "",

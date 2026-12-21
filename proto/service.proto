@@ -40,11 +40,23 @@ service TestKubeCloudAPI {
     rpc SaveExecutionLogsPresigned(SaveExecutionLogsPresignedRequest) returns (SaveExecutionLogsPresignedResponse);
     rpc FinishExecution(FinishExecutionRequest) returns (FinishExecutionResponse);
     rpc GetGitHubToken(GetGitHubTokenRequest) returns (GetGitHubTokenResponse);
+    rpc GetGitAccess(GetGitAccessRequest) returns (GetGitAccessResponse);
+    // GetIdentityToken mints a short-lived, signed identity token for the execution,
+    // scoped to the requested audience, so a workflow can exchange it with a cloud
+    // provider (federated identity) instead of storing long-lived credentials.
+    rpc GetIdentityToken(GetIdentityTokenRequest) returns (GetIdentityTokenResponse);
 
     // Execution
     rpc SaveExecutionArtifactPresigned(SaveExecutionArtifactPresignedRequest) returns (SaveExecutionArtifactPresignedResponse);
     rpc ListExecutionArtifactsPresigned(ListExecutionArtifactsPresignedRequest) returns (ListExecutionArtifactsPresignedResponse);
     rpc AppendExecutionReport(AppendExecutionReportRequest) returns (AppendExecutionReportResponse);
+    rpc GetExecutionCachePresigned(GetExecutionCachePresignedRequest) returns (GetExecutionCachePresignedResponse);
+    rpc SaveExecutionCachePresigned(SaveExecutionCachePresignedRequest) returns (SaveExecutionCachePresignedResponse);
+
+    // AI Agent step
+    rpc StartAgentTurn(StartAgentTurnRequest) returns (AgentTurn);
+    rpc GetAgentTurn(GetAgentTurnRequest) returns (AgentTurn);
+    rpc CancelAgentTurn(CancelAgentTurnRequest) returns (AgentTurn);
 
     // CRD Synchronisation
     // -- Test Workflows
@@ -212,6 +224,16 @@ enum PlanStatus {
     Blocked            = 9;
 }
 
+// MaintenanceMode is the maintenance level of the Control Plane or of one runner.
+// The levels are ordered: NONE < CORDON < READ_ONLY. See pkg/maintenance/doc.go.
+enum MaintenanceMode {
+  MAINTENANCE_MODE_NONE = 0;
+  // No new executions, crons, triggers or webhooks; running executions finish.
+  MAINTENANCE_MODE_CORDON = 1;
+  // As CORDON, and nothing is written; only reads are served.
+  MAINTENANCE_MODE_READ_ONLY = 2;
+}
+
 message ProContextEnvironment {
   string id = 1;
   string name = 2;
@@ -226,6 +248,8 @@ message ProContextAgent {
   map<string, string> labels = 5;
   repeated ProContextEnvironment environments = 6;
   bool is_super_agent = 7;
+  // The maintenance mode set on this runner.
+  MaintenanceMode maintenance_mode = 8;
 }
 
 message ProContextResponse {
@@ -239,6 +263,8 @@ message ProContextResponse {
   PlanStatus status = 6;
   ProContextAgent agent = 7;
   string public_dashboard_url = 10;
+  // The maintenance mode of the whole Control Plane.
+  MaintenanceMode maintenance_mode = 11;
 }
 
 message Capability {
@@ -408,6 +434,15 @@ message ScheduleRequest {
 
   // Silent mode settings
   optional SilentMode silent_mode = 12;
+
+  // The execution this one is a rerun of. The Control Plane derives the chain
+  // root and attempt number from it and records them as lineage; a caller able
+  // to assert either could forge a chain, so only the base travels.
+  //
+  // The Control Plane must confirm it belongs to the caller's environment
+  // before honouring it, or this becomes a way to read another environment's
+  // executions.
+  optional string base_execution_id = 13;
 }
 
 message ScheduleResponse {
@@ -443,6 +478,7 @@ enum AgentCapability {
   AGENT_CAPABILITY_GITOPS = 3;
   AGENT_CAPABILITY_WEBHOOKS = 4;
   AGENT_CAPABILITY_CLOUD_WEBHOOKS = 5;
+  AGENT_CAPABILITY_EXECUTION = 6;
 }
 
 message RegisterRequest {
@@ -577,6 +613,17 @@ message GetGitHubTokenResponse {
   string token = 1;
 }
 
+message GetIdentityTokenRequest {
+  string execution_id = 1;
+  // audience is the "aud" claim of the token, e.g. "sts.amazonaws.com".
+  string audience = 2;
+}
+
+message GetIdentityTokenResponse {
+  // token is a signed JWT whose subject identifies the execution.
+  string token = 1;
+}
+
 message ExecutionOutput {
   string ref = 1;
   string name = 2;
@@ -635,6 +682,58 @@ message ExecutionArtifactRef {
 
 message ListExecutionArtifactsPresignedResponse {
   repeated ExecutionArtifactRef artifacts = 1;
+}
+
+// ExecutionCacheScope is how widely a step's dependency cache entry is shared.
+//
+// The zero value is the narrowest scope deliberately: a field this side fails to
+// understand must never widen who can write what a workflow will later execute.
+enum ExecutionCacheScope {
+  EXECUTION_CACHE_SCOPE_WORKFLOW = 0;
+  EXECUTION_CACHE_SCOPE_ENVIRONMENT = 1;
+}
+
+// GetExecutionCachePresignedRequest asks whether a dependency cache entry exists for
+// the workflow of this execution, and for a temporary URL to download it from.
+//
+// The server derives the workflow/environment from the execution id and enforces that a
+// workflow-scoped entry cannot be accessed by another workflow, regardless of the
+// requested scope value.
+message GetExecutionCachePresignedRequest {
+  string id = 1;                    // execution asking for the entry
+  string key = 2;                   // exact key to look for
+  repeated string restore_keys = 3; // fallback key prefixes, in priority order
+  ExecutionCacheScope scope = 4;
+}
+
+message GetExecutionCachePresignedResponse {
+  bool hit = 1;           // false is a miss, which is not an error
+  string matched_key = 2; // the key actually found; equals `key` when exact
+  bool exact = 3;
+  string url = 4;         // presigned GET; empty when hit is false
+  int64 size = 5;         // compressed size in bytes
+}
+
+message SaveExecutionCachePresignedRequest {
+  string id = 1;
+  string key = 2;
+  ExecutionCacheScope scope = 3;
+  int64 size = 4; // size the agent intends to upload, so a quota can be refused
+                  // before the transfer rather than after it
+}
+
+message SaveExecutionCachePresignedResponse {
+  string url = 1;          // presigned PUT; empty when already_exists
+  bool already_exists = 2; // the key is already stored, so the upload is skipped
+  // Headers the agent must send with the upload, verbatim.
+  //
+  // They are covered by the signature, so an upload that omits them is rejected. That
+  // is what makes the write conditional and the entry immutable once stored: the
+  // condition asks the store to refuse an object that already exists, so two executions
+  // racing on one key cannot both succeed, and the loser is told rather than
+  // overwriting. The header differs between object stores, which is why the control
+  // plane names it instead of the agent assuming one.
+  map<string, string> required_headers = 3;
 }
 
 message AppendExecutionReportRequest {
@@ -1063,3 +1162,95 @@ message MigrateSuperAgentRequest {
 }
 
 message MigrateSuperAgentResponse {}
+
+// Checkout access is authorized from the execution token, never from request tenant IDs.
+message GetGitAccessRequest {
+ string url = 1;
+ string revision = 2;
+}
+message GetGitAccessResponse {
+ string url = 1;
+ string username = 2;
+ string token = 3;
+}
+
+// AgentTurnState is the state of one turn of an AI Agent.
+//
+// The zero value is not a state. A reader that does not know a value must not read it as
+// a completed turn.
+enum AgentTurnState {
+  AGENT_TURN_STATE_UNSPECIFIED = 0;
+  AGENT_TURN_STATE_WORKING = 1;
+  AGENT_TURN_STATE_COMPLETED = 2;
+  AGENT_TURN_STATE_FAILED = 3;
+  AGENT_TURN_STATE_CANCELED = 4;
+}
+
+enum AgentTurnEventKind {
+  AGENT_TURN_EVENT_KIND_UNSPECIFIED = 0;
+  AGENT_TURN_EVENT_KIND_TEXT = 1;      // text of the AI Agent
+  AGENT_TURN_EVENT_KIND_TOOL_CALL = 2; // the AI Agent calls a tool
+}
+
+// StartAgentTurnRequest starts one turn of an AI Agent for a step of an execution.
+//
+// The organization, the environment and the execution come from the execution token,
+// never from this message.
+message StartAgentTurnRequest {
+  // The step makes one ID for each attempt and sends it with each retry of this call.
+  // A second call with the same ID returns the turn of the first call.
+  string request_id = 1;
+  string step_ref = 2;   // reference of the step in the execution
+  string agent_name = 3; // name of the AI Agent in the environment
+  string prompt = 4;     // the message for the AI Agent, with its expressions resolved
+  // The outputs that the step declares: a JSON object of output name to parameter schema.
+  // A control plane with the capability tw-agent-step-outputs gives the AI Agent a tool that
+  // takes these outputs. Empty when the step declares none.
+  string outputs_schema = 5;
+  // The step writes the files of a completed turn, so the control plane may give the AI Agent
+  // a tool that writes files.
+  bool accepts_files = 6;
+  // The model and the reasoning effort for the turn. Empty means the setting of the AI Agent.
+  // A control plane with the capability tw-agent-step-settings applies them.
+  string model = 7;
+  string thinking = 8;
+  // The exact names of the tools that run with no approval in this turn only.
+  repeated string auto_approve = 9;
+}
+
+message GetAgentTurnRequest {
+  string turn_id = 1;
+  uint32 after = 2; // the `next` value of the previous answer; 0 reads from the start
+}
+
+message CancelAgentTurnRequest {
+  string turn_id = 1;
+}
+
+message AgentTurnEvent {
+  AgentTurnEventKind kind = 1;
+  string text = 2; // the text, or the detail of the tool call
+  string tool = 3; // name of the tool; set for a tool call
+}
+
+message AgentTurn {
+  string id = 1;
+  AgentTurnState state = 2;
+  string message = 3;                 // the reason for a failed or canceled turn, with the fix
+  repeated AgentTurnEvent events = 4; // the events after the cursor of the request
+  uint32 next = 5;                    // the cursor for the next GetAgentTurn call
+  string answer = 6;                  // the answer of the AI Agent; set for a completed turn
+  string session_id = 7;              // the session of the AI Agent that holds the turn
+  // The outputs that the AI Agent gave with its tool: a JSON object of output name to value.
+  // The step checks them against its schemas. Empty when the AI Agent gave none.
+  string outputs = 8;
+  // The files that the AI Agent wrote; set for a completed turn.
+  repeated AgentTurnFile files = 9;
+}
+
+// AgentTurnFile is one file that the AI Agent wrote in a turn. The step writes it to its
+// working directory.
+message AgentTurnFile {
+  string name = 1;    // the path of the file, relative to the working directory, with "/"
+  string content = 2; // the text of the file
+}

@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -14,6 +16,7 @@ import (
 	"time"
 
 	"github.com/kubeshop/testkube/pkg/api/v1/testkube"
+	"github.com/kubeshop/testkube/pkg/mcp/boards"
 	"github.com/kubeshop/testkube/pkg/mcp/tools"
 )
 
@@ -35,15 +38,21 @@ type APIRequest struct {
 	Headers     map[string]string // Additional headers beyond auth
 }
 
+// defaultWaitPollInterval is how often WaitForExecutions re-reads the executions.
+const defaultWaitPollInterval = 5 * time.Second
+
 type APIClient struct {
 	config *MCPServerConfig
 	client *http.Client
+	// waitPollInterval is how often WaitForExecutions re-reads the executions.
+	waitPollInterval time.Duration
 }
 
 func NewAPIClient(cfg *MCPServerConfig, client *http.Client) *APIClient {
 	return &APIClient{
-		config: cfg,
-		client: client,
+		config:           cfg,
+		client:           client,
+		waitPollInterval: defaultWaitPollInterval,
 	}
 }
 
@@ -80,6 +89,14 @@ func (c *APIClient) buildApiUrl(path string, pathParams map[string]string, scope
 	default:
 		return c.config.ControlPlaneUrl + finalPath
 	}
+}
+
+func (c *APIClient) userAgent() string {
+	source := c.config.Source
+	if source == "" {
+		source = "unknown"
+	}
+	return "Testkube-MCP/" + source
 }
 
 func (c *APIClient) makeRequest(ctx context.Context, apiReq APIRequest) (string, error) {
@@ -150,6 +167,9 @@ func (c *APIClient) makeRequest(ctx context.Context, apiReq APIRequest) (string,
 
 	// Set standard headers
 	req.Header.Set("Authorization", "Bearer "+c.config.AccessToken)
+	// The Control Plane cannot otherwise tell this apart from any other Go client, and its audit
+	// log then records what an AI Agent did as if a person had done it from the dashboard.
+	req.Header.Set("User-Agent", c.userAgent())
 
 	// Set default Content-Type only if not already specified in custom headers
 	if _, hasContentType := apiReq.Headers["Content-Type"]; !hasContentType && apiReq.Body != nil {
@@ -182,10 +202,7 @@ func (c *APIClient) makeRequest(ctx context.Context, apiReq APIRequest) (string,
 				debugInfo.Data["responseBody"] = string(errBody)
 			}
 		}
-		if detail := extractErrorDetail(errBody); detail != "" {
-			return "", fmt.Errorf("API returned status %d: %s", resp.StatusCode, detail)
-		}
-		return "", fmt.Errorf("API returned status %d", resp.StatusCode)
+		return "", &apiStatusError{status: resp.StatusCode, detail: extractErrorDetail(errBody), errorCode: extractErrorCode(errBody)}
 	}
 
 	// Read response body as string
@@ -202,6 +219,24 @@ func (c *APIClient) makeRequest(ctx context.Context, apiReq APIRequest) (string,
 	}
 
 	return string(bodyBytes), nil
+}
+
+// apiStatusError is a non-2xx response. Its message is what callers have
+// always seen; the status lets a method recognize one outcome, such as a 409
+// from a conditional board update, without matching on the text.
+type apiStatusError struct {
+	status int
+	detail string
+	// errorCode is the problem's errorCode, which tells apart refusals that
+	// share a status, such as the two kinds of board 409.
+	errorCode string
+}
+
+func (e *apiStatusError) Error() string {
+	if e.detail != "" {
+		return fmt.Sprintf("API returned status %d: %s", e.status, e.detail)
+	}
+	return fmt.Sprintf("API returned status %d", e.status)
 }
 
 // maxErrorDetailLen bounds how much of an error response body is surfaced to the
@@ -228,6 +263,31 @@ func extractErrorDetail(body []byte) string {
 		}
 	}
 	return truncate(strings.TrimSpace(string(body)), maxErrorDetailLen)
+}
+
+// extractErrorCode returns the errorCode of a problem+json error response, or
+// "" when the body has none.
+func extractErrorCode(body []byte) string {
+	var problem struct {
+		ErrorCode string `json:"errorCode"`
+	}
+	if json.Unmarshal(body, &problem) != nil {
+		return ""
+	}
+	return problem.ErrorCode
+}
+
+// boardConflict tells the two board 409s apart: a GitOps-owned board, which
+// is final, and a stale expectedVersion, which a fresh read can fix.
+func boardConflict(err error) error {
+	var statusErr *apiStatusError
+	if !errors.As(err, &statusErr) || statusErr.status != http.StatusConflict {
+		return err
+	}
+	if statusErr.errorCode == tools.ProblemCodeManagedByGitOps {
+		return fmt.Errorf("%w: %v", tools.ErrBoardManagedByGitOps, err)
+	}
+	return fmt.Errorf("%w: %v", tools.ErrBoardChanged, err)
 }
 
 func truncate(s string, max int) string {
@@ -273,7 +333,52 @@ func (c *APIClient) ListArtifacts(ctx context.Context, executionID string) (stri
 }
 
 func (c *APIClient) ReadArtifact(ctx context.Context, executionID, filename string, params tools.ArtifactReadParams) (string, error) {
-	response, err := c.makeRequest(ctx, APIRequest{
+	artifactURL, response, err := c.artifactURL(ctx, executionID, filename)
+	if err != nil {
+		return "", err
+	}
+	// Without a URL the response is the content itself (could be JSON artifact content).
+	if artifactURL == "" {
+		return response, nil
+	}
+
+	req, err := http.NewRequestWithContext(ctx, "GET", artifactURL, nil)
+	if err != nil {
+		return "", fmt.Errorf("failed to create download request: %w", err)
+	}
+
+	resp, err := c.client.Do(req)
+	if err != nil {
+		return "", fmt.Errorf("failed to download artifact: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return "", fmt.Errorf("failed to download artifact: %d %s", resp.StatusCode, resp.Status)
+	}
+
+	content, err := tools.ReadArtifactContent(resp.Body, resp.ContentLength)
+	if err != nil {
+		return "", fmt.Errorf("failed to read artifact content: %w", err)
+	}
+	return content, nil
+}
+
+func (c *APIClient) GetArtifactURL(ctx context.Context, executionID, filename string) (string, error) {
+	artifactURL, _, err := c.artifactURL(ctx, executionID, filename)
+	if err != nil {
+		return "", err
+	}
+	if artifactURL == "" {
+		return "", errors.New("the Control Plane returned no download URL for this artifact")
+	}
+	return artifactURL, nil
+}
+
+// artifactURL asks the Control Plane for the signed URL of an artifact. When the answer holds no
+// URL, artifactURL is empty and response is the raw answer.
+func (c *APIClient) artifactURL(ctx context.Context, executionID, filename string) (artifactURL, response string, err error) {
+	response, err = c.makeRequest(ctx, APIRequest{
 		Method: "POST",
 		Path:   "/test-workflow-executions/{executionId}/artifacts",
 		Scope:  ApiScopeOrgEnv,
@@ -285,53 +390,26 @@ func (c *APIClient) ReadArtifact(ctx context.Context, executionID, filename stri
 		},
 	})
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 
-	// Try to parse as JSON to check if it's a URL response
 	var urlResponse struct {
 		URL  string `json:"url"`
 		Data struct {
 			URL string `json:"url"`
 		} `json:"data"`
 	}
-
-	if err := json.Unmarshal([]byte(response), &urlResponse); err == nil {
-		// Check if we have a URL to download from
-		artifactURL := urlResponse.URL
-		if artifactURL == "" && urlResponse.Data.URL != "" {
-			artifactURL = urlResponse.Data.URL
-		}
-
-		// Only treat as URL response if we actually have a URL that looks like a URL
-		if artifactURL != "" && (strings.HasPrefix(artifactURL, "http://") || strings.HasPrefix(artifactURL, "https://")) {
-			// This is a URL response, we must download the content
-			req, err := http.NewRequestWithContext(ctx, "GET", artifactURL, nil)
-			if err != nil {
-				return "", fmt.Errorf("failed to create download request: %w", err)
-			}
-
-			resp, err := c.client.Do(req)
-			if err != nil {
-				return "", fmt.Errorf("failed to download artifact: %w", err)
-			}
-			defer resp.Body.Close()
-
-			if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-				return "", fmt.Errorf("failed to download artifact: %d %s", resp.StatusCode, resp.Status)
-			}
-
-			bodyBytes, err := io.ReadAll(resp.Body)
-			if err != nil {
-				return "", fmt.Errorf("failed to read artifact content: %w", err)
-			}
-
-			return string(bodyBytes), nil
-		}
+	if err := json.Unmarshal([]byte(response), &urlResponse); err != nil {
+		return "", response, nil
 	}
-
-	// If not a URL response, return the content as-is (could be JSON artifact content)
-	return response, nil
+	artifactURL = urlResponse.URL
+	if artifactURL == "" {
+		artifactURL = urlResponse.Data.URL
+	}
+	if !strings.HasPrefix(artifactURL, "http://") && !strings.HasPrefix(artifactURL, "https://") {
+		return "", response, nil
+	}
+	return artifactURL, response, nil
 }
 
 func (c *APIClient) GetExecutionLogs(ctx context.Context, executionID string, params tools.ExecutionLogParams) (string, error) {
@@ -635,6 +713,10 @@ func (c *APIClient) RunWorkflow(ctx context.Context, params tools.RunWorkflowPar
 		body["target"] = convertTargetToExecutionTarget(params.Target)
 	}
 
+	if params.Silent {
+		maps.Copy(body, tools.SilentExecutionFields())
+	}
+
 	return c.makeRequest(ctx, APIRequest{
 		Method: "POST",
 		Path:   "/agent/test-workflows/{workflowName}/executions",
@@ -660,6 +742,34 @@ func (c *APIClient) ListResourceGroups(ctx context.Context) (string, error) {
 		Path:   "/groups",
 		Scope:  ApiScopeOrg,
 	})
+}
+
+// ListCredentials lists the credentials of one scope, as the Control Plane returns them.
+func (c *APIClient) ListCredentials(ctx context.Context, scope tools.CredentialScope) (string, error) {
+	switch {
+	case scope.WorkflowName != "":
+		return c.makeRequest(ctx, APIRequest{
+			Method:     "GET",
+			Path:       "/test-workflows/{workflowName}/credentials",
+			Scope:      ApiScopeOrgEnv,
+			PathParams: map[string]string{"workflowName": scope.WorkflowName},
+		})
+	case scope.ResourceGroup != "":
+		return c.makeRequest(ctx, APIRequest{
+			Method:     "GET",
+			Path:       "/groups/{groupId}/credentials",
+			Scope:      ApiScopeOrg,
+			PathParams: map[string]string{"groupId": scope.ResourceGroup},
+		})
+	default:
+		// filter=all adds the organization's credentials the environment does not override.
+		return c.makeRequest(ctx, APIRequest{
+			Method:      "GET",
+			Path:        "/credentials",
+			Scope:       ApiScopeOrgEnv,
+			QueryParams: map[string]string{"filter": "all"},
+		})
+	}
 }
 
 func (c *APIClient) ListAgents(ctx context.Context, params tools.ListAgentsParams) (string, error) {
@@ -764,10 +874,10 @@ func (c *APIClient) GetWorkflowExecutionMetrics(ctx context.Context, workflowNam
 func (c *APIClient) WaitForExecutions(ctx context.Context, executionIds []string) (string, error) {
 	// Track completed executions to avoid re-checking them
 	completedExecutions := make(map[string]bool)
-	allResults := make(map[string]map[string]interface{})
+	allResults := make(map[string]json.RawMessage)
 
 	// Polling loop
-	ticker := time.Tick(5 * time.Second) // Check every 5 seconds
+	ticker := time.Tick(c.waitPollInterval)
 
 	// TODO: improve inner loop / polling logic in line with suggestion at https://github.com/kubeshop/testkube/pull/6706#discussion_r2381356579
 	for {
@@ -817,11 +927,9 @@ func (c *APIClient) WaitForExecutions(ctx context.Context, executionIds []string
 					return "", fmt.Errorf("status not found in execution response for %s", executionId)
 				}
 
-				// Store the result
-				allResults[executionId] = map[string]interface{}{
-					"executionId": executionId,
-					"status":      status,
-				}
+				// Keep the whole execution: the wait_for_executions formatter reads
+				// id, name and result from TestWorkflowExecution records.
+				allResults[executionId] = json.RawMessage(response)
 
 				// Check if execution is in a final state
 				if slices.Contains(testkube.TestWorkflowTerminalStatus, testkube.TestWorkflowStatus(status)) {
@@ -833,14 +941,17 @@ func (c *APIClient) WaitForExecutions(ctx context.Context, executionIds []string
 
 			if allComplete {
 				// Build results array from all results (both completed and in-progress)
-				var results []map[string]interface{}
+				var results []json.RawMessage
 				for _, executionId := range executionIds {
 					if result, exists := allResults[executionId]; exists {
 						results = append(results, result)
 					}
 				}
 
-				resultJSON, _ := json.Marshal(results)
+				resultJSON, err := json.Marshal(results)
+				if err != nil {
+					return "", fmt.Errorf("failed to encode execution results: %w", err)
+				}
 				return string(resultJSON), nil
 			}
 		}
@@ -1119,5 +1230,150 @@ func (c *APIClient) ListInsightExecutions(ctx context.Context, params tools.Insi
 		Path:        "/insights/series/executions",
 		Scope:       ApiScopeOrg,
 		QueryParams: queryParams,
+	})
+}
+
+// Insights board methods
+//
+// Boards are organization-scoped: they live under /organizations/{id}/boards,
+// with no environment in the path or query. The Control Plane refuses API
+// tokens on every board endpoint, and older versions answer them with a bare
+// 500, so these methods refuse an API token themselves before sending anything.
+
+// apiTokenPrefix marks a Testkube API token, as opposed to a user access token.
+const apiTokenPrefix = "tkcapi_"
+
+func (c *APIClient) requireUserSession() error {
+	if strings.HasPrefix(c.config.AccessToken, apiTokenPrefix) {
+		return tools.ErrBoardsRequireUser
+	}
+	return nil
+}
+
+func (c *APIClient) ListBoards(ctx context.Context, params tools.ListBoardsParams) (string, error) {
+	if err := c.requireUserSession(); err != nil {
+		return "", err
+	}
+	queryParams := map[string]string{
+		"name":     params.Name,
+		"page":     strconv.Itoa(params.Page),
+		"pageSize": strconv.Itoa(params.PageSize),
+	}
+	for key, set := range map[string]bool{
+		"private":      params.Private,
+		"shared":       params.Shared,
+		"userFavorite": params.UserFavorite,
+		"orgFavorite":  params.OrgFavorite,
+	} {
+		if set {
+			queryParams[key] = "true"
+		}
+	}
+
+	return c.makeRequest(ctx, APIRequest{
+		Method:      http.MethodGet,
+		Path:        "/boards",
+		Scope:       ApiScopeOrg,
+		QueryParams: queryParams,
+	})
+}
+
+func (c *APIClient) GetBoard(ctx context.Context, board string) (string, error) {
+	if err := c.requireUserSession(); err != nil {
+		return "", err
+	}
+	return c.makeRequest(ctx, APIRequest{
+		Method:     http.MethodGet,
+		Path:       "/boards/{boardID}",
+		Scope:      ApiScopeOrg,
+		PathParams: map[string]string{"boardID": url.PathEscape(board)},
+	})
+}
+
+func (c *APIClient) CheckBoardSlug(ctx context.Context, slug string) (bool, error) {
+	if err := c.requireUserSession(); err != nil {
+		return false, err
+	}
+	result, err := c.makeRequest(ctx, APIRequest{
+		Method:      http.MethodGet,
+		Path:        "/board-slug",
+		Scope:       ApiScopeOrg,
+		QueryParams: map[string]string{"slug": slug},
+	})
+	if err != nil {
+		return false, err
+	}
+	var availability struct {
+		Available bool `json:"available"`
+	}
+	if err := json.Unmarshal([]byte(result), &availability); err != nil {
+		return false, fmt.Errorf("failed to parse slug availability: %w", err)
+	}
+	return availability.Available, nil
+}
+
+func (c *APIClient) CreateBoard(ctx context.Context, params tools.CreateBoardParams) (string, error) {
+	if err := c.requireUserSession(); err != nil {
+		return "", err
+	}
+	return c.makeRequest(ctx, APIRequest{
+		Method: http.MethodPost,
+		Path:   "/boards",
+		Scope:  ApiScopeOrg,
+		Body:   params,
+	})
+}
+
+func (c *APIClient) UpdateBoard(ctx context.Context, board string, request tools.UpdateBoardRequest) (string, error) {
+	if err := c.requireUserSession(); err != nil {
+		return "", err
+	}
+	result, err := c.makeRequest(ctx, APIRequest{
+		Method:     http.MethodPatch,
+		Path:       "/boards/{boardID}",
+		Scope:      ApiScopeOrg,
+		PathParams: map[string]string{"boardID": url.PathEscape(board)},
+		Body:       request,
+	})
+	if err != nil {
+		return "", boardConflict(err)
+	}
+	return result, nil
+}
+
+func (c *APIClient) DeleteBoard(ctx context.Context, board string) error {
+	if err := c.requireUserSession(); err != nil {
+		return err
+	}
+	_, err := c.makeRequest(ctx, APIRequest{
+		Method:     http.MethodDelete,
+		Path:       "/boards/{boardID}",
+		Scope:      ApiScopeOrg,
+		PathParams: map[string]string{"boardID": url.PathEscape(board)},
+	})
+	// A delete is never conditional, so its only 409 is a GitOps-owned board.
+	var statusErr *apiStatusError
+	if errors.As(err, &statusErr) && statusErr.status == http.StatusConflict && statusErr.errorCode == tools.ProblemCodeManagedByGitOps {
+		return fmt.Errorf("%w: %v", tools.ErrBoardManagedByGitOps, err)
+	}
+	return err
+}
+
+// QueryBoardInsights runs the org-scoped insight query that renders a board
+// report. Unlike the other insight methods it does not add the session's
+// environment: a report carries its own environment filter, unless the query
+// asks for the current environment. The insight endpoints themselves accept
+// API tokens, but this is a board method and refuses them like the rest, as
+// the Control Plane's client does.
+func (c *APIClient) QueryBoardInsights(ctx context.Context, query boards.InsightQuery) (string, error) {
+	if err := c.requireUserSession(); err != nil {
+		return "", err
+	}
+	query = query.WithEnvironment(c.config.EnvId)
+	return c.makeRequest(ctx, APIRequest{
+		Method:      http.MethodGet,
+		Path:        string(query.Endpoint),
+		Scope:       ApiScopeOrg,
+		QueryParams: query.QueryParams(),
 	})
 }

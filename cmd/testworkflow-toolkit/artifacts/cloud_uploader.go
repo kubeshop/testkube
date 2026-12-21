@@ -14,8 +14,15 @@ import (
 	"github.com/pkg/errors"
 
 	"github.com/kubeshop/testkube/pkg/controlplaneclient"
+	"github.com/kubeshop/testkube/pkg/retry"
 	"github.com/kubeshop/testkube/pkg/ui"
 )
+
+const (
+	uploadRetryCount = 5
+)
+
+var uploadRetryBaseDelay = 500 * time.Millisecond
 
 type CloudUploaderRequestEnhancer = func(req *http.Request, path string, size int64)
 
@@ -89,15 +96,46 @@ func (d *cloudUploader) getContentType(path string, size int64) string {
 }
 
 func (d *cloudUploader) putObject(url string, path string, file io.Reader, size int64) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
-	defer cancel()
 	if size == 0 {
 		// http.Request won't send Content-Length: 0, if the body is non-nil
 		file = nil
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPut, url, file)
+	seeker, canRewind := file.(io.Seeker)
+
+	retryable := false
+	attempt := 0
+	policy := retry.Policy{Attempts: uploadRetryCount, Delay: uploadRetryBaseDelay, RetryIf: func(error) bool { return retryable }}
+	var lastErr error
+	return policy.Do(context.Background(), func() error {
+		if attempt > 0 && file != nil {
+			// A retry sends the body again, so it must start from the beginning.
+			retryable = false
+			if !canRewind {
+				return lastErr
+			}
+			if _, e := seeker.Seek(0, io.SeekStart); e != nil {
+				return errors.Wrapf(lastErr, "cannot rewind body for retry: %v", e)
+			}
+		}
+		attempt++
+		retryable, lastErr = d.putObjectOnce(url, path, file, size)
+		return lastErr
+	})
+}
+
+func (d *cloudUploader) putObjectOnce(url string, path string, file io.Reader, size int64) (retryable bool, err error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+	defer cancel()
+	// Hand the request a non-closing view of the body. An *os.File is an
+	// io.ReadCloser, so net/http would otherwise close it after each attempt -
+	// and the retry in putObject could no longer Seek(0) to resend it.
+	body := file
+	if body != nil {
+		body = io.NopCloser(body)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, url, body)
 	if err != nil {
-		return err
+		return false, err
 	}
 	for _, r := range d.reqEnhancers {
 		r(req, path, size)
@@ -111,14 +149,18 @@ func (d *cloudUploader) putObject(url string, path string, file io.Reader, size 
 	client := &http.Client{Transport: tr}
 	res, err := client.Do(req)
 	if err != nil {
-		return err
+		return true, err
 	}
 	defer res.Body.Close()
-	if res.StatusCode != http.StatusOK {
-		b, _ := io.ReadAll(res.Body)
-		return errors.Errorf("failed saving file: status code: %d / message: %s", res.StatusCode, string(b))
+	if res.StatusCode == http.StatusOK {
+		return false, nil
 	}
-	return nil
+	b, _ := io.ReadAll(res.Body)
+	statusErr := errors.Errorf("failed saving file: status code: %d / message: %s", res.StatusCode, string(b))
+	if res.StatusCode >= 500 || res.StatusCode == http.StatusTooManyRequests {
+		return true, statusErr
+	}
+	return false, statusErr
 }
 
 func (d *cloudUploader) upload(path string, file io.Reader, size int64) {

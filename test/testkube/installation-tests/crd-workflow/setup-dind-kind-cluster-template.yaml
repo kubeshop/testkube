@@ -4,9 +4,11 @@ metadata:
   name: setup-dind-kind-cluster-template
   labels:
     core-tests: installation-template
+  annotations:
+    testkube.io/description: "Template that starts a Docker-in-Docker service, creates a kind cluster with external access and fixed DNS, and installs Helm and the Testkube CLI."
 spec:
   container:
-    image: gcr.io/google.com/cloudsdktool/google-cloud-cli:530.0.0 # Docker has been removed from this image starting with 531.0.0 (Jun 04, 2025)
+    image: gcr.io/google.com/cloudsdktool/google-cloud-cli:584.0.0 # Provides kubectl and Debian tooling for installation workflows.
     env:
     - name: KUBECONFIG
       value: /.kube/config
@@ -34,6 +36,25 @@ spec:
         requests:
           cpu: 2
           memory: 4Gi
+      # The agent globalTemplate (spot toleration + preferred spot affinity) applies only to
+      # the workflow's main pod; service pods are built separately by the toolkit and do not
+      # get it. Without this, dind can only land on the on-demand pool and times out when that
+      # pool is full.
+      pod:
+        tolerations:
+        - key: cloud.google.com/gke-spot
+          operator: Equal
+          value: "true"
+          effect: NoSchedule
+        affinity:
+          nodeAffinity:
+            preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              preference:
+                matchExpressions:
+                - key: cloud.google.com/gke-spot
+                  operator: In
+                  values: ["true"]
   steps:
   - container:
       env:
@@ -41,19 +62,45 @@ spec:
         value: tcp://{{ services.dind.0.ip }}:2375
     steps:
     - name: Set up Kind cluster (with external access)
-      shell: |
-        curl -Lo ./kind https://kind.sigs.k8s.io/dl/v0.26.0/kind-linux-amd64
-        chmod +x ./kind
+      run:
+        # Kind needs the Docker CLI; the daemon runs in the dind service.
+        image: docker:27.4.1-cli
+        shell: |
+          # kind.sigs.k8s.io redirects to a GitHub release asset whose signed URL can come
+          # back already expired (HTTP 618 jwt:expired), failing this step before anything
+          # is installed. Retry, and cap each attempt: busybox wget has no timeout unless
+          # -T is given, so a stalled connection would otherwise hang for 900s.
+          attempts=3
+          i=1
+          ok=0
+          while [ "$i" -le "$attempts" ]; do
+            if wget -T 30 -O ./kind https://kind.sigs.k8s.io/dl/v0.26.0/kind-linux-amd64; then
+              ok=1
+              break
+            fi
+            echo "kind download attempt $i of $attempts failed"
+            rm -f ./kind
+            if [ "$i" -lt "$attempts" ]; then
+              sleep $((i * 5))
+            fi
+            i=$((i + 1))
+          done
+          if [ "$ok" -ne 1 ]; then
+            echo "could not download kind after $attempts attempts"
+            exit 1
+          fi
+          chmod +x ./kind
+          ./kind version
 
-        cat > ./kind-config.yaml <<EOL
-        kind: Cluster
-        apiVersion: kind.x-k8s.io/v1alpha4
-        networking:
-          apiServerAddress: {{ services.dind.0.ip }}
-          apiServerPort: 6443
-        EOL
+          cat > ./kind-config.yaml <<EOL
+          kind: Cluster
+          apiVersion: kind.x-k8s.io/v1alpha4
+          networking:
+            apiServerAddress: {{ services.dind.0.ip }}
+            apiServerPort: 6443
+          EOL
 
-        ./kind create cluster --config ./kind-config.yaml
+          ./kind create cluster --config ./kind-config.yaml
     - name: Fix cluster DNS
       run:
         image: docker:27.4.1-cli
@@ -65,6 +112,6 @@ spec:
         helm version
     - name: Install Testkube CLI
       shell: |
-        wget -qO- https://repo.testkube.io/key.pub | gpg --dearmor | tee /etc/apt/keyrings/testkube.gpg > /dev/null
+        curl -fsSL https://repo.testkube.io/key.pub | gpg --dearmor | tee /etc/apt/keyrings/testkube.gpg > /dev/null
         echo "deb [signed-by=/etc/apt/keyrings/testkube.gpg] https://repo.testkube.io/linux linux main" | tee /etc/apt/sources.list.d/testkube.list
         apt-get update && apt-get install -y testkube

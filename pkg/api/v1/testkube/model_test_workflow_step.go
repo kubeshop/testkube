@@ -39,7 +39,9 @@ type TestWorkflowStep struct {
 	WorkingDir *BoxedString                 `json:"workingDir,omitempty"`
 	Container  *TestWorkflowContainerConfig `json:"container,omitempty"`
 	Execute    *TestWorkflowStepExecute     `json:"execute,omitempty"`
+	Agent      *TestWorkflowStepAgent       `json:"agent,omitempty"`
 	Artifacts  *TestWorkflowStepArtifacts   `json:"artifacts,omitempty"`
+	Cache      *TestWorkflowStepCache       `json:"cache,omitempty"`
 	Parallel   *TestWorkflowStepParallel    `json:"parallel,omitempty"`
 	// nested setup steps to run
 	Setup []TestWorkflowStep `json:"setup,omitempty"`

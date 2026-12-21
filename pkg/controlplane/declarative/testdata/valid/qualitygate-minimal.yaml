@@ -1,0 +1,10 @@
+# A gate with one ongoing evaluation and one Test Workflow check.
+apiVersion: qualitygates.testkube.io/v1alpha1
+kind: QualityGate
+metadata:
+  name: smoke
+spec:
+  checks:
+    - name: api-smoke
+      workflowRef:
+        name: api-smoke

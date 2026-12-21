@@ -82,6 +82,26 @@ func (mr *MockTestKubeCloudAPIClientMockRecorder) Call(ctx, in any, opts ...any)
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Call", reflect.TypeOf((*MockTestKubeCloudAPIClient)(nil).Call), varargs...)
 }
 
+// CancelAgentTurn mocks base method.
+func (m *MockTestKubeCloudAPIClient) CancelAgentTurn(ctx context.Context, in *CancelAgentTurnRequest, opts ...grpc.CallOption) (*AgentTurn, error) {
+	m.ctrl.T.Helper()
+	varargs := []any{ctx, in}
+	for _, a := range opts {
+		varargs = append(varargs, a)
+	}
+	ret := m.ctrl.Call(m, "CancelAgentTurn", varargs...)
+	ret0, _ := ret[0].(*AgentTurn)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// CancelAgentTurn indicates an expected call of CancelAgentTurn.
+func (mr *MockTestKubeCloudAPIClientMockRecorder) CancelAgentTurn(ctx, in any, opts ...any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	varargs := append([]any{ctx, in}, opts...)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CancelAgentTurn", reflect.TypeOf((*MockTestKubeCloudAPIClient)(nil).CancelAgentTurn), varargs...)
+}
+
 // CreateTestTrigger mocks base method.
 func (m *MockTestKubeCloudAPIClient) CreateTestTrigger(ctx context.Context, in *CreateTestTriggerRequest, opts ...grpc.CallOption) (*CreateTestTriggerResponse, error) {
 	m.ctrl.T.Helper()
@@ -502,6 +522,26 @@ func (mr *MockTestKubeCloudAPIClientMockRecorder) FinishExecution(ctx, in any, o
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FinishExecution", reflect.TypeOf((*MockTestKubeCloudAPIClient)(nil).FinishExecution), varargs...)
 }
 
+// GetAgentTurn mocks base method.
+func (m *MockTestKubeCloudAPIClient) GetAgentTurn(ctx context.Context, in *GetAgentTurnRequest, opts ...grpc.CallOption) (*AgentTurn, error) {
+	m.ctrl.T.Helper()
+	varargs := []any{ctx, in}
+	for _, a := range opts {
+		varargs = append(varargs, a)
+	}
+	ret := m.ctrl.Call(m, "GetAgentTurn", varargs...)
+	ret0, _ := ret[0].(*AgentTurn)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetAgentTurn indicates an expected call of GetAgentTurn.
+func (mr *MockTestKubeCloudAPIClientMockRecorder) GetAgentTurn(ctx, in any, opts ...any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	varargs := append([]any{ctx, in}, opts...)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetAgentTurn", reflect.TypeOf((*MockTestKubeCloudAPIClient)(nil).GetAgentTurn), varargs...)
+}
+
 // GetCredential mocks base method.
 func (m *MockTestKubeCloudAPIClient) GetCredential(ctx context.Context, in *CredentialRequest, opts ...grpc.CallOption) (*CredentialResponse, error) {
 	m.ctrl.T.Helper()
@@ -562,6 +602,46 @@ func (mr *MockTestKubeCloudAPIClientMockRecorder) GetExecution(ctx, in any, opts
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetExecution", reflect.TypeOf((*MockTestKubeCloudAPIClient)(nil).GetExecution), varargs...)
 }
 
+// GetExecutionCachePresigned mocks base method.
+func (m *MockTestKubeCloudAPIClient) GetExecutionCachePresigned(ctx context.Context, in *GetExecutionCachePresignedRequest, opts ...grpc.CallOption) (*GetExecutionCachePresignedResponse, error) {
+	m.ctrl.T.Helper()
+	varargs := []any{ctx, in}
+	for _, a := range opts {
+		varargs = append(varargs, a)
+	}
+	ret := m.ctrl.Call(m, "GetExecutionCachePresigned", varargs...)
+	ret0, _ := ret[0].(*GetExecutionCachePresignedResponse)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetExecutionCachePresigned indicates an expected call of GetExecutionCachePresigned.
+func (mr *MockTestKubeCloudAPIClientMockRecorder) GetExecutionCachePresigned(ctx, in any, opts ...any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	varargs := append([]any{ctx, in}, opts...)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetExecutionCachePresigned", reflect.TypeOf((*MockTestKubeCloudAPIClient)(nil).GetExecutionCachePresigned), varargs...)
+}
+
+// GetGitAccess mocks base method.
+func (m *MockTestKubeCloudAPIClient) GetGitAccess(ctx context.Context, in *GetGitAccessRequest, opts ...grpc.CallOption) (*GetGitAccessResponse, error) {
+	m.ctrl.T.Helper()
+	varargs := []any{ctx, in}
+	for _, a := range opts {
+		varargs = append(varargs, a)
+	}
+	ret := m.ctrl.Call(m, "GetGitAccess", varargs...)
+	ret0, _ := ret[0].(*GetGitAccessResponse)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetGitAccess indicates an expected call of GetGitAccess.
+func (mr *MockTestKubeCloudAPIClientMockRecorder) GetGitAccess(ctx, in any, opts ...any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	varargs := append([]any{ctx, in}, opts...)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetGitAccess", reflect.TypeOf((*MockTestKubeCloudAPIClient)(nil).GetGitAccess), varargs...)
+}
+
 // GetGitHubToken mocks base method.
 func (m *MockTestKubeCloudAPIClient) GetGitHubToken(ctx context.Context, in *GetGitHubTokenRequest, opts ...grpc.CallOption) (*GetGitHubTokenResponse, error) {
 	m.ctrl.T.Helper()
@@ -580,6 +660,26 @@ func (mr *MockTestKubeCloudAPIClientMockRecorder) GetGitHubToken(ctx, in any, op
 	mr.mock.ctrl.T.Helper()
 	varargs := append([]any{ctx, in}, opts...)
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetGitHubToken", reflect.TypeOf((*MockTestKubeCloudAPIClient)(nil).GetGitHubToken), varargs...)
+}
+
+// GetIdentityToken mocks base method.
+func (m *MockTestKubeCloudAPIClient) GetIdentityToken(ctx context.Context, in *GetIdentityTokenRequest, opts ...grpc.CallOption) (*GetIdentityTokenResponse, error) {
+	m.ctrl.T.Helper()
+	varargs := []any{ctx, in}
+	for _, a := range opts {
+		varargs = append(varargs, a)
+	}
+	ret := m.ctrl.Call(m, "GetIdentityToken", varargs...)
+	ret0, _ := ret[0].(*GetIdentityTokenResponse)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetIdentityToken indicates an expected call of GetIdentityToken.
+func (mr *MockTestKubeCloudAPIClientMockRecorder) GetIdentityToken(ctx, in any, opts ...any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	varargs := append([]any{ctx, in}, opts...)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetIdentityToken", reflect.TypeOf((*MockTestKubeCloudAPIClient)(nil).GetIdentityToken), varargs...)
 }
 
 // GetLogsStream mocks base method.
@@ -1122,6 +1222,26 @@ func (mr *MockTestKubeCloudAPIClientMockRecorder) SaveExecutionArtifactPresigned
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SaveExecutionArtifactPresigned", reflect.TypeOf((*MockTestKubeCloudAPIClient)(nil).SaveExecutionArtifactPresigned), varargs...)
 }
 
+// SaveExecutionCachePresigned mocks base method.
+func (m *MockTestKubeCloudAPIClient) SaveExecutionCachePresigned(ctx context.Context, in *SaveExecutionCachePresignedRequest, opts ...grpc.CallOption) (*SaveExecutionCachePresignedResponse, error) {
+	m.ctrl.T.Helper()
+	varargs := []any{ctx, in}
+	for _, a := range opts {
+		varargs = append(varargs, a)
+	}
+	ret := m.ctrl.Call(m, "SaveExecutionCachePresigned", varargs...)
+	ret0, _ := ret[0].(*SaveExecutionCachePresignedResponse)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// SaveExecutionCachePresigned indicates an expected call of SaveExecutionCachePresigned.
+func (mr *MockTestKubeCloudAPIClientMockRecorder) SaveExecutionCachePresigned(ctx, in any, opts ...any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	varargs := append([]any{ctx, in}, opts...)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SaveExecutionCachePresigned", reflect.TypeOf((*MockTestKubeCloudAPIClient)(nil).SaveExecutionCachePresigned), varargs...)
+}
+
 // SaveExecutionLogsPresigned mocks base method.
 func (m *MockTestKubeCloudAPIClient) SaveExecutionLogsPresigned(ctx context.Context, in *SaveExecutionLogsPresignedRequest, opts ...grpc.CallOption) (*SaveExecutionLogsPresignedResponse, error) {
 	m.ctrl.T.Helper()
@@ -1180,6 +1300,26 @@ func (mr *MockTestKubeCloudAPIClientMockRecorder) Send(ctx any, opts ...any) *go
 	mr.mock.ctrl.T.Helper()
 	varargs := append([]any{ctx}, opts...)
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Send", reflect.TypeOf((*MockTestKubeCloudAPIClient)(nil).Send), varargs...)
+}
+
+// StartAgentTurn mocks base method.
+func (m *MockTestKubeCloudAPIClient) StartAgentTurn(ctx context.Context, in *StartAgentTurnRequest, opts ...grpc.CallOption) (*AgentTurn, error) {
+	m.ctrl.T.Helper()
+	varargs := []any{ctx, in}
+	for _, a := range opts {
+		varargs = append(varargs, a)
+	}
+	ret := m.ctrl.Call(m, "StartAgentTurn", varargs...)
+	ret0, _ := ret[0].(*AgentTurn)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// StartAgentTurn indicates an expected call of StartAgentTurn.
+func (mr *MockTestKubeCloudAPIClientMockRecorder) StartAgentTurn(ctx, in any, opts ...any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	varargs := append([]any{ctx, in}, opts...)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "StartAgentTurn", reflect.TypeOf((*MockTestKubeCloudAPIClient)(nil).StartAgentTurn), varargs...)
 }
 
 // UpdateAgentCapabilitiesOnStartup mocks base method.

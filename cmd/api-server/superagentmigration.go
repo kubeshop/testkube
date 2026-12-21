@@ -18,6 +18,7 @@ import (
 	syncagent "github.com/kubeshop/testkube/internal/sync"
 	"github.com/kubeshop/testkube/pkg/cloud"
 	"github.com/kubeshop/testkube/pkg/controlplaneclient"
+	"github.com/kubeshop/testkube/pkg/maintenance"
 )
 
 type superAgentMigrationLogger interface {
@@ -43,27 +44,32 @@ type superAgentMigrationKubernetesResourceLister interface {
 	List(ctx context.Context, list client.ObjectList, opts ...client.ListOption) error
 }
 
-// skipUnownedResource reports whether a failure to sync a resource during migration is an ownership
-// conflict. Those cannot be cleared by retrying, so the resource is skipped and reported; blocking
-// the migration on it would wedge the agent indefinitely with no way out.
-func skipUnownedResource(log superAgentMigrationLogger, kind, name string, err error) bool {
-	if !errors.Is(err, syncagent.ErrOwnershipConflict) {
+// skipRejectedResource reports whether the migration must skip a resource that failed to sync.
+// It skips and logs a rejection that no retry clears (see syncagent.IsRejection). Without the skip,
+// the migration retries that resource forever and never completes.
+func skipRejectedResource(log superAgentMigrationLogger, kind, name string, err error) bool {
+	if !syncagent.IsRejection(err) {
 		return false
 	}
 
-	log.Errorw("resource is owned by another GitOps agent, skipping it during SuperAgent migration. It will not be present in the Control Plane until its ownership is resolved.",
-		kind, name,
-		"error", err.Error())
+	msg := "resource is owned by another GitOps agent, skipping it during SuperAgent migration. It will not be present in the Control Plane until its ownership is resolved."
+	switch {
+	case errors.Is(err, syncagent.ErrInvalidResource):
+		msg = "the Control Plane rejected the resource as invalid, skipping it during SuperAgent migration. It will not be present in the Control Plane until the resource is fixed."
+	case errors.Is(err, syncagent.ErrEnvironmentForbidden):
+		msg = "the Control Plane refused the Environment for this agent, skipping it during SuperAgent migration. Check GITOPS_NAMESPACES."
+	}
+	log.Errorw(msg, kind, name, "error", err.Error())
 
 	return true
 }
 
 type superAgentMigrationSyncStore interface {
-	UpdateOrCreateTestTrigger(context.Context, testtriggersv1.TestTrigger) error
-	UpdateOrCreateTestWorkflow(context.Context, testworkflowsv1.TestWorkflow) error
-	UpdateOrCreateTestWorkflowTemplate(context.Context, testworkflowsv1.TestWorkflowTemplate) error
-	UpdateOrCreateWebhook(context.Context, executorv1.Webhook) error
-	UpdateOrCreateWebhookTemplate(context.Context, executorv1.WebhookTemplate) error
+	UpdateOrCreateTestTrigger(context.Context, syncagent.Target, testtriggersv1.TestTrigger) error
+	UpdateOrCreateTestWorkflow(context.Context, syncagent.Target, testworkflowsv1.TestWorkflow) error
+	UpdateOrCreateTestWorkflowTemplate(context.Context, syncagent.Target, testworkflowsv1.TestWorkflowTemplate) error
+	UpdateOrCreateWebhook(context.Context, syncagent.Target, executorv1.Webhook) error
+	UpdateOrCreateWebhookTemplate(context.Context, syncagent.Target, executorv1.WebhookTemplate) error
 }
 
 // migrateSuperAgent checks to see whether the current agent is a super agent and runs migration if so.
@@ -80,7 +86,7 @@ type superAgentMigrationSyncStore interface {
 // - The current Agent is being held back as a Super Agent by an override.
 // As with forward migration this function will block until the rollback is successful and then will
 // exit the entire program.
-func migrateSuperAgent(ctx context.Context, log superAgentMigrationLogger, cfg superAgentMigrationConfig, grpcClient superAgentMigrationGRPCClient, kubeClient superAgentMigrationKubernetesResourceLister, syncStore superAgentMigrationSyncStore) {
+func migrateSuperAgent(ctx context.Context, log superAgentMigrationLogger, cfg superAgentMigrationConfig, grpcClient superAgentMigrationGRPCClient, kubeClient superAgentMigrationKubernetesResourceLister, syncStore superAgentMigrationSyncStore, state maintenance.State) {
 	// Add additional metadata to gRPC context.
 	ctx = metadata.NewOutgoingContext(ctx, metadata.Pairs(controlplaneclient.AgentSecretKeyMetadataName, cfg.apiKey))
 
@@ -103,6 +109,9 @@ func migrateSuperAgent(ctx context.Context, log superAgentMigrationLogger, cfg s
 			_ = os.WriteFile(cfg.terminationLogPath, []byte("Insecure TLS settings configured"), os.ModePerm) //nolint:govet // This code is unreachable on purpose to enable simpler migration to enforced TLS and migrations in the future
 			os.Exit(1)                                                                                        //nolint:govet // This code is unreachable on purpose to enable simpler migration to enforced TLS and migrations in the future
 		}
+		// A read-only runner writes nothing to the Control Plane: every write below fails while it
+		// is, and is retried with the backoff until the mode allows writes again.
+		syncStore = syncagent.NewMaintenanceUpsertStore(syncStore, state)
 		b := backoff.New(0, 0)
 		// The eventual migration call itself requires its own backoff as the other backoff is
 		// regularly reset to avoid overloading other systems during errors preparing for the
@@ -180,8 +189,8 @@ func migrateSuperAgent(ctx context.Context, log superAgentMigrationLogger, cfg s
 			// the Control Plane cannot be correctly called the Source of Truth.
 			for _, t := range testTriggerList.Items {
 				for {
-					if err := syncStore.UpdateOrCreateTestTrigger(ctx, t); err != nil {
-						if skipUnownedResource(log, "TestTrigger", t.Name, err) {
+					if err := syncStore.UpdateOrCreateTestTrigger(ctx, syncagent.Target{Namespace: cfg.namespace}, t); err != nil {
+						if skipRejectedResource(log, "TestTrigger", t.Name, err) {
 							break
 						}
 						retryAfter := b.Duration()
@@ -200,8 +209,8 @@ func migrateSuperAgent(ctx context.Context, log superAgentMigrationLogger, cfg s
 			// can be resolved when the Control Plane processes workflow inserts.
 			for _, t := range testWorkflowTemplateList.Items {
 				for {
-					if err := syncStore.UpdateOrCreateTestWorkflowTemplate(ctx, t); err != nil {
-						if skipUnownedResource(log, "TestWorkflowTemplate", t.Name, err) {
+					if err := syncStore.UpdateOrCreateTestWorkflowTemplate(ctx, syncagent.Target{Namespace: cfg.namespace}, t); err != nil {
+						if skipRejectedResource(log, "TestWorkflowTemplate", t.Name, err) {
 							break
 						}
 						retryAfter := b.Duration()
@@ -218,8 +227,8 @@ func migrateSuperAgent(ctx context.Context, log superAgentMigrationLogger, cfg s
 			b.Reset()
 			for _, t := range testWorkflowList.Items {
 				for {
-					if err := syncStore.UpdateOrCreateTestWorkflow(ctx, t); err != nil {
-						if skipUnownedResource(log, "TestWorkflow", t.Name, err) {
+					if err := syncStore.UpdateOrCreateTestWorkflow(ctx, syncagent.Target{Namespace: cfg.namespace}, t); err != nil {
+						if skipRejectedResource(log, "TestWorkflow", t.Name, err) {
 							break
 						}
 						retryAfter := b.Duration()
@@ -236,8 +245,8 @@ func migrateSuperAgent(ctx context.Context, log superAgentMigrationLogger, cfg s
 			b.Reset()
 			for _, t := range webhookList.Items {
 				for {
-					if err := syncStore.UpdateOrCreateWebhook(ctx, t); err != nil {
-						if skipUnownedResource(log, "Webhook", t.Name, err) {
+					if err := syncStore.UpdateOrCreateWebhook(ctx, syncagent.Target{Namespace: cfg.namespace}, t); err != nil {
+						if skipRejectedResource(log, "Webhook", t.Name, err) {
 							break
 						}
 						retryAfter := b.Duration()
@@ -254,8 +263,8 @@ func migrateSuperAgent(ctx context.Context, log superAgentMigrationLogger, cfg s
 			b.Reset()
 			for _, t := range webhookTemplateList.Items {
 				for {
-					if err := syncStore.UpdateOrCreateWebhookTemplate(ctx, t); err != nil {
-						if skipUnownedResource(log, "WebhookTemplate", t.Name, err) {
+					if err := syncStore.UpdateOrCreateWebhookTemplate(ctx, syncagent.Target{Namespace: cfg.namespace}, t); err != nil {
+						if skipRejectedResource(log, "WebhookTemplate", t.Name, err) {
 							break
 						}
 						retryAfter := b.Duration()
@@ -272,6 +281,14 @@ func migrateSuperAgent(ctx context.Context, log superAgentMigrationLogger, cfg s
 			b.Reset()
 
 			// Inform the Control Plane that we have synchronised and can now safely migrate.
+			if err := syncagent.CheckMaintenanceWrites(state); err != nil {
+				retryAfter := migrationBackoff.Duration()
+				log.Errorw("Not migrating SuperAgent in maintenance mode, will retry after backoff.",
+					"backoff", retryAfter,
+					"error", err)
+				time.Sleep(retryAfter)
+				continue
+			}
 			if _, err := grpcClient.MigrateSuperAgent(ctx, &cloud.MigrateSuperAgentRequest{}); err != nil { //nolint:staticcheck // Marked as deprecated so nobody else is tempted to use it.
 				// On a failure log and retry with a backoff just in case.
 				retryAfter := migrationBackoff.Duration()
@@ -297,6 +314,16 @@ func migrateSuperAgent(ctx context.Context, log superAgentMigrationLogger, cfg s
 		// As with forward migration, we need this migration to go through before anything else can
 		// start up, so keep retrying until the migration is accepted.
 		for {
+			// The rollback changes the agent's identity in the Control Plane, so a read-only runner
+			// waits for maintenance to end, as forward migration does.
+			if err := syncagent.CheckMaintenanceWrites(state); err != nil {
+				retryAfter := b.Duration()
+				log.Errorw("Not rolling back Agent to SuperAgent in maintenance mode, will retry after backoff.",
+					"backoff", retryAfter,
+					"error", err)
+				time.Sleep(retryAfter)
+				continue
+			}
 			if _, err := grpcClient.MigrateSuperAgent(ctx, &cloud.MigrateSuperAgentRequest{Rollback: true}); err != nil { //nolint:staticcheck // Marked as deprecated so nobody else is tempted to use it.
 				// On a failure log and retry with a backoff just in case.
 				retryAfter := b.Duration()

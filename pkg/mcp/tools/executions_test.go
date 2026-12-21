@@ -705,3 +705,77 @@ func TestIsValidExecutionName(t *testing.T) {
 		})
 	}
 }
+
+// fakeExecutionRecords returns a stored record per execution ID and remembers the IDs asked for.
+type fakeExecutionRecords struct {
+	records map[string]string
+	asked   []string
+}
+
+func (f *fakeExecutionRecords) GetExecutionInfo(_ context.Context, _, executionID string) (string, error) {
+	f.asked = append(f.asked, executionID)
+	record, ok := f.records[executionID]
+	if !ok {
+		return "", fmt.Errorf("execution %s not found", executionID)
+	}
+	return record, nil
+}
+
+func executionRecord(name, storedShell, resolvedShell string) string {
+	return fmt.Sprintf(`{"id":"id-%s","name":%q,
+		"workflow":{"name":"api-tests","spec":{"steps":[{"name":"run","shell":%q}]}},
+		"resolvedWorkflow":{"name":"api-tests","spec":{"steps":[{"name":"run","shell":%q}]}}}`,
+		name, name, storedShell, resolvedShell)
+}
+
+func callExecutionTool(t *testing.T, handler func(context.Context, mcp.CallToolRequest) (*mcp.CallToolResult, error), args map[string]any) (text string, isError bool) {
+	t.Helper()
+	req := mcp.CallToolRequest{}
+	req.Params.Arguments = args
+	result, err := handler(context.Background(), req)
+	require.NoError(t, err)
+	require.NotEmpty(t, result.Content)
+	textContent, ok := result.Content[0].(mcp.TextContent)
+	require.True(t, ok)
+	return textContent.Text, result.IsError
+}
+
+// The resolved flag picks which of the two stored definitions comes back.
+func TestGetExecutionWorkflow_ResolvedPicksTheDefinition(t *testing.T) {
+	client := &fakeExecutionRecords{records: map[string]string{"e12": executionRecord("api-tests-12", "echo stored", "echo resolved")}}
+	_, handler := GetExecutionWorkflow(client)
+
+	stored, isError := callExecutionTool(t, handler, map[string]any{"executionId": "e12"})
+	assert.False(t, isError)
+	assert.Contains(t, stored, "echo stored")
+	assert.NotContains(t, stored, "echo resolved")
+
+	resolved, isError := callExecutionTool(t, handler, map[string]any{"executionId": "e12", "resolved": true})
+	assert.False(t, isError)
+	assert.Contains(t, resolved, "echo resolved")
+}
+
+func TestGetExecutionWorkflow_UnknownExecutionIsAToolError(t *testing.T) {
+	_, handler := GetExecutionWorkflow(&fakeExecutionRecords{})
+
+	text, isError := callExecutionTool(t, handler, map[string]any{"executionId": "missing"})
+
+	assert.True(t, isError)
+	assert.Contains(t, text, "execution missing not found")
+}
+
+// The diff runs from the base execution to the other one, so an added line is a + line.
+func TestCompareExecutionWorkflows_DiffsBaseAgainstTheOther(t *testing.T) {
+	client := &fakeExecutionRecords{records: map[string]string{
+		"e12": executionRecord("api-tests-12", "echo one", "echo one"),
+		"e13": executionRecord("api-tests-13", "echo two", "echo two"),
+	}}
+	_, handler := CompareExecutionWorkflows(client)
+
+	text, isError := callExecutionTool(t, handler, map[string]any{"baseExecutionId": "e12", "executionId": "e13"})
+
+	assert.False(t, isError)
+	assert.Equal(t, []string{"e12", "e13"}, client.asked)
+	assert.Regexp(t, `(?m)^-.*echo one$`, text)
+	assert.Regexp(t, `(?m)^\+.*echo two$`, text)
+}

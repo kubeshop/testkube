@@ -4,7 +4,7 @@ Thanks for reaching out - lovely to have you here!
 
 Testkube consists of two major components:
 
-1. The Testkube Agent (this repo), which is 100% Open Source and can be used to leverage core Testkube functionality for free.
+1. The Testkube Runner (this repo), which is 100% Open Source and can be used to leverage core Testkube functionality for free.
 2. The Testkube Control Plane (commercial), which adds a management layer and user-friendly dashboard to the Testkube experience.
 
 Read more about Testkube and its components/functionality in our [Documentation](https://docs.testkube.io).
@@ -26,7 +26,7 @@ Read more about Testkube and its components/functionality in our [Documentation]
 
 ## Where Can I Help?
 
-If you have a specific idea on how to improve Testkube, please share in our [Slack Channel](https://bit.ly/testkube-slack) or open a corresponding issue here on GitHub. 
+If you have a specific idea on how to improve Testkube, please share in our [Slack Channel](https://hubs.ly/Q04gqKkB0) or open a corresponding issue here on GitHub. 
 
 If not, there are [many Issues](https://github.com/kubeshop/testkube/issues) to dig into. Simply fork our repo and create a new Pull Request with your code changes. Look for issues labeled `good first issue` or `help wanted` if you're not sure where to start.
 
@@ -35,10 +35,10 @@ If not, there are [many Issues](https://github.com/kubeshop/testkube/issues) to 
 ## Before you Get Started
 
 - Make sure you've read our [Code of Conduct](CODE_OF_CONDUCT.md)
-- Sign up for our [Slack Channel](https://bit.ly/testkube-slack) where you can ask questions, share ideas, and get help.
+- Sign up for our [Slack Channel](https://hubs.ly/Q04gqKkB0) where you can ask questions, share ideas, and get help.
 - Start with the [README](README.md) for project context and onboarding links.
 - Read the high-level [Open Source Documentation](https://docs.testkube.io/articles/open-source) to make sure you have an understanding of what Testkube Open Source is capable of.
-- Read the [Architecture](ARCHITECTURE.md) guide for the Testkube Agent (this repo).
+- Read the [Architecture](ARCHITECTURE.md) guide for the Testkube Runner (this repo).
 - Read the [Development Guide](DEVELOPMENT.md) to help you set up a local development environment using Tilt.
 - Check out the sections below to help you navigate the codebase and understand our development workflow.
 
@@ -56,7 +56,7 @@ To verify your Go installation:
 
 ```bash
 go version
-# Should output: go version go1.26.x ...
+# Should output: go version go1.26.x or later
 ```
 
 ## Building the Code
@@ -75,6 +75,7 @@ This builds:
 - `bin/app/testkube` - The Testkube CLI
 - `bin/app/testworkflow-init` - Init container for Test Workflow execution
 - `bin/app/testworkflow-toolkit` - Runtime utilities for Test Workflow containers
+- `bin/app/convert` - One-shot tool that migrates data from MongoDB to PostgreSQL
 
 ### Build Individual Components
 
@@ -91,6 +92,9 @@ make build-kubectl-testkube-cli
 # Build Test Workflow components
 make build-toolkit
 make build-init
+
+# Build the MongoDB to PostgreSQL convert tool
+make build-convert
 ```
 
 ### Cross-Platform Builds
@@ -105,14 +109,20 @@ make build-all-platforms
 
 ### Docker Images
 
+These targets run a GoReleaser snapshot build:
+
 ```bash
-# Build all Docker images
+# Run both targets below
 make docker-build
 
-# Build specific images
+# Build the API server images for linux/amd64 and linux/arm64 (needs Docker BuildX)
 make docker-build-api
+
+# Build the Linux CLI binaries into linux/ - no image is built (needs KEYGEN_PUBLIC_KEY set)
 make docker-build-cli
 ```
+
+For day-to-day development you do not need them: the Tilt setup in [DEVELOPMENT.md](DEVELOPMENT.md) builds the images it deploys.
 
 ## Running Tests
 
@@ -127,13 +137,13 @@ make unit-tests
 
 ### Integration Tests
 
-Integration tests require the Test Workflow components to be built first:
+Integration tests are identified by the `_Integration` suffix in test function names. The target builds the Test Workflow components it needs first:
 
 ```bash
 make integration-tests
 ```
 
-Integration tests are identified by the `_Integration` suffix in test function names.
+They run against real services on their default local ports: PostgreSQL (`:5432`), NATS (`:4222`), MinIO (`:9000`) and MongoDB (`:27017`). PostgreSQL is the primary database; MongoDB is deprecated, but its tests still run. `make run-mongo run-nats` starts MongoDB and NATS in Docker. The toolkit tests under `test/integration/components/toolkit` also create namespaces and pods in the current kube context, so point it at a disposable cluster such as the Tilt one from [DEVELOPMENT.md](DEVELOPMENT.md), never a shared one. See [AGENTS.md](AGENTS.md#1-verifying-a-change) for the credentials and connection strings.
 
 ### View Coverage Report
 
@@ -145,15 +155,17 @@ This generates an HTML coverage report and opens it in your browser.
 
 ### Running Specific Tests
 
+Use the make targets rather than `go test`: they run the same test runner and environment as the pull request checks.
+
 ```bash
 # Run tests for a specific package
-go test ./pkg/testworkflows/... -v
+make unit-tests PKG=./pkg/testworkflows/...
 
 # Run with race detection
-go test ./pkg/... -race
+make unit-tests PKG=./pkg/... GOFLAGS=-race
 
 # Run a specific test
-go test ./pkg/event/... -run TestEmitter -v
+make unit-tests PKG=./pkg/event/... RUN=TestEmitter
 ```
 
 ## Linting and Code Style
@@ -173,6 +185,7 @@ This runs the following linters:
 - `staticcheck` - State-of-the-art static analysis
 - `unused` - Checks for unused code
 - `ineffassign` - Detects ineffectual assignments
+- `noctx` - Reports HTTP requests sent without a context
 
 ### Auto-fix Issues
 
@@ -222,6 +235,8 @@ Several parts of the codebase are generated. After making changes to source defi
 make generate
 ```
 
+This needs Docker and Node.js in addition to the prerequisites above.
+
 ### Individual Generation Targets
 
 ```bash
@@ -241,7 +256,7 @@ make generate-crds
 make generate-protobuf
 ```
 
-**Important**: Always commit generated files alongside your source changes. Reviewers will verify that generated code is up to date.
+**Important**: Always commit generated files alongside your source changes, and never edit them by hand. The pull request checks fail when the CRDs or protobuf code differ from what the generators produce; `make verify-crds-generated` and `make verify-protobuf-generated` run the same comparison locally.
 
 ## Commit Guidelines
 
@@ -266,8 +281,12 @@ We follow the [Conventional Commits](https://www.conventionalcommits.org/) speci
 - `refactor`: Code change that neither fixes a bug nor adds a feature
 - `perf`: A code change that improves performance
 - `test`: Adding missing tests or correcting existing tests
-- `chore`: Changes to the build process or auxiliary tools
+- `build`: Changes to the build system or dependencies
 - `ci`: Changes to CI configuration files and scripts
+- `chore`: Other maintenance that does not change code meaning
+- `revert`: Reverts an earlier commit
+
+The `oss-lint-pr` check rejects a pull request whose title does not use one of these types.
 
 ### Examples
 
@@ -321,7 +340,7 @@ refactor(executor): simplify step processing logic
    ```
 
 7. **Open a Pull Request**: 
-   - Use a clear, descriptive title
+   - Use a clear, descriptive title in the [Conventional Commits format](#commit-message-format), for example `fix(cli): correct output format for JSON responses`
    - Fill out the [PR template](.github/pull_request_template.md)
    - Link any related issues
    - Request review from maintainers
@@ -334,14 +353,14 @@ Before submitting your PR, ensure:
 - [ ] All tests pass (`make test`)
 - [ ] Linter passes (`make lint`)
 - [ ] Generated code is up to date (`make generate`)
-- [ ] Documentation PR is created if needed in the https://github.com/testkube-docs repo)
+- [ ] Documentation PR is created if needed (in the https://github.com/kubeshop/testkube-docs repo)
 - [ ] Breaking changes are clearly documented
 - [ ] New features include tests
 
 ### Review Process
 
 - At least one maintainer approval is required
-- CI checks must pass
+- The pull request checks must pass. They are Testkube TestWorkflows rather than GitHub Actions: lint, unit and integration tests, generated-code verification, the pull request title and a security scan
 - Address all review comments before merging
 - Maintainers may request changes or ask questions
 
@@ -379,7 +398,7 @@ For feature requests, please describe:
 
 Use the [feature request template](.github/ISSUE_TEMPLATE/feature_request.md) when creating issues.
 
-## Using AI to contribute code
+## Using AI to Contribute Code
 
 Feel free to use AI to generate new code/features, just make sure to use our [AGENTS.md](AGENTS.md) file
 with your IDE/Agents to ensure that generated code is in line with our guidelines and best practices.
@@ -392,7 +411,7 @@ This section highlights the most important files to familiarize yourself with wh
 
 | File | Purpose |
 |------|---------|
-| [`cmd/api-server/main.go`](cmd/api-server/main.go) | Main API server entry point - start here to understand how the agent boots up |
+| [`cmd/api-server/main.go`](cmd/api-server/main.go) | Main API server entry point - start here to understand how the runner boots up |
 | [`cmd/kubectl-testkube/main.go`](cmd/kubectl-testkube/main.go) | CLI entry point - the `testkube` command users interact with |
 | [`cmd/testworkflow-init/main.go`](cmd/testworkflow-init/main.go) | Init container that orchestrates TestWorkflow step execution |
 | [`cmd/testworkflow-toolkit/main.go`](cmd/testworkflow-toolkit/main.go) | Runtime utilities available inside TestWorkflow containers |
@@ -450,7 +469,9 @@ This section highlights the most important files to familiarize yourself with wh
 | File | Purpose |
 |------|---------|
 | [`pkg/repository/testworkflow/`](pkg/repository/testworkflow/) | TestWorkflow result/output repository interfaces |
-| [`pkg/repository/postgres/`](pkg/repository/postgres/) | PostgreSQL implementation |
+| [`pkg/repository/testworkflow/postgres/`](pkg/repository/testworkflow/postgres/) | PostgreSQL implementation - the primary database; build new storage features here |
+| [`pkg/database/postgres/migrations/`](pkg/database/postgres/migrations/) | PostgreSQL schema migrations |
+| [`pkg/repository/testworkflow/mongo/`](pkg/repository/testworkflow/mongo/) | MongoDB implementation (deprecated) |
 | [`pkg/storage/`](pkg/storage/) | Artifact storage interface |
 | [`pkg/storage/minio/`](pkg/storage/minio/) | MinIO artifact storage implementation |
 
@@ -498,13 +519,13 @@ For new contributors, we recommend exploring the codebase in this order:
 
 ## License
 
-By contributing to Testkube, you agree that your contributions will be licensed under the [MIT License](LICENSE).
+By contributing to Testkube, you agree that your contributions will be licensed under the license that applies to the files you change. Most of the repository is under the [MIT License](licenses/MIT.txt); code in the `tcl` directories (such as `pkg/tcl/` and `cmd/tcl/`) is under the [Testkube Community License](licenses/TCL.txt). See [LICENSE](LICENSE) for how the two apply.
 
 ## Getting Help
 
 If you need help or have questions:
 
-- **Slack**: Join our [Slack community](https://bit.ly/testkube-slack) for real-time discussions
+- **Slack**: Join our [Slack community](https://hubs.ly/Q04gqKkB0) for real-time discussions
 - **GitHub Issues**: Search existing [issues](https://github.com/kubeshop/testkube/issues) or create a new one
 - **Documentation**: Check our [official documentation](https://docs.testkube.io)
 

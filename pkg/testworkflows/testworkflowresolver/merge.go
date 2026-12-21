@@ -9,13 +9,53 @@
 package testworkflowresolver
 
 import (
+	"fmt"
 	"maps"
+	"reflect"
 
 	corev1 "k8s.io/api/core/v1"
 
 	testworkflowsv1 "github.com/kubeshop/testkube/api/testworkflows/v1"
 	"github.com/kubeshop/testkube/internal/common"
 )
+
+func checkTemplatePodVolumeConflict(existing, incoming *testworkflowsv1.PodConfig, tplName string) error {
+	if existing == nil || incoming == nil {
+		return nil
+	}
+	existingByName := make(map[string]corev1.Volume, len(existing.Volumes))
+	for _, v := range existing.Volumes {
+		existingByName[v.Name] = v
+	}
+	for _, iv := range incoming.Volumes {
+		ev, ok := existingByName[iv.Name]
+		if !ok {
+			continue
+		}
+		if reflect.DeepEqual(ev.VolumeSource, iv.VolumeSource) {
+			continue
+		}
+		return fmt.Errorf("template %q declares pod.volume %q that conflicts with an existing declaration", tplName, iv.Name)
+	}
+	return nil
+}
+
+func dedupeVolumesByName(vs []corev1.Volume) []corev1.Volume {
+	if len(vs) < 2 {
+		return vs
+	}
+	idx := make(map[string]int, len(vs))
+	out := make([]corev1.Volume, 0, len(vs))
+	for _, v := range vs {
+		if i, ok := idx[v.Name]; ok {
+			out[i] = v
+			continue
+		}
+		idx[v.Name] = len(out)
+		out = append(out, v)
+	}
+	return out
+}
 
 func MergePodConfig(dst, include *testworkflowsv1.PodConfig) *testworkflowsv1.PodConfig {
 	if dst == nil {
@@ -56,6 +96,15 @@ func MergePodConfig(dst, include *testworkflowsv1.PodConfig) *testworkflowsv1.Po
 	if include.PriorityClassName != "" {
 		dst.PriorityClassName = include.PriorityClassName
 	}
+	if include.RuntimeClassName != nil {
+		dst.RuntimeClassName = include.RuntimeClassName
+	}
+	if include.SchedulerName != "" {
+		dst.SchedulerName = include.SchedulerName
+	}
+	if include.HostUsers != nil {
+		dst.HostUsers = include.HostUsers
+	}
 	if include.Priority != nil {
 		dst.Priority = include.Priority
 	}
@@ -69,6 +118,16 @@ func MergePodConfig(dst, include *testworkflowsv1.PodConfig) *testworkflowsv1.Po
 	if include.HostPID != nil {
 		dst.HostPID = include.HostPID
 	}
+	if include.HostNetwork != nil {
+		dst.HostNetwork = include.HostNetwork
+	}
+	if include.HostIPC != nil {
+		dst.HostIPC = include.HostIPC
+	}
+	if include.SetHostnameAsFQDN != nil {
+		dst.SetHostnameAsFQDN = include.SetHostnameAsFQDN
+	}
+	dst.Resources = MergeResources(dst.Resources, include.Resources)
 	return dst
 }
 
@@ -442,6 +501,9 @@ func MergeExecution(dst, include *testworkflowsv1.TestWorkflowExecutionSchema) *
 	dst.Tags = MergeTags(dst.Tags, include.Tags)
 	if include.Silent != nil {
 		dst.Silent = include.Silent
+	}
+	if include.Retry != nil {
+		dst.Retry = include.Retry
 	}
 	return dst
 }

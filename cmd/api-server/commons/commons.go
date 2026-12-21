@@ -35,14 +35,22 @@ import (
 	"github.com/kubeshop/testkube/pkg/dbmigrator"
 	"github.com/kubeshop/testkube/pkg/event"
 	"github.com/kubeshop/testkube/pkg/event/bus"
+	"github.com/kubeshop/testkube/pkg/executioncache"
 	"github.com/kubeshop/testkube/pkg/imageinspector"
 	"github.com/kubeshop/testkube/pkg/log"
+	"github.com/kubeshop/testkube/pkg/maintenance"
 	configRepo "github.com/kubeshop/testkube/pkg/repository/config"
 	"github.com/kubeshop/testkube/pkg/repository/storage"
 	"github.com/kubeshop/testkube/pkg/secret"
 	domainstorage "github.com/kubeshop/testkube/pkg/storage"
 	"github.com/kubeshop/testkube/pkg/storage/minio"
 )
+
+// storageStartupTimeout bounds the object-store calls made while the API server is coming
+// up. Generous, because a cold store can be slow to answer first time and none of this is
+// worth refusing to start over - but finite, because the alternative is a process that
+// never finishes starting and never says why.
+const storageStartupTimeout = 60 * time.Second
 
 func ExitOnError(title string, err error) {
 	if err != nil {
@@ -129,9 +137,68 @@ func MustGetMinioClient(cfg *config.Config) domainstorage.Client {
 	)
 	err := minioClient.Connect()
 	ExitOnError("Connecting to minio", err)
-	if expErr := minioClient.SetExpirationPolicy(cfg.StorageExpiration); expErr != nil {
+	// Every call below carries a deadline, because all of them run here, synchronously,
+	// on the path that brings the API server up - and the object store's transport has
+	// no overall timeout of its own. An endpoint that accepts the connection and then
+	// stops answering would otherwise hold the process short of starting, with nothing
+	// logged to say why. None of this is worth not starting for: a bucket that cannot be
+	// prepared costs an expiration rule, not the server.
+	storageCtx, cancelStorage := context.WithTimeout(context.Background(), storageStartupTimeout)
+	defer cancelStorage()
+
+	// Ensure the bucket exists before applying lifecycle rules. The controlplane service
+	// creates buckets after this client is constructed, but expiration policies need the
+	// bucket to exist to be set successfully.
+	exists, err := minioClient.BucketExists(storageCtx, cfg.StorageBucket)
+	if err == nil && !exists {
+		if err := minioClient.CreateBucket(storageCtx, cfg.StorageBucket); err != nil && !strings.Contains(err.Error(), "already exists") {
+			log.DefaultLogger.Warnw("failed to create bucket before applying expiration policies", "bucket", cfg.StorageBucket, "error", err)
+		}
+	}
+
+	// The bucket-wide rule is unfiltered, so it covers cache objects too and the
+	// earlier of the two expirations wins. Warn rather than silently applying a cache
+	// TTL that the bucket-wide one overrides.
+	if cfg.StorageExpiration > 0 && cfg.StorageCacheExpiration > cfg.StorageExpiration {
+		log.DefaultLogger.Warnw("cache expiration is longer than the bucket expiration, so caches expire with the bucket",
+			"cacheExpirationDays", cfg.StorageCacheExpiration, "storageExpirationDays", cfg.StorageExpiration)
+	}
+	if expErr := minioClient.SetExpirationPolicies(minio.ExpirationPolicy{
+		Days:        cfg.StorageExpiration,
+		CachePrefix: executioncache.ObjectPrefix,
+		CacheDays:   cfg.StorageCacheExpiration,
+	}); expErr != nil {
 		log.DefaultLogger.Errorw("Error setting expiration policy", "error", expErr)
 	}
+
+	// A stored cache entry is immutable only if the store applies the condition the
+	// upload is signed with, and the stores this client can be pointed at do not agree
+	// about that. One that ignores it answers 200 and overwrites, so there is nothing in
+	// a log to tell "no races happened" apart from "the guarantee never held" - which is
+	// why this asks once, out loud, instead of leaving an operator to assume.
+	//
+	// Never fatal. A cache is an optimization, and a control plane that cannot probe its
+	// own bucket has something louder to report than this.
+	switch support, probeErr := minioClient.ProbeConditionalWrite(
+		storageCtx, cfg.StorageBucket, executioncache.ObjectPrefix,
+	); support {
+	case minio.ConditionalWriteEnforced:
+		log.DefaultLogger.Infow("object store applies conditional writes, so cache entries are immutable",
+			"bucket", cfg.StorageBucket)
+	case minio.ConditionalWriteIgnored:
+		log.DefaultLogger.Warnw(
+			"object store ignores conditional writes, so a cache entry is NOT immutable: "+
+				"two executions saving one key concurrently will both be stored and the later one wins. "+
+				"Prefer scope: workflow over scope: environment on this store, because a workflow that "+
+				"can write a shared scope can then replace what another workflow restores rather than "+
+				"only seeding it",
+			"bucket", cfg.StorageBucket)
+	default:
+		log.DefaultLogger.Warnw("could not determine whether the object store applies conditional writes, "+
+			"so whether cache entries are immutable on it is unknown",
+			"bucket", cfg.StorageBucket, "error", probeErr)
+	}
+
 	return minioClient
 }
 
@@ -272,7 +339,7 @@ func ReadProContext(ctx context.Context, cfg *config.Config, grpcClient cloud.Te
 	}
 	proContext.DashboardURI = strings.TrimRight(proContext.DashboardURI, "/")
 
-	ctx, cancel := context.WithTimeout(ctx, time.Second*3)
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 
 	if proContext.APIKey != "" {
 		ctx = metadata.NewOutgoingContext(ctx, metadata.New(map[string]string{
@@ -291,6 +358,10 @@ func ReadProContext(ctx context.Context, cfg *config.Config, grpcClient cloud.Te
 	if proContext.EnvID == "" {
 		proContext.EnvID = foundProContext.EnvId
 	}
+	proContext.TokenEnvID = foundProContext.EnvId
+	if proContext.TokenEnvID == "" {
+		proContext.TokenEnvID = proContext.EnvID
+	}
 
 	if proContext.Agent.ID == "" && strings.HasPrefix(proContext.APIKey, "tkcagnt_") {
 		proContext.Agent.ID = strings.Replace(foundProContext.EnvId, "tkcenv_", "tkcroot_", 1)
@@ -308,6 +379,8 @@ func ReadProContext(ctx context.Context, cfg *config.Config, grpcClient cloud.Te
 		proContext.OrgSlug = foundProContext.OrgSlug
 	}
 
+	proContext.MaintenanceMode = foundProContext.MaintenanceMode
+
 	foundDashboardUrl := strings.TrimRight(foundProContext.PublicDashboardUrl, "/")
 	if foundDashboardUrl != "" {
 		proContext.DashboardURI = foundDashboardUrl
@@ -319,6 +392,7 @@ func ReadProContext(ctx context.Context, cfg *config.Config, grpcClient cloud.Te
 		proContext.Agent.Labels = foundProContext.Agent.Labels
 		proContext.Agent.Disabled = foundProContext.Agent.Disabled
 		proContext.Agent.IsSuperAgent = foundProContext.Agent.IsSuperAgent
+		proContext.Agent.MaintenanceMode = foundProContext.Agent.MaintenanceMode
 		proContext.Agent.Environments = common.MapSlice(foundProContext.Agent.Environments, func(env *cloud.ProContextEnvironment) config.ProContextAgentEnvironment {
 			return config.ProContextAgentEnvironment{
 				ID:   env.Id,
@@ -346,7 +420,97 @@ func ReadProContext(ctx context.Context, cfg *config.Config, grpcClient cloud.Te
 		proContext.HasSourceOfTruthCapability = true
 	}
 
+	for _, c := range []capabilities.Capability{
+		capabilities.CapabilityControlPlaneResources,
+		capabilities.CapabilityControlPlaneResourcesAI,
+		capabilities.CapabilityControlPlaneResourcesSkills,
+		capabilities.CapabilityControlPlaneResourcesQualityGates,
+	} {
+		if capabilities.Enabled(foundProContext.Capabilities, c) {
+			proContext.ControlPlaneResourceCapabilities = append(proContext.ControlPlaneResourceCapabilities, c)
+		}
+	}
+
+	if capabilities.Enabled(foundProContext.Capabilities, capabilities.CapabilityMultiNamespaceSync) {
+		proContext.MultiNamespaceSyncSupportedInControlPlane = true
+	}
+
 	return proContext, nil
+}
+
+// ApplyStartupCapabilities sets the capabilities of the agent at startup. It first sets fallback,
+// the set the agent's own flags give, so the capability gates (the inventory push among them) have
+// an answer even when the Control Plane cannot be asked; GetProContext does not return the stored
+// set. Then, unless the runner is read-only, it calls refresh (UpdateAgentCapabilitiesOnStartup,
+// which also writes labels and runner policy) and takes the set it returns; refresh logs its own
+// errors. A read-only runner writes nothing, so it keeps fallback, and ApplyStartupCapabilities
+// returns true: the caller sends the refresh later with RefreshWhenWritable.
+func ApplyStartupCapabilities(agent *config.ProContextAgent, fallback []cloud.AgentCapability, state maintenance.State, refresh func() ([]cloud.AgentCapability, error)) (deferred bool) {
+	agent.Capabilities = fallback
+	if mode := maintenance.Current(state); !mode.AllowsWrites() {
+		log.DefaultLogger.Infow("holding back the startup capability refresh until the maintenance ends; using the agent's own capabilities",
+			"mode", mode.String())
+		return true
+	}
+	if stored, err := refresh(); err == nil {
+		agent.Capabilities = stored
+	}
+	return false
+}
+
+// RefreshWhenWritable sends the startup refresh that ApplyStartupCapabilities held back, once the
+// runner may write again, so labels, runner policy and capabilities changed by a rollout during
+// maintenance still reach the Control Plane. It asks state every interval (DefaultPollInterval when
+// interval is not positive) and retries a failed refresh at the next check, so a mode that turns
+// read-only again in between costs only a retry. It returns nil once the refresh succeeds or ctx
+// ends. The set the refresh returns is not applied: the agent made its startup decisions from the
+// fallback set, and other goroutines read it.
+func RefreshWhenWritable(ctx context.Context, state maintenance.State, interval time.Duration, refresh func() ([]cloud.AgentCapability, error)) error {
+	if interval <= 0 {
+		interval = maintenance.DefaultPollInterval
+	}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		if maintenance.Current(state).AllowsWrites() {
+			if _, err := refresh(); err == nil {
+				log.DefaultLogger.Infow("sent the startup capability refresh held back during maintenance")
+				return nil
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-ticker.C:
+		}
+	}
+}
+
+// NewMaintenanceWatcher returns the maintenance State of the agent. It starts in the modes read at
+// startup and, once run, refreshes them from GetProContext every MAINTENANCE_POLL_INTERVAL.
+// See pkg/maintenance.
+func NewMaintenanceWatcher(cfg *config.Config, proContext config.ProContext, grpcClient cloud.TestKubeCloudAPIClient) *maintenance.Watcher {
+	var md metadata.MD
+	if proContext.APIKey != "" {
+		md = metadata.New(map[string]string{
+			"api-key":         proContext.APIKey,
+			"organization-id": proContext.OrgID,
+			"agent-id":        proContext.Agent.ID,
+		})
+	}
+	initial := maintenance.Max(
+		maintenance.FromProto(proContext.MaintenanceMode),
+		maintenance.FromProto(proContext.Agent.MaintenanceMode),
+	)
+	if initial != maintenance.None {
+		log.DefaultLogger.Warnw("starting in maintenance mode", "mode", initial.String())
+	}
+	return maintenance.NewWatcher(
+		maintenance.NewProContextSource(grpcClient, md),
+		initial,
+		cfg.MaintenancePollInterval,
+		log.DefaultLogger,
+	)
 }
 
 // MustCreateNATSConnection returns both the encoded connection and the

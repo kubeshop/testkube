@@ -1,9 +1,9 @@
 -- name: GetTestWorkflowExecution :one
 SELECT
-    e.id, e.group_id, e.runner_id, e.runner_target, e.runner_original_target, e.name, e.namespace, e.number, e.scheduled_at, e.assigned_at, e.status_at, e.test_workflow_execution_name, e.disable_webhooks, e.tags, e.running_context, e.config_params, e.runtime, e.silent_mode, e.created_at, e.updated_at,
+    e.id, e.group_id, e.runner_id, e.runner_target, e.runner_original_target, e.name, e.namespace, e.number, e.scheduled_at, e.assigned_at, e.status_at, e.test_workflow_execution_name, e.disable_webhooks, e.tags, e.running_context, e.config_params, e.runtime, e.lineage_base_id, e.lineage_root_id, e.lineage_attempt, e.silent_mode, e.created_at, e.updated_at,
     r.status, r.predicted_status, r.queued_at, r.started_at, r.finished_at,
     r.duration, r.total_duration, r.duration_ms, r.paused_ms, r.total_duration_ms,
-    r.pauses, r.initialization, r.steps,
+    r.pauses, r.initialization, r.steps, r.status_details,
     w.name as workflow_name, w.namespace as workflow_namespace, w.description as workflow_description,
     w.labels as workflow_labels, w.annotations as workflow_annotations, w.created as workflow_created,
     w.updated as workflow_updated, w.spec as workflow_spec, w.read_only as workflow_read_only,
@@ -18,6 +18,7 @@ SELECT
             json_build_object(
                 'id', s.id,
                 'ref', s.ref,
+                'step_id', s.step_id,
                 'name', s.name,
                 'category', s.category,
                 'optional', s.optional,
@@ -57,14 +58,17 @@ LEFT JOIN test_workflow_results r ON e.id = r.execution_id
 LEFT JOIN test_workflows w ON e.id = w.execution_id AND w.workflow_type = 'workflow'
 LEFT JOIN test_workflows rw ON e.id = rw.execution_id AND rw.workflow_type = 'resolved_workflow'
 LEFT JOIN test_workflow_resource_aggregations ra ON e.id = ra.execution_id
-WHERE (e.id = @id OR e.name = @id) AND (e.organization_id = @organization_id AND e.environment_id = @environment_id);
+WHERE (e.id = @id OR e.name = @id) AND (e.organization_id = @organization_id AND e.environment_id = @environment_id)
+-- A name can be equal to the ID of a different execution, so the ID match comes first.
+ORDER BY (e.id = @id) DESC
+LIMIT 1;
 
 -- name: GetTestWorkflowExecutionByNameAndTestWorkflow :one
 SELECT
-    e.id, e.group_id, e.runner_id, e.runner_target, e.runner_original_target, e.name, e.namespace, e.number, e.scheduled_at, e.assigned_at, e.status_at, e.test_workflow_execution_name, e.disable_webhooks, e.tags, e.running_context, e.config_params, e.runtime, e.silent_mode, e.created_at, e.updated_at,
+    e.id, e.group_id, e.runner_id, e.runner_target, e.runner_original_target, e.name, e.namespace, e.number, e.scheduled_at, e.assigned_at, e.status_at, e.test_workflow_execution_name, e.disable_webhooks, e.tags, e.running_context, e.config_params, e.runtime, e.lineage_base_id, e.lineage_root_id, e.lineage_attempt, e.silent_mode, e.created_at, e.updated_at,
     r.status, r.predicted_status, r.queued_at, r.started_at, r.finished_at,
     r.duration, r.total_duration, r.duration_ms, r.paused_ms, r.total_duration_ms,
-    r.pauses, r.initialization, r.steps,
+    r.pauses, r.initialization, r.steps, r.status_details,
     w.name as workflow_name, w.namespace as workflow_namespace, w.description as workflow_description,
     w.labels as workflow_labels, w.annotations as workflow_annotations, w.created as workflow_created,
     w.updated as workflow_updated, w.spec as workflow_spec, w.read_only as workflow_read_only,
@@ -79,6 +83,7 @@ SELECT
             json_build_object(
                 'id', s.id,
                 'ref', s.ref,
+                'step_id', s.step_id,
                 'name', s.name,
                 'category', s.category,
                 'optional', s.optional,
@@ -118,7 +123,10 @@ LEFT JOIN test_workflow_results r ON e.id = r.execution_id
 LEFT JOIN test_workflows w ON e.id = w.execution_id AND w.workflow_type = 'workflow'
 LEFT JOIN test_workflows rw ON e.id = rw.execution_id AND rw.workflow_type = 'resolved_workflow'
 LEFT JOIN test_workflow_resource_aggregations ra ON e.id = ra.execution_id
-WHERE (e.id = @name OR e.name = @name) AND e.workflow_name = @workflow_name::text AND (e.organization_id = @organization_id AND e.environment_id = @environment_id);
+WHERE (e.id = @name OR e.name = @name) AND e.workflow_name = @workflow_name::text AND (e.organization_id = @organization_id AND e.environment_id = @environment_id)
+-- A name can be equal to the ID of a different execution, so the ID match comes first.
+ORDER BY (e.id = @name) DESC
+LIMIT 1;
 
 -- name: GetLatestTestWorkflowExecutionByTestWorkflow :one
 WITH latest AS (
@@ -152,10 +160,10 @@ WITH latest AS (
      LIMIT 1)
 )
 SELECT
-    e.id, e.group_id, e.runner_id, e.runner_target, e.runner_original_target, e.name, e.namespace, e.number, e.scheduled_at, e.assigned_at, e.status_at, e.test_workflow_execution_name, e.disable_webhooks, e.tags, e.running_context, e.config_params, e.runtime, e.silent_mode, e.created_at, e.updated_at,
+    e.id, e.group_id, e.runner_id, e.runner_target, e.runner_original_target, e.name, e.namespace, e.number, e.scheduled_at, e.assigned_at, e.status_at, e.test_workflow_execution_name, e.disable_webhooks, e.tags, e.running_context, e.config_params, e.runtime, e.lineage_base_id, e.lineage_root_id, e.lineage_attempt, e.silent_mode, e.created_at, e.updated_at,
     r.status, r.predicted_status, r.queued_at, r.started_at, r.finished_at,
     r.duration, r.total_duration, r.duration_ms, r.paused_ms, r.total_duration_ms,
-    r.pauses, r.initialization, r.steps,
+    r.pauses, r.initialization, r.steps, r.status_details,
     w.name as workflow_name, w.namespace as workflow_namespace, w.description as workflow_description,
     w.labels as workflow_labels, w.annotations as workflow_annotations, w.created as workflow_created,
     w.updated as workflow_updated, w.spec as workflow_spec, w.read_only as workflow_read_only,
@@ -170,6 +178,7 @@ SELECT
             json_build_object(
                 'id', s.id,
                 'ref', s.ref,
+                'step_id', s.step_id,
                 'name', s.name,
                 'category', s.category,
                 'optional', s.optional,
@@ -213,10 +222,10 @@ WHERE e.id = (SELECT id FROM latest LIMIT 1);
 
 -- name: GetLatestTestWorkflowExecutionsByTestWorkflows :many
 SELECT DISTINCT ON (e.workflow_name)
-    e.id, e.group_id, e.runner_id, e.runner_target, e.runner_original_target, e.name, e.namespace, e.number, e.scheduled_at, e.assigned_at, e.status_at, e.test_workflow_execution_name, e.disable_webhooks, e.tags, e.running_context, e.config_params, e.runtime, e.silent_mode, e.created_at, e.updated_at,
+    e.id, e.group_id, e.runner_id, e.runner_target, e.runner_original_target, e.name, e.namespace, e.number, e.scheduled_at, e.assigned_at, e.status_at, e.test_workflow_execution_name, e.disable_webhooks, e.tags, e.running_context, e.config_params, e.runtime, e.lineage_base_id, e.lineage_root_id, e.lineage_attempt, e.silent_mode, e.created_at, e.updated_at,
     r.status, r.predicted_status, r.queued_at, r.started_at, r.finished_at,
     r.duration, r.total_duration, r.duration_ms, r.paused_ms, r.total_duration_ms,
-    r.pauses, r.initialization, r.steps,
+    r.pauses, r.initialization, r.steps, r.status_details,
     w.name as workflow_name, w.namespace as workflow_namespace, w.description as workflow_description,
     w.labels as workflow_labels, w.annotations as workflow_annotations, w.created as workflow_created,
     w.updated as workflow_updated, w.spec as workflow_spec, w.read_only as workflow_read_only,
@@ -231,6 +240,7 @@ SELECT DISTINCT ON (e.workflow_name)
             json_build_object(
                 'id', s.id,
                 'ref', s.ref,
+                'step_id', s.step_id,
                 'name', s.name,
                 'category', s.category,
                 'optional', s.optional,
@@ -275,10 +285,10 @@ ORDER BY e.workflow_name, e.status_at DESC;
 
 -- name: GetRunningTestWorkflowExecutions :many
 SELECT
-    e.id, e.group_id, e.runner_id, e.runner_target, e.runner_original_target, e.name, e.namespace, e.number, e.scheduled_at, e.assigned_at, e.status_at, e.test_workflow_execution_name, e.disable_webhooks, e.tags, e.running_context, e.config_params, e.runtime, e.silent_mode, e.created_at, e.updated_at,
+    e.id, e.group_id, e.runner_id, e.runner_target, e.runner_original_target, e.name, e.namespace, e.number, e.scheduled_at, e.assigned_at, e.status_at, e.test_workflow_execution_name, e.disable_webhooks, e.tags, e.running_context, e.config_params, e.runtime, e.lineage_base_id, e.lineage_root_id, e.lineage_attempt, e.silent_mode, e.created_at, e.updated_at,
     r.status, r.predicted_status, r.queued_at, r.started_at, r.finished_at,
     r.duration, r.total_duration, r.duration_ms, r.paused_ms, r.total_duration_ms,
-    r.pauses, r.initialization, r.steps,
+    r.pauses, r.initialization, r.steps, r.status_details,
     w.name as workflow_name, w.namespace as workflow_namespace, w.description as workflow_description,
     w.labels as workflow_labels, w.annotations as workflow_annotations, w.created as workflow_created,
     w.updated as workflow_updated, w.spec as workflow_spec, w.read_only as workflow_read_only,
@@ -293,6 +303,7 @@ SELECT
             json_build_object(
                 'id', s.id,
                 'ref', s.ref,
+                'step_id', s.step_id,
                 'name', s.name,
                 'category', s.category,
                 'optional', s.optional,
@@ -337,10 +348,10 @@ ORDER BY e.id DESC;
 
 -- name: GetFinishedTestWorkflowExecutions :many
 SELECT
-    e.id, e.group_id, e.runner_id, e.runner_target, e.runner_original_target, e.name, e.namespace, e.number, e.scheduled_at, e.assigned_at, e.status_at, e.test_workflow_execution_name, e.disable_webhooks, e.tags, e.running_context, e.config_params, e.runtime, e.silent_mode, e.created_at, e.updated_at,
+    e.id, e.group_id, e.runner_id, e.runner_target, e.runner_original_target, e.name, e.namespace, e.number, e.scheduled_at, e.assigned_at, e.status_at, e.test_workflow_execution_name, e.disable_webhooks, e.tags, e.running_context, e.config_params, e.runtime, e.lineage_base_id, e.lineage_root_id, e.lineage_attempt, e.silent_mode, e.created_at, e.updated_at,
     r.status, r.predicted_status, r.queued_at, r.started_at, r.finished_at,
     r.duration, r.total_duration, r.duration_ms, r.paused_ms, r.total_duration_ms,
-    r.pauses, r.initialization, r.steps,
+    r.pauses, r.initialization, r.steps, r.status_details,
     w.name as workflow_name, w.namespace as workflow_namespace, w.description as workflow_description,
     w.labels as workflow_labels, w.annotations as workflow_annotations, w.created as workflow_created,
     w.updated as workflow_updated, w.spec as workflow_spec, w.read_only as workflow_read_only,
@@ -355,6 +366,7 @@ SELECT
             json_build_object(
                 'id', s.id,
                 'ref', s.ref,
+                'step_id', s.step_id,
                 'name', s.name,
                 'category', s.category,
                 'optional', s.optional,
@@ -403,12 +415,15 @@ WHERE e.status IN ('passed', 'failed', 'aborted') AND (e.organization_id = @orga
     AND (COALESCE(@end_date::timestamptz, '2100-01-01'::timestamptz) = '2100-01-01'::timestamptz OR e.scheduled_at <= @end_date::timestamptz)
     AND (COALESCE(@last_n_days::integer, 0) = 0 OR e.scheduled_at >= NOW() - (COALESCE(@last_n_days::integer, 0) || ' days')::interval)
     AND (COALESCE(@statuses::text[], ARRAY[]::text[]) = ARRAY[]::text[] OR e.status = ANY(@statuses::text[]))
+    AND (COALESCE(@status_details_types::text[], ARRAY[]::text[]) = ARRAY[]::text[] OR r.status_details->>'type' = ANY(@status_details_types::text[]))
     AND (COALESCE(@runner_id::text, '') = '' OR e.runner_id = @runner_id::text)
     AND (COALESCE(@assigned, NULL) IS NULL OR
          (@assigned::boolean = true AND e.runner_id IS NOT NULL AND e.runner_id != '') OR
          (@assigned::boolean = false AND (e.runner_id IS NULL OR e.runner_id = '')))
     AND (COALESCE(@actor_name::text, '') = '' OR e.running_context->'actor'->>'name' = @actor_name::text)
     AND (COALESCE(@actor_type::text, '') = '' OR e.running_context->'actor'->>'type' = @actor_type::text)
+    AND (COALESCE(@min_duration_ms::bigint, 0) = 0 OR r.duration_ms >= @min_duration_ms::bigint)
+    AND (COALESCE(@max_duration_ms::bigint, 0) = 0 OR r.duration_ms <= @max_duration_ms::bigint)
     AND (COALESCE(@group_id::text, '') = '' OR e.id = @group_id::text OR e.group_id = @group_id::text)
     AND (COALESCE(@initialized, NULL) IS NULL OR
          (@initialized::boolean = true AND (e.status != 'queued' OR r.steps IS NOT NULL)) OR
@@ -434,10 +449,11 @@ WHERE e.status IN ('passed', 'failed', 'aborted') AND (e.organization_id = @orga
             ) = array_length(@tag_keys::text[], 1)
         )
         AND
+        -- every tag key must match; a key with several values matches any of them, as the Mongo repository does
         (COALESCE(@tag_conditions::text[], ARRAY[]::text[]) = ARRAY[]::text[] OR
-            (SELECT COUNT(*) FROM unnest(@tag_conditions::text[]) AS cond
+            (SELECT COUNT(DISTINCT split_part(cond, '=', 1)) FROM unnest(@tag_conditions::text[]) AS cond
                 WHERE e.tags->>split_part(cond, '=', 1) = split_part(cond, '=', 2)
-            ) > 0
+            ) = (SELECT COUNT(DISTINCT split_part(cond, '=', 1)) FROM unnest(@tag_conditions::text[]) AS cond)
         )
     )
     AND (
@@ -488,10 +504,10 @@ LIMIT NULLIF(@lmt, 0) OFFSET @fst;
 -- generic plan cause a pathological seq-scan.
 -- Backed by idx_twe_org_env_wfname_sched (organization_id, environment_id, workflow_name, scheduled_at DESC).
 SELECT
-    e.id, e.group_id, e.runner_id, e.runner_target, e.runner_original_target, e.name, e.namespace, e.number, e.scheduled_at, e.assigned_at, e.status_at, e.test_workflow_execution_name, e.disable_webhooks, e.tags, e.running_context, e.config_params, e.runtime, e.silent_mode, e.created_at, e.updated_at,
+    e.id, e.group_id, e.runner_id, e.runner_target, e.runner_original_target, e.name, e.namespace, e.number, e.scheduled_at, e.assigned_at, e.status_at, e.test_workflow_execution_name, e.disable_webhooks, e.tags, e.running_context, e.config_params, e.runtime, e.lineage_base_id, e.lineage_root_id, e.lineage_attempt, e.silent_mode, e.created_at, e.updated_at,
     r.status, r.predicted_status, r.queued_at, r.started_at, r.finished_at,
     r.duration, r.total_duration, r.duration_ms, r.paused_ms, r.total_duration_ms,
-    r.pauses, r.initialization, r.steps,
+    r.pauses, r.initialization, r.steps, r.status_details,
     w.name as workflow_name, w.namespace as workflow_namespace, w.description as workflow_description,
     w.labels as workflow_labels, w.annotations as workflow_annotations, w.created as workflow_created,
     w.updated as workflow_updated, w.spec as workflow_spec, w.read_only as workflow_read_only,
@@ -507,6 +523,7 @@ SELECT
             json_build_object(
                 'id', s.id,
                 'ref', s.ref,
+                'step_id', s.step_id,
                 'name', s.name,
                 'category', s.category,
                 'optional', s.optional,
@@ -570,12 +587,15 @@ WHERE (e.organization_id = @organization_id AND e.environment_id = @environment_
     AND (COALESCE(@end_date::timestamptz, '2100-01-01'::timestamptz) = '2100-01-01'::timestamptz OR e.scheduled_at <= @end_date::timestamptz)
     AND (COALESCE(@last_n_days::integer, 0) = 0 OR e.scheduled_at >= NOW() - (COALESCE(@last_n_days::integer, 0) || ' days')::interval)
     AND (COALESCE(@statuses::text[], ARRAY[]::text[]) = ARRAY[]::text[] OR e.status = ANY(@statuses::text[]))
+    AND (COALESCE(@status_details_types::text[], ARRAY[]::text[]) = ARRAY[]::text[] OR r.status_details->>'type' = ANY(@status_details_types::text[]))
     AND (COALESCE(@runner_id::text, '') = '' OR e.runner_id = @runner_id::text)
     AND (COALESCE(@assigned, NULL) IS NULL OR
          (@assigned::boolean = true AND e.runner_id IS NOT NULL AND e.runner_id != '') OR
          (@assigned::boolean = false AND (e.runner_id IS NULL OR e.runner_id = '')))
     AND (COALESCE(@actor_name::text, '') = '' OR e.running_context->'actor'->>'name' = @actor_name::text)
     AND (COALESCE(@actor_type::text, '') = '' OR e.running_context->'actor'->>'type' = @actor_type::text)
+    AND (COALESCE(@min_duration_ms::bigint, 0) = 0 OR r.duration_ms >= @min_duration_ms::bigint)
+    AND (COALESCE(@max_duration_ms::bigint, 0) = 0 OR r.duration_ms <= @max_duration_ms::bigint)
     AND (COALESCE(@group_id::text, '') = '' OR e.id = @group_id::text OR e.group_id = @group_id::text)
     AND (COALESCE(@initialized, NULL) IS NULL OR
          (@initialized::boolean = true AND (e.status != 'queued' OR r.steps IS NOT NULL)) OR
@@ -602,9 +622,9 @@ WHERE (e.organization_id = @organization_id AND e.environment_id = @environment_
         )
         AND
         (COALESCE(@tag_conditions::text[], ARRAY[]::text[]) = ARRAY[]::text[] OR
-            (SELECT COUNT(*) FROM unnest(@tag_conditions::text[]) AS cond
+            (SELECT COUNT(DISTINCT split_part(cond, '=', 1)) FROM unnest(@tag_conditions::text[]) AS cond
                 WHERE e.tags->>split_part(cond, '=', 1) = split_part(cond, '=', 2)
-            ) > 0
+            ) = (SELECT COUNT(DISTINCT split_part(cond, '=', 1)) FROM unnest(@tag_conditions::text[]) AS cond)
         )
     )
     AND (
@@ -659,10 +679,10 @@ GROUP BY e.status;
 
 -- name: GetTestWorkflowExecutions :many
 SELECT
-    e.id, e.group_id, e.runner_id, e.runner_target, e.runner_original_target, e.name, e.namespace, e.number, e.scheduled_at, e.assigned_at, e.status_at, e.test_workflow_execution_name, e.disable_webhooks, e.tags, e.running_context, e.config_params, e.runtime, e.silent_mode, e.created_at, e.updated_at,
+    e.id, e.group_id, e.runner_id, e.runner_target, e.runner_original_target, e.name, e.namespace, e.number, e.scheduled_at, e.assigned_at, e.status_at, e.test_workflow_execution_name, e.disable_webhooks, e.tags, e.running_context, e.config_params, e.runtime, e.lineage_base_id, e.lineage_root_id, e.lineage_attempt, e.silent_mode, e.created_at, e.updated_at,
     r.status, r.predicted_status, r.queued_at, r.started_at, r.finished_at,
     r.duration, r.total_duration, r.duration_ms, r.paused_ms, r.total_duration_ms,
-    r.pauses, r.initialization, r.steps,
+    r.pauses, r.initialization, r.steps, r.status_details,
     w.name as workflow_name, w.namespace as workflow_namespace, w.description as workflow_description,
     w.labels as workflow_labels, w.annotations as workflow_annotations, w.created as workflow_created,
     w.updated as workflow_updated, w.spec as workflow_spec, w.read_only as workflow_read_only,
@@ -677,6 +697,7 @@ SELECT
             json_build_object(
                 'id', s.id,
                 'ref', s.ref,
+                'step_id', s.step_id,
                 'name', s.name,
                 'category', s.category,
                 'optional', s.optional,
@@ -724,12 +745,15 @@ WHERE (e.organization_id = @organization_id AND e.environment_id = @environment_
     AND (COALESCE(@end_date::timestamptz, '2100-01-01'::timestamptz) = '2100-01-01'::timestamptz OR e.scheduled_at <= @end_date::timestamptz)
     AND (COALESCE(@last_n_days::integer, 0) = 0 OR e.scheduled_at >= NOW() - (COALESCE(@last_n_days::integer, 0) || ' days')::interval)
     AND (COALESCE(@statuses::text[], ARRAY[]::text[]) = ARRAY[]::text[] OR e.status = ANY(@statuses::text[]))
+    AND (COALESCE(@status_details_types::text[], ARRAY[]::text[]) = ARRAY[]::text[] OR r.status_details->>'type' = ANY(@status_details_types::text[]))
     AND (COALESCE(@runner_id::text, '') = '' OR e.runner_id = @runner_id::text)
     AND (COALESCE(@assigned, NULL) IS NULL OR
          (@assigned::boolean = true AND e.runner_id IS NOT NULL AND e.runner_id != '') OR
          (@assigned::boolean = false AND (e.runner_id IS NULL OR e.runner_id = '')))
     AND (COALESCE(@actor_name::text, '') = '' OR e.running_context->'actor'->>'name' = @actor_name::text)
     AND (COALESCE(@actor_type::text, '') = '' OR e.running_context->'actor'->>'type' = @actor_type::text)
+    AND (COALESCE(@min_duration_ms::bigint, 0) = 0 OR r.duration_ms >= @min_duration_ms::bigint)
+    AND (COALESCE(@max_duration_ms::bigint, 0) = 0 OR r.duration_ms <= @max_duration_ms::bigint)
     AND (COALESCE(@group_id::text, '') = '' OR e.id = @group_id::text OR e.group_id = @group_id::text)
     AND (COALESCE(@initialized, NULL) IS NULL OR
          (@initialized::boolean = true AND (e.status != 'queued' OR r.steps IS NOT NULL)) OR
@@ -756,9 +780,9 @@ WHERE (e.organization_id = @organization_id AND e.environment_id = @environment_
         )
         AND
         (COALESCE(@tag_conditions::text[], ARRAY[]::text[]) = ARRAY[]::text[] OR
-            (SELECT COUNT(*) FROM unnest(@tag_conditions::text[]) AS cond
+            (SELECT COUNT(DISTINCT split_part(cond, '=', 1)) FROM unnest(@tag_conditions::text[]) AS cond
                 WHERE e.tags->>split_part(cond, '=', 1) = split_part(cond, '=', 2)
-            ) > 0
+            ) = (SELECT COUNT(DISTINCT split_part(cond, '=', 1)) FROM unnest(@tag_conditions::text[]) AS cond)
         )
     )
     AND (
@@ -806,18 +830,18 @@ LIMIT NULLIF(@lmt, 0) OFFSET @fst;
 INSERT INTO test_workflow_executions (
     id, group_id, runner_id, runner_target, runner_original_target, name, namespace, number,
     scheduled_at, assigned_at, status_at, test_workflow_execution_name, disable_webhooks,
-    tags, running_context, config_params, organization_id, environment_id, runtime, silent_mode
+    tags, running_context, config_params, organization_id, environment_id, runtime, lineage_base_id, lineage_root_id, lineage_attempt, silent_mode
 ) VALUES (
     @id, @group_id, @runner_id, @runner_target, @runner_original_target, @name, @namespace, @number,
     @scheduled_at, @assigned_at, @status_at, @test_workflow_execution_name, @disable_webhooks,
-    @tags, @running_context, @config_params, @organization_id, @environment_id, @runtime, @silent_mode
+    @tags, @running_context, @config_params, @organization_id, @environment_id, @runtime, @lineage_base_id, @lineage_root_id, @lineage_attempt, @silent_mode
 );
 
 -- name: InsertTestWorkflowSignature :one
 INSERT INTO test_workflow_signatures (
-    execution_id, ref, name, category, optional, negative, parent_id, sig_order
+    execution_id, ref, step_id, name, category, optional, negative, parent_id, sig_order
 ) VALUES (
-    @execution_id, @ref, @name, @category, @optional, @negative, @parent_id, @sig_order
+    @execution_id, @ref, @step_id, @name, @category, @optional, @negative, @parent_id, @sig_order
 )
 RETURNING test_workflow_signatures.id;
 
@@ -825,11 +849,11 @@ RETURNING test_workflow_signatures.id;
 INSERT INTO test_workflow_results (
     execution_id, status, predicted_status, queued_at, started_at, finished_at,
     duration, total_duration, duration_ms, paused_ms, total_duration_ms,
-    pauses, initialization, steps
+    pauses, initialization, steps, status_details
 ) VALUES (
     @execution_id, @status, @predicted_status, @queued_at, @started_at, @finished_at,
     @duration, @total_duration, @duration_ms, @paused_ms, @total_duration_ms,
-    @pauses, @initialization, @steps
+    @pauses, @initialization, @steps, @status_details
 )
 ON CONFLICT (execution_id) DO UPDATE SET
     status = EXCLUDED.status,
@@ -844,7 +868,8 @@ ON CONFLICT (execution_id) DO UPDATE SET
     total_duration_ms = EXCLUDED.total_duration_ms,
     pauses = EXCLUDED.pauses,
     initialization = EXCLUDED.initialization,
-    steps = EXCLUDED.steps;
+    steps = EXCLUDED.steps,
+    status_details = EXCLUDED.status_details;
 
 -- name: InsertTestWorkflowOutput :exec
 INSERT INTO test_workflow_outputs (execution_id, ref, name, value, out_order)
@@ -899,7 +924,8 @@ SET
     total_duration_ms = @total_duration_ms,
     pauses = @pauses,
     initialization = @initialization,
-    steps = @steps
+    steps = @steps,
+    status_details = @status_details
 WHERE execution_id = @execution_id;
 
 -- name: UpdateExecutionStatus :exec
@@ -934,7 +960,13 @@ DELETE FROM test_workflows WHERE execution_id = @execution_id AND workflow_type 
 -- name: UpdateTestWorkflowExecutionTags :execrows
 UPDATE test_workflow_executions
 SET tags = @tags
-WHERE (id = @execution_id OR name = @execution_id) AND (organization_id = @organization_id AND environment_id = @environment_id);
+-- A name can be equal to the ID of a different execution, so update only the row that the read by ID picks.
+WHERE id = (
+    SELECT e.id FROM test_workflow_executions e
+    WHERE (e.id = @execution_id OR e.name = @execution_id) AND (e.organization_id = @organization_id AND e.environment_id = @environment_id)
+    ORDER BY (e.id = @execution_id) DESC
+    LIMIT 1
+);
 
 -- name: DeleteTestWorkflowExecutionsByTestWorkflow :exec
 DELETE FROM test_workflow_executions
@@ -1029,10 +1061,10 @@ RETURNING test_workflow_executions.id;
 
 -- name: GetUnassignedTestWorkflowExecutions :many
 SELECT
-    e.id, e.group_id, e.runner_id, e.runner_target, e.runner_original_target, e.name, e.namespace, e.number, e.scheduled_at, e.assigned_at, e.status_at, e.test_workflow_execution_name, e.disable_webhooks, e.tags, e.running_context, e.config_params, e.runtime, e.silent_mode, e.created_at, e.updated_at,
+    e.id, e.group_id, e.runner_id, e.runner_target, e.runner_original_target, e.name, e.namespace, e.number, e.scheduled_at, e.assigned_at, e.status_at, e.test_workflow_execution_name, e.disable_webhooks, e.tags, e.running_context, e.config_params, e.runtime, e.lineage_base_id, e.lineage_root_id, e.lineage_attempt, e.silent_mode, e.created_at, e.updated_at,
     r.status, r.predicted_status, r.queued_at, r.started_at, r.finished_at,
     r.duration, r.total_duration, r.duration_ms, r.paused_ms, r.total_duration_ms,
-    r.pauses, r.initialization, r.steps,
+    r.pauses, r.initialization, r.steps, r.status_details,
     w.name as workflow_name, w.namespace as workflow_namespace, w.description as workflow_description,
     w.labels as workflow_labels, w.annotations as workflow_annotations, w.created as workflow_created,
     w.updated as workflow_updated, w.spec as workflow_spec, w.read_only as workflow_read_only,
@@ -1047,6 +1079,7 @@ SELECT
             json_build_object(
                 'id', s.id,
                 'ref', s.ref,
+                'step_id', s.step_id,
                 'name', s.name,
                 'category', s.category,
                 'optional', s.optional,
@@ -1112,6 +1145,13 @@ SET
             '{errormessage}', '"Aborted before initialization."'
         ),
         '{finishedat}', to_jsonb(@abort_time::timestamptz)
+    ),
+    -- A person calls this route, so the stop is a cancel and never a failure.
+    status_details = jsonb_build_object(
+        'type', 'user-cancel',
+        'reason', 'user-cancel',
+        'actor', 'api',
+        'message', 'Aborted before initialization.'
     )
 WHERE execution_id = @id
     AND status IN ('queued', 'running', 'paused');
@@ -1140,10 +1180,10 @@ WHERE id = @id AND (organization_id = @organization_id AND environment_id = @env
 
 -- name: GetTestWorkflowExecutionsSummary :many
 SELECT
-    e.id, e.group_id, e.runner_id, e.runner_target, e.runner_original_target, e.name, e.namespace, e.number, e.scheduled_at, e.assigned_at, e.status_at, e.test_workflow_execution_name, e.disable_webhooks, e.tags, e.running_context, e.config_params, e.runtime, e.silent_mode, e.created_at, e.updated_at,
+    e.id, e.group_id, e.runner_id, e.runner_target, e.runner_original_target, e.name, e.namespace, e.number, e.scheduled_at, e.assigned_at, e.status_at, e.test_workflow_execution_name, e.disable_webhooks, e.tags, e.running_context, e.config_params, e.runtime, e.lineage_base_id, e.lineage_root_id, e.lineage_attempt, e.silent_mode, e.created_at, e.updated_at,
     r.status, r.predicted_status, r.queued_at, r.started_at, r.finished_at,
     r.duration, r.total_duration, r.duration_ms, r.paused_ms, r.total_duration_ms,
-    r.pauses, r.initialization, r.steps,
+    r.pauses, r.initialization, r.steps, r.status_details,
     w.name as workflow_name, w.namespace as workflow_namespace, w.description as workflow_description,
     w.labels as workflow_labels, w.annotations as workflow_annotations, w.created as workflow_created,
     w.updated as workflow_updated, w.spec as workflow_spec, w.read_only as workflow_read_only,
@@ -1158,6 +1198,7 @@ SELECT
             json_build_object(
                 'id', s.id,
                 'ref', s.ref,
+                'step_id', s.step_id,
                 'name', s.name,
                 'category', s.category,
                 'optional', s.optional,
@@ -1205,12 +1246,15 @@ FROM (
         AND (COALESCE(@end_date::timestamptz, '2100-01-01'::timestamptz) = '2100-01-01'::timestamptz OR e.scheduled_at <= @end_date::timestamptz)
         AND (COALESCE(@last_n_days::integer, 0) = 0 OR e.scheduled_at >= NOW() - (COALESCE(@last_n_days::integer, 0) || ' days')::interval)
         AND (COALESCE(@statuses::text[], ARRAY[]::text[]) = ARRAY[]::text[] OR e.status = ANY(@statuses::text[]))
+        AND (COALESCE(@status_details_types::text[], ARRAY[]::text[]) = ARRAY[]::text[] OR r.status_details->>'type' = ANY(@status_details_types::text[]))
         AND (COALESCE(@runner_id::text, '') = '' OR e.runner_id = @runner_id::text)
         AND (COALESCE(@assigned, NULL) IS NULL OR
              (@assigned::boolean = true AND e.runner_id IS NOT NULL AND e.runner_id != '') OR
              (@assigned::boolean = false AND (e.runner_id IS NULL OR e.runner_id = '')))
         AND (COALESCE(@actor_name::text, '') = '' OR e.running_context->'actor'->>'name' = @actor_name::text)
         AND (COALESCE(@actor_type::text, '') = '' OR e.running_context->'actor'->>'type' = @actor_type::text)
+        AND (COALESCE(@min_duration_ms::bigint, 0) = 0 OR r.duration_ms >= @min_duration_ms::bigint)
+        AND (COALESCE(@max_duration_ms::bigint, 0) = 0 OR r.duration_ms <= @max_duration_ms::bigint)
         AND (COALESCE(@group_id::text, '') = '' OR e.id = @group_id::text OR e.group_id = @group_id::text)
         AND (COALESCE(@initialized, NULL) IS NULL OR
              (@initialized::boolean = true AND (e.status != 'queued' OR r.steps IS NOT NULL)) OR
@@ -1237,9 +1281,9 @@ FROM (
             )
             AND
             (COALESCE(@tag_conditions::text[], ARRAY[]::text[]) = ARRAY[]::text[] OR
-                (SELECT COUNT(*) FROM unnest(@tag_conditions::text[]) AS cond
+                (SELECT COUNT(DISTINCT split_part(cond, '=', 1)) FROM unnest(@tag_conditions::text[]) AS cond
                     WHERE e.tags->>split_part(cond, '=', 1) = split_part(cond, '=', 2)
-                ) > 0
+                ) = (SELECT COUNT(DISTINCT split_part(cond, '=', 1)) FROM unnest(@tag_conditions::text[]) AS cond)
             )
         )
         AND (
@@ -1296,10 +1340,10 @@ ORDER BY e.scheduled_at DESC;
 -- generic plan cause a pathological seq-scan.
 -- Backed by idx_twe_env_workflow_scheduled (organization_id, environment_id, workflow_name, scheduled_at DESC).
 SELECT
-    e.id, e.group_id, e.runner_id, e.runner_target, e.runner_original_target, e.name, e.namespace, e.number, e.scheduled_at, e.assigned_at, e.status_at, e.test_workflow_execution_name, e.disable_webhooks, e.tags, e.running_context, e.config_params, e.runtime, e.silent_mode, e.created_at, e.updated_at,
+    e.id, e.group_id, e.runner_id, e.runner_target, e.runner_original_target, e.name, e.namespace, e.number, e.scheduled_at, e.assigned_at, e.status_at, e.test_workflow_execution_name, e.disable_webhooks, e.tags, e.running_context, e.config_params, e.runtime, e.lineage_base_id, e.lineage_root_id, e.lineage_attempt, e.silent_mode, e.created_at, e.updated_at,
     r.status, r.predicted_status, r.queued_at, r.started_at, r.finished_at,
     r.duration, r.total_duration, r.duration_ms, r.paused_ms, r.total_duration_ms,
-    r.pauses, r.initialization, r.steps,
+    r.pauses, r.initialization, r.steps, r.status_details,
     w.name as workflow_name, w.namespace as workflow_namespace, w.description as workflow_description,
     w.labels as workflow_labels, w.annotations as workflow_annotations, w.created as workflow_created,
     w.updated as workflow_updated, w.spec as workflow_spec, w.read_only as workflow_read_only,
@@ -1314,6 +1358,7 @@ SELECT
             json_build_object(
                 'id', s.id,
                 'ref', s.ref,
+                'step_id', s.step_id,
                 'name', s.name,
                 'category', s.category,
                 'optional', s.optional,
@@ -1374,12 +1419,15 @@ WHERE (e.organization_id = @organization_id AND e.environment_id = @environment_
     AND (COALESCE(@end_date::timestamptz, '2100-01-01'::timestamptz) = '2100-01-01'::timestamptz OR e.scheduled_at <= @end_date::timestamptz)
     AND (COALESCE(@last_n_days::integer, 0) = 0 OR e.scheduled_at >= NOW() - (COALESCE(@last_n_days::integer, 0) || ' days')::interval)
     AND (COALESCE(@statuses::text[], ARRAY[]::text[]) = ARRAY[]::text[] OR e.status = ANY(@statuses::text[]))
+    AND (COALESCE(@status_details_types::text[], ARRAY[]::text[]) = ARRAY[]::text[] OR r.status_details->>'type' = ANY(@status_details_types::text[]))
     AND (COALESCE(@runner_id::text, '') = '' OR e.runner_id = @runner_id::text)
     AND (COALESCE(@assigned, NULL) IS NULL OR
          (@assigned::boolean = true AND e.runner_id IS NOT NULL AND e.runner_id != '') OR
          (@assigned::boolean = false AND (e.runner_id IS NULL OR e.runner_id = '')))
     AND (COALESCE(@actor_name::text, '') = '' OR e.running_context->'actor'->>'name' = @actor_name::text)
     AND (COALESCE(@actor_type::text, '') = '' OR e.running_context->'actor'->>'type' = @actor_type::text)
+    AND (COALESCE(@min_duration_ms::bigint, 0) = 0 OR r.duration_ms >= @min_duration_ms::bigint)
+    AND (COALESCE(@max_duration_ms::bigint, 0) = 0 OR r.duration_ms <= @max_duration_ms::bigint)
     AND (COALESCE(@group_id::text, '') = '' OR e.id = @group_id::text OR e.group_id = @group_id::text)
     AND (COALESCE(@initialized, NULL) IS NULL OR
          (@initialized::boolean = true AND (e.status != 'queued' OR r.steps IS NOT NULL)) OR
@@ -1406,9 +1454,9 @@ WHERE (e.organization_id = @organization_id AND e.environment_id = @environment_
         )
         AND
         (COALESCE(@tag_conditions::text[], ARRAY[]::text[]) = ARRAY[]::text[] OR
-            (SELECT COUNT(*) FROM unnest(@tag_conditions::text[]) AS cond
+            (SELECT COUNT(DISTINCT split_part(cond, '=', 1)) FROM unnest(@tag_conditions::text[]) AS cond
                 WHERE e.tags->>split_part(cond, '=', 1) = split_part(cond, '=', 2)
-            ) > 0
+            ) = (SELECT COUNT(DISTINCT split_part(cond, '=', 1)) FROM unnest(@tag_conditions::text[]) AS cond)
         )
     )
     AND (
@@ -1452,10 +1500,10 @@ WHERE (e.organization_id = @organization_id AND e.environment_id = @environment_
 
 -- name: GetTestWorkflowExecutionWithRunner :one
 SELECT
-    e.id, e.group_id, e.runner_id, e.runner_target, e.runner_original_target, e.name, e.namespace, e.number, e.scheduled_at, e.assigned_at, e.status_at, e.test_workflow_execution_name, e.disable_webhooks, e.tags, e.running_context, e.config_params, e.runtime, e.silent_mode, e.created_at, e.updated_at,
+    e.id, e.group_id, e.runner_id, e.runner_target, e.runner_original_target, e.name, e.namespace, e.number, e.scheduled_at, e.assigned_at, e.status_at, e.test_workflow_execution_name, e.disable_webhooks, e.tags, e.running_context, e.config_params, e.runtime, e.lineage_base_id, e.lineage_root_id, e.lineage_attempt, e.silent_mode, e.created_at, e.updated_at,
     r.status, r.predicted_status, r.queued_at, r.started_at, r.finished_at,
     r.duration, r.total_duration, r.duration_ms, r.paused_ms, r.total_duration_ms,
-    r.pauses, r.initialization, r.steps,
+    r.pauses, r.initialization, r.steps, r.status_details,
     w.name as workflow_name, w.namespace as workflow_namespace, w.description as workflow_description,
     w.labels as workflow_labels, w.annotations as workflow_annotations, w.created as workflow_created,
     w.updated as workflow_updated, w.spec as workflow_spec, w.read_only as workflow_read_only,
@@ -1470,6 +1518,7 @@ SELECT
             json_build_object(
                 'id', s.id,
                 'ref', s.ref,
+                'step_id', s.step_id,
                 'name', s.name,
                 'category', s.category,
                 'optional', s.optional,
@@ -1509,7 +1558,10 @@ LEFT JOIN test_workflow_results r ON e.id = r.execution_id
 LEFT JOIN test_workflows w ON e.id = w.execution_id AND w.workflow_type = 'workflow'
 LEFT JOIN test_workflows rw ON e.id = rw.execution_id AND rw.workflow_type = 'resolved_workflow'
 LEFT JOIN test_workflow_resource_aggregations ra ON e.id = ra.execution_id
-WHERE (e.id = @id OR e.name = @id) AND e.runner_id = @runner_id AND (e.organization_id = @organization_id AND e.environment_id = @environment_id);
+WHERE (e.id = @id OR e.name = @id) AND e.runner_id = @runner_id AND (e.organization_id = @organization_id AND e.environment_id = @environment_id)
+-- A name can be equal to the ID of a different execution, so the ID match comes first.
+ORDER BY (e.id = @id) DESC
+LIMIT 1;
 
 -- name: UpdateTestWorkflowExecutionResultStrict :one
 UPDATE test_workflow_results
@@ -1532,7 +1584,8 @@ SET
     total_duration_ms = @total_duration_ms,
     pauses = @pauses,
     initialization = @initialization,
-    steps = @steps
+    steps = @steps,
+    status_details = @status_details
 FROM test_workflow_executions e
 WHERE test_workflow_results.execution_id = @execution_id
     AND test_workflow_results.execution_id = e.id
@@ -1566,7 +1619,8 @@ SET
     total_duration_ms = @total_duration_ms,
     pauses = @pauses,
     initialization = @initialization,
-    steps = @steps
+    steps = @steps,
+    status_details = @status_details
 FROM test_workflow_executions e
 WHERE test_workflow_results.execution_id = @execution_id
     AND test_workflow_results.execution_id = e.id

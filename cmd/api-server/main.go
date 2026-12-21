@@ -21,19 +21,14 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apiextclient "k8s.io/apiextensions-apiserver/pkg/client/clientset/clientset"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
+	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/manager"
 
-	executorv1 "github.com/kubeshop/testkube/api/executor/v1"
-	testexecutionv1 "github.com/kubeshop/testkube/api/testexecution/v1"
-	testsuiteexecutionv1 "github.com/kubeshop/testkube/api/testsuiteexecution/v1"
-	testtriggersv1 "github.com/kubeshop/testkube/api/testtriggers/v1"
 	testworkflowsv1 "github.com/kubeshop/testkube/api/testworkflows/v1"
-	workflowtriggersv1 "github.com/kubeshop/testkube/api/workflowtriggers/v1"
 	"github.com/kubeshop/testkube/cmd/api-server/commons"
 	"github.com/kubeshop/testkube/cmd/api-server/services"
 	"github.com/kubeshop/testkube/internal/app/api/debug"
@@ -45,6 +40,8 @@ import (
 	cronjobtestworkflow "github.com/kubeshop/testkube/internal/cronjob/testworkflow"
 	inventorycontroller "github.com/kubeshop/testkube/internal/inventory/controller"
 	inventorygrpc "github.com/kubeshop/testkube/internal/inventory/grpc"
+	"github.com/kubeshop/testkube/internal/startuphealth"
+	syncagent "github.com/kubeshop/testkube/internal/sync"
 	synccontroller "github.com/kubeshop/testkube/internal/sync/controller"
 	syncgrpc "github.com/kubeshop/testkube/internal/sync/grpc"
 	"github.com/kubeshop/testkube/pkg/agent"
@@ -198,6 +195,10 @@ func main() {
 		event.WithReconcileInterval(eventEmitterReconcileInterval),
 		event.WithLeaderElectionDisabled(cfg.LeaderElectionDisabled))
 
+	// Answer the startup probe while we wait for the Control Plane, otherwise the
+	// retries below just postpone the restart instead of preventing it.
+	stopStartupHealth := startuphealth.Start(cfg.APIServerPort)
+
 	// Connect to the Control Plane
 	var grpcConn *grpc.ClientConn
 	var controlPlane *controlplane.Server
@@ -218,15 +219,7 @@ func main() {
 	} else {
 		log.DefaultLogger.Infow("connecting to remote control plane...", "url", cfg.TestkubeProURL)
 		var err error
-		grpcConn, err = agentclient.NewGRPCConnectionWithTracing(
-			ctx,
-			cfg.TestkubeProTLSInsecure,
-			cfg.TestkubeProSkipVerify,
-			cfg.TestkubeProURL,
-			cfg.TestkubeProCAFile, //nolint
-			log.DefaultLogger,
-			cfg.TracingEnabled,
-		)
+		grpcConn, err = connectToRemoteControlPlane(ctx, cfg)
 		commons.ExitOnError("connecting to remote Control Plane", err)
 		log.DefaultLogger.Infow("connected to remote control plane successfully", "url", cfg.TestkubeProURL)
 	}
@@ -268,6 +261,24 @@ func main() {
 			log.DefaultLogger.Fatalw("cannot register runner without secrets enabled", "error", "secrets must be enabled to register a runner")
 		}
 
+		// Pre-flight: prove the credentials secret is writable before creating any Control Plane state.
+		// Failing here needs only the RBAC/secret fix; failing after Register also needs the runner
+		// deleted in the Control Plane UI.
+		selfRegistrationOpts := commons.SelfRegistrationOptions{
+			Backoff:      commons.DefaultSelfRegistrationSecretBackoff(),
+			SecretPrefix: cfg.SecretCreationPrefix,
+		}
+		if err := commons.CheckSelfRegistrationSecretWritable(ctx, log.DefaultLogger, secretManager,
+			cfg.TestkubeNamespace, cfg.SelfRegistrationSecret, selfRegistrationOpts); err != nil {
+			log.DefaultLogger.Fatalw("cannot write the self-registration secret; the runner was not registered, "+
+				"fix the secret or the service account permissions (create/update on secrets) and restart",
+				"runner_name", runnerName,
+				"namespace", cfg.TestkubeNamespace,
+				"secret", cfg.SecretCreationPrefix+cfg.SelfRegistrationSecret,
+				"error", err.Error(),
+			)
+		}
+
 		capabilities := buildStartupCapabilities(cfg)
 		log.DefaultLogger.Infow("runner capabilities", "capabilities", stringifyCapabilities(capabilities))
 
@@ -294,9 +305,16 @@ func main() {
 		if err != nil {
 			switch status.Code(err) {
 			case codes.AlreadyExists:
-				log.DefaultLogger.Fatalw("runner already registered; use a different name",
+				// Re-registering under the same name is refused by the Control Plane on purpose. This usually
+				// means an earlier start registered the runner but its credentials secret is missing.
+				log.DefaultLogger.Fatalw("runner already registered; use a different name, or check that the "+
+					"self-registration secret holds non-empty TESTKUBE_PRO_API_KEY and TESTKUBE_PRO_AGENT_ID (an empty secret means "+
+					"the credentials were never saved); "+
+					"if the secret is lost, delete the runner in the Control Plane UI so it can register again",
 					"runner_name", runnerName,
 					"organization_id", cfg.TestkubeProOrgID,
+					"namespace", cfg.TestkubeNamespace,
+					"secret", cfg.SecretCreationPrefix+cfg.SelfRegistrationSecret,
 					"error", err.Error(),
 				)
 			default:
@@ -308,13 +326,24 @@ func main() {
 		cfg.TestkubeProAPIKey = res.RunnerKey
 		cfg.TestkubeProAgentID = res.RunnerId
 
-		// Attempt to store the values in a Kubernetes secret for consumption next startup.
-		if _, err := secretManager.Create(ctx, cfg.TestkubeNamespace, cfg.SelfRegistrationSecret, map[string]string{
+		// Store the values in a Kubernetes secret for consumption next startup (mounted via envFrom).
+		if err := commons.PersistSelfRegistrationSecret(ctx, log.DefaultLogger, secretManager, cfg.TestkubeNamespace, cfg.SelfRegistrationSecret, map[string]string{
 			"TESTKUBE_PRO_API_KEY":  res.RunnerKey,
 			"TESTKUBE_PRO_AGENT_ID": res.RunnerId,
-		}, secretmanager.CreateOptions{}); err != nil {
-			log.DefaultLogger.Errorw("error creating self-register runner secret", "error", err.Error())
-			log.DefaultLogger.Warn("runner will re-register on restart")
+		}, selfRegistrationOpts); err != nil {
+			// Exit instead of running on in-memory credentials. The runner is now registered, so every later
+			// start without the secret fails with AlreadyExists. Running on would only hide that until the next
+			// restart or rollout (possibly days later, on every replica); failing now surfaces it at install
+			// time, while the operator is watching. Recovery is the same either way.
+			log.DefaultLogger.Fatalw("runner registered but its credentials could not be saved; it will not start again "+
+				"until the runner is deleted in the Control Plane UI and the secret can be written",
+				"runner_name", runnerName,
+				"runner_id", res.RunnerId,
+				"organization_id", cfg.TestkubeProOrgID,
+				"namespace", cfg.TestkubeNamespace,
+				"secret", cfg.SecretCreationPrefix+cfg.SelfRegistrationSecret,
+				"error", err.Error(),
+			)
 		}
 	}
 
@@ -329,8 +358,33 @@ func main() {
 	envs := commons.GetEnvironmentVariables()
 
 	inspector := commons.CreateImageInspector(&cfg.ImageInspectorConfig, configmap.NewClientFor(clientset, cfg.TestkubeNamespace), secret.NewClientFor(clientset, cfg.TestkubeNamespace))
-	proContext, err := commons.ReadProContext(ctx, cfg, grpcClient)
-	commons.ExitOnError("cannot connect to control plane", err)
+	var proContext intconfig.ProContext
+	for {
+		proContext, err = commons.ReadProContext(ctx, cfg, grpcClient)
+		if err == nil {
+			break
+		}
+		log.DefaultLogger.Errorw("cannot fetch pro-context from Control Plane, retrying", "error", err)
+		timer := time.NewTimer(5 * time.Second)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			commons.ExitOnError("cannot connect to control plane", ctx.Err())
+		case <-timer.C:
+		}
+	}
+
+	// The maintenance mode (cordon, read-only) gates every place that starts new work or writes.
+	maintenanceState := commons.NewMaintenanceWatcher(cfg, proContext, grpcClient)
+	g.Go(func() error {
+		return maintenanceState.Run(ctx)
+	})
+
+	gitopsNamespaces, err := intconfig.ParseGitOpsNamespaces(cfg.GitOpsNamespaces, cfg.TestkubeNamespace)
+	commons.ExitOnError("parsing GITOPS_NAMESPACES", err)
+	if cfg.GitOpsSyncKubernetesToCloudEnabled {
+		commons.ExitOnError("checking GITOPS_NAMESPACES against the Control Plane", intconfig.ValidateGitOpsNamespaces(gitopsNamespaces, cfg.TestkubeNamespace, proContext))
+	}
 
 	// Scope the emitter lease to the AgentID so that agents for different
 	// environments sharing the same namespace each get their own emitter leader.
@@ -344,7 +398,10 @@ func main() {
 	// Configure SyncStore here as it is required for the SuperAgent migration.
 	// This setup can be moved back down to just before the controller initialisation
 	// when the SuperAgent migration has been removed.
-	syncStore := syncgrpc.NewClient(grpcConn, log.DefaultLogger, proContext.APIKey, proContext.OrgID, grpcTLSEnabled)
+	syncStore := syncgrpc.NewClient(grpcConn, log.DefaultLogger, proContext.APIKey, proContext.OrgID, proContext.TokenEnvID, grpcTLSEnabled)
+	// A Control Plane that reads the environment-id header gets it on every call, so that an agent
+	// of several Environments (GITOPS_NAMESPACES mappings) names the one of each call.
+	syncStore.SendTokenEnvironment = proContext.MultiNamespaceSyncSupportedInControlPlane
 	inventoryClient := inventorygrpc.NewClient(grpcConn, log.DefaultLogger, proContext.APIKey, proContext.OrgID, grpcTLSEnabled)
 	// SUPER AGENT DEPRECATION MIGRATION
 	// Run the migration function blocking further processing. We want the migration to run and succeed or to fail and
@@ -363,81 +420,96 @@ func main() {
 		grpcClient,
 		kubeClient,
 		syncStore,
+		maintenanceState,
 	)
 
 	// Keep startup-time capabilities in sync with runtime flags.
-	// The control plane enforces that runner capability cannot be changed via this path.
+	// The control plane enforces that the execution entitlement (runner/execution)
+	// cannot be changed via this path. A read-only runner skips it (pkg/maintenance).
 	if proContext.APIKey != "" {
 		startupCapabilities := buildStartupCapabilities(cfg)
-		updateCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		updateCtx = metadata.NewOutgoingContext(updateCtx, metadata.New(map[string]string{
-			controlplaneclient.AgentSecretKeyMetadataName: proContext.APIKey,
-			controlplaneclient.OrganizationIdMetadataName: proContext.OrgID,
-			controlplaneclient.AgentIdMetadataName:        proContext.Agent.ID,
-			controlplaneclient.EnvironmentIdMetadataName:  proContext.EnvID,
-		}))
-		// Read labels under the same 5s budget as the RPC so a stalled K8s lookup cannot
-		// block startup. Label collection failure only suppresses the label refresh; the
-		// runner-policy fields (runner_group, is_global) come from cfg and propagate
-		// regardless so cluster-scope/routing changes still reach the control plane.
-		//
-		// We also suppress the label refresh when the Deployment exposes no user-configured
-		// labels (only the synthetic "registration" marker would survive). Without this guard,
-		// upgrading a runner whose labels were managed via `testkube update agent -l ...` and
-		// never copied into Helm would silently overwrite those labels with an empty set on
-		// the first reconnect. To opt back in, set runner.register.labels in the Helm values
-		// (or annotate the Deployment with cfg.RunnerLabelsPrefix-prefixed keys).
-		//
-		// Likewise, we only refresh runner policy (runner_group / is_global) when the runner
-		// has an explicit policy configured. An all-zero policy snapshot is indistinguishable
-		// from "Independent" mode and from "unset", so without this guard we would silently
-		// downgrade a Global or Grouped agent whose policy was set via the CLI but not in
-		// Helm. Mode changes through Helm therefore require setting at least one of
-		// runner.register.global / runner.register.groupName; demoting to Independent must be
-		// done explicitly via `testkube update agent`.
-		runnerLabels, hasUserLabels, labelsErr := collectRunnerRegistrationLabels(updateCtx, clientset, cfg)
-		updateLabels := labelsErr == nil && hasUserLabels
-		if labelsErr != nil {
-			log.DefaultLogger.Warnw("skipping label refresh; cannot read deployment labels",
-				"error", labelsErr.Error(),
-			)
-		} else if !hasUserLabels {
-			log.DefaultLogger.Infow("skipping label refresh; runner deployment has no user-configured labels under prefix",
-				"labelPrefix", cfg.RunnerLabelsPrefix,
-			)
-		}
-		updateRunnerPolicy := cfg.RunnerGroup != "" || cfg.IsGlobal
-		if !updateRunnerPolicy {
-			log.DefaultLogger.Infow("skipping runner policy refresh; runner has no explicit policy configured",
-				"runnerGroup", cfg.RunnerGroup,
-				"isGlobal", cfg.IsGlobal,
-			)
-		}
-		resp, err := grpcClient.UpdateAgentCapabilitiesOnStartup(updateCtx, &cloud.UpdateAgentCapabilitiesOnStartupRequest{
-			Capabilities:       startupCapabilities,
-			Labels:             runnerLabels,
-			RunnerGroup:        cfg.RunnerGroup,
-			IsGlobal:           cfg.IsGlobal,
-			UpdateLabels:       updateLabels,
-			UpdateRunnerPolicy: updateRunnerPolicy,
-		})
-		cancel()
-		if err != nil {
-			if status.Code(err) == codes.Unimplemented {
-				log.DefaultLogger.Warnw("control plane does not support startup capability update endpoint",
-					"capabilities", stringifyCapabilities(startupCapabilities),
-					"error", err.Error(),
+		// The agent's own flags decide every capability except execution, which
+		// the Control Plane owns. Start from that list so the gates below have
+		// an answer even when the Control Plane cannot be asked (or the runner is
+		// read-only), and replace it with the stored set once the update succeeds.
+		refreshStartupCapabilities := func() ([]cloud.AgentCapability, error) {
+			updateCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			updateCtx = metadata.NewOutgoingContext(updateCtx, metadata.New(map[string]string{
+				controlplaneclient.AgentSecretKeyMetadataName: proContext.APIKey,
+				controlplaneclient.OrganizationIdMetadataName: proContext.OrgID,
+				controlplaneclient.AgentIdMetadataName:        proContext.Agent.ID,
+				controlplaneclient.EnvironmentIdMetadataName:  proContext.EnvID,
+			}))
+			// Read labels under the same 5s budget as the RPC so a stalled K8s lookup cannot
+			// block startup. Label collection failure only suppresses the label refresh; the
+			// runner-policy fields (runner_group, is_global) come from cfg and propagate
+			// regardless so cluster-scope/routing changes still reach the control plane.
+			//
+			// We also suppress the label refresh when the Deployment exposes no user-configured
+			// labels (only the synthetic "registration" marker would survive). Without this guard,
+			// upgrading a runner whose labels were managed via `testkube update agent -l ...` and
+			// never copied into Helm would silently overwrite those labels with an empty set on
+			// the first reconnect. To opt back in, set runner.register.labels in the Helm values
+			// (or annotate the Deployment with cfg.RunnerLabelsPrefix-prefixed keys).
+			//
+			// Likewise, we only refresh runner policy (runner_group / is_global) when the runner
+			// has an explicit policy configured. An all-zero policy snapshot is indistinguishable
+			// from "Independent" mode and from "unset", so without this guard we would silently
+			// downgrade a Global or Grouped agent whose policy was set via the CLI but not in
+			// Helm. Mode changes through Helm therefore require setting at least one of
+			// runner.register.global / runner.register.groupName; demoting to Independent must be
+			// done explicitly via `testkube update agent`.
+			runnerLabels, hasUserLabels, labelsErr := collectRunnerRegistrationLabels(updateCtx, clientset, cfg)
+			updateLabels := labelsErr == nil && hasUserLabels
+			if labelsErr != nil {
+				log.DefaultLogger.Warnw("skipping label refresh; cannot read deployment labels",
+					"error", labelsErr.Error(),
 				)
-			} else {
-				log.DefaultLogger.Errorw("failed to update startup capabilities in control plane",
-					"capabilities", stringifyCapabilities(startupCapabilities),
-					"error", err.Error(),
+			} else if !hasUserLabels {
+				log.DefaultLogger.Infow("skipping label refresh; runner deployment has no user-configured labels under prefix",
+					"labelPrefix", cfg.RunnerLabelsPrefix,
 				)
 			}
-		} else {
+			updateRunnerPolicy := cfg.RunnerGroup != "" || cfg.IsGlobal
+			if !updateRunnerPolicy {
+				log.DefaultLogger.Infow("skipping runner policy refresh; runner has no explicit policy configured",
+					"runnerGroup", cfg.RunnerGroup,
+					"isGlobal", cfg.IsGlobal,
+				)
+			}
+			resp, err := grpcClient.UpdateAgentCapabilitiesOnStartup(updateCtx, &cloud.UpdateAgentCapabilitiesOnStartupRequest{
+				Capabilities:       startupCapabilities,
+				Labels:             runnerLabels,
+				RunnerGroup:        cfg.RunnerGroup,
+				IsGlobal:           cfg.IsGlobal,
+				UpdateLabels:       updateLabels,
+				UpdateRunnerPolicy: updateRunnerPolicy,
+			})
+			cancel()
+			if err != nil {
+				if status.Code(err) == codes.Unimplemented {
+					log.DefaultLogger.Warnw("control plane does not support startup capability update endpoint",
+						"capabilities", stringifyCapabilities(startupCapabilities),
+						"error", err.Error(),
+					)
+				} else {
+					log.DefaultLogger.Errorw("failed to update startup capabilities in control plane",
+						"capabilities", stringifyCapabilities(startupCapabilities),
+						"error", err.Error(),
+					)
+				}
+				return nil, err
+			}
 			log.DefaultLogger.Infow("updated startup capabilities in control plane",
 				"capabilities", stringifyCapabilities(resp.Capabilities),
 			)
+			return resp.Capabilities, nil
+		}
+		if commons.ApplyStartupCapabilities(&proContext.Agent, startupCapabilities, maintenanceState, refreshStartupCapabilities) {
+			// Read-only at startup: send the refresh once the runner may write again.
+			g.Go(func() error {
+				return commons.RefreshWhenWritable(ctx, maintenanceState, cfg.MaintenancePollInterval, refreshStartupCapabilities)
+			})
 		}
 	}
 
@@ -585,6 +657,11 @@ func main() {
 			CDEventsTarget: cfg.CDEventsTarget,
 		},
 		testWorkflowsClient,
+		runnergrpc.WithPollInterval(cfg.RunnerPollInterval),
+		runnergrpc.WithCallTimeout(cfg.RunnerCallTimeout),
+		runnergrpc.WithMaxPollBackoff(cfg.RunnerPollMaxBackoff),
+		runnergrpc.WithStartConcurrency(cfg.RunnerStartConcurrency),
+		runnergrpc.WithMaintenance(maintenanceState),
 	)
 
 	if !cfg.DisableRunner {
@@ -610,6 +687,7 @@ func main() {
 		proContext.OrgID,
 		proContext.EnvID,
 		proContext.Agent.ID,
+		testworkflowexecutor.WithMaintenance(maintenanceState),
 	)
 
 	// Initialize event handlers
@@ -643,7 +721,8 @@ func main() {
 			webhook.WithEnvID(proContext.EnvID),
 			webhook.WithGRPCClient(grpcClient),
 			webhook.WithAPIKey(proContext.APIKey),
-			webhook.WithAgentID(proContext.Agent.ID))
+			webhook.WithAgentID(proContext.Agent.ID),
+			webhook.WithMaintenance(maintenanceState))
 		eventsEmitter.RegisterLoader(webhookLoader)
 		log.DefaultLogger.Infow("webhook loader registered")
 	} else {
@@ -680,57 +759,94 @@ func main() {
 
 	/////////////////////////////////
 	// KUBERNETES CONTROLLER SETUP
+	// The Control Plane resources the GitOps runner syncs, counted for the telemetry heartbeat.
+	gitOpsSynced := synccontroller.NewSyncedResources()
 	if cfg.EnableK8sControllers || cfg.GitOpsSyncKubernetesToCloudEnabled {
 		// Initialise the controller runtime with our logger.
 		ctrl.SetLogger(zapr.NewLogger(log.DefaultLogger.Desugar()))
 
 		// Configure a scheme to include the required resource definitions.
-		scheme := runtime.NewScheme()
-		err = testworkflowsv1.AddToScheme(scheme)
-		commons.ExitOnError("add TestWorkflows to kubernetes runtime scheme", err)
-		err = testtriggersv1.AddToScheme(scheme)
-		commons.ExitOnError("add TestTriggers to kubernetes runtime scheme", err)
-		err = workflowtriggersv1.AddToScheme(scheme)
-		commons.ExitOnError("add WorkflowTriggers to kubernetes runtime scheme", err)
-		err = executorv1.AddToScheme(scheme)
-		commons.ExitOnError("add Webhooks to kubernetes runtime scheme", err)
+		scheme, err := services.NewControllerScheme()
+		commons.ExitOnError("configure kubernetes runtime scheme", err)
 
-		// Legacy schemes
-		err = testexecutionv1.AddToScheme(scheme)
-		commons.ExitOnError("add TestExecution to kubernetes runtime scheme", err)
-		err = testsuiteexecutionv1.AddToScheme(scheme)
-		commons.ExitOnError("add TestSuiteExecution to kubernetes runtime scheme", err)
+		// Configure the manager to use the defined scheme and to watch the namespaces of
+		// GITOPS_NAMESPACES. A nil DefaultNamespaces watches every namespace.
+		var watchedNamespaces map[string]cache.Config
+		var loggedNamespaces any = []string{intconfig.GitOpsAllNamespaces}
+		if !gitopsNamespaces.WatchesAll() {
+			watchedNamespaces = make(map[string]cache.Config)
+			for _, name := range gitopsNamespaces.Names() {
+				watchedNamespaces[name] = cache.Config{}
+			}
+			loggedNamespaces = gitopsNamespaces.Names()
+		}
+		log.DefaultLogger.Infow("kubernetes controller manager", "namespaces", loggedNamespaces, "leaderElection", !cfg.LeaderElectionDisabled)
 
-		// Configure the manager to use the defined scheme and to operate in the current namespace.
+		// Executions run only in the agent namespace, whatever GITOPS_NAMESPACES watches. The
+		// manager resolves every object listed here when it is created, so a kind is listed only
+		// when its controller runs: a GitOps-only agent may lack the TestWorkflowExecution CRD.
+		cachedByObject := map[ctrlclient.Object]cache.ByObject{}
+		if cfg.EnableK8sControllers {
+			cachedByObject[&testworkflowsv1.TestWorkflowExecution{}] = cache.ByObject{
+				Namespaces: map[string]cache.Config{cfg.TestkubeNamespace: {}},
+			}
+		}
 		mgr, err := manager.New(kubeConfig, manager.Options{
 			Scheme: scheme,
 			Cache: cache.Options{
-				DefaultNamespaces: map[string]cache.Config{
-					cfg.TestkubeNamespace: {},
-				},
+				DefaultNamespaces: watchedNamespaces,
+				ByObject:          cachedByObject,
 			},
+			LeaderElection:          !cfg.LeaderElectionDisabled,
+			LeaderElectionNamespace: cfg.TestkubeNamespace,
+			// The lease carries APIServerFullname, as the emitter lease does, so two agents
+			// in one namespace each elect their own leader.
+			LeaderElectionID:              leasebackend.SanitizeForK8sName("testkube-controllers-" + cfg.APIServerFullname),
+			LeaderElectionReleaseOnCancel: true,
 		})
 		commons.ExitOnError("creating kubernetes controller manager", err)
 
 		// Create Sync Controllers
 		if proContext.CloudStorageSupportedInControlPlane && cfg.GitOpsSyncKubernetesToCloudEnabled {
-			err = synccontroller.NewTestTriggerSyncController(mgr, syncStore)
+			// Each resource syncs into the Environment that GITOPS_NAMESPACES maps its namespace to.
+			syncTarget := syncagent.TargetFunc(func(ns string) syncagent.Target {
+				return syncagent.Target{Namespace: ns, EnvironmentID: gitopsNamespaces.EnvironmentID(ns, proContext.TokenEnvID)}
+			})
+			// A read-only runner holds its sync writes back; the controllers retry them afterwards.
+			gitopsStore := syncagent.NewMaintenanceStore(syncStore, maintenanceState)
+			err = synccontroller.NewTestTriggerSyncController(mgr, gitopsStore, syncTarget)
 			commons.ExitOnError("creating TestTrigger sync controller", err)
-			err = synccontroller.NewWorkflowTriggerSyncController(mgr, syncStore)
+			err = synccontroller.NewWorkflowTriggerSyncController(mgr, gitopsStore, syncTarget)
 			commons.ExitOnError("creating WorkflowTrigger sync controller", err)
-			err = synccontroller.NewTestWorkflowSyncController(mgr, syncStore)
+			err = synccontroller.NewTestWorkflowSyncController(mgr, gitopsStore, syncTarget)
 			commons.ExitOnError("creating TestWorkflow sync controller", err)
-			err = synccontroller.NewTestWorkflowTemplateSyncController(mgr, syncStore)
+			err = synccontroller.NewTestWorkflowTemplateSyncController(mgr, gitopsStore, syncTarget)
 			commons.ExitOnError("creating TestWorkflowTemplate sync controller", err)
-			err = synccontroller.NewWebhookSyncController(mgr, syncStore)
+			err = synccontroller.NewWebhookSyncController(mgr, gitopsStore, syncTarget)
 			commons.ExitOnError("creating Webhook sync controller", err)
-			err = synccontroller.NewWebhookTemplateSyncController(mgr, syncStore)
+			err = synccontroller.NewWebhookTemplateSyncController(mgr, gitopsStore, syncTarget)
 			commons.ExitOnError("creating WebhookTemplate sync controller", err)
+			// Control Plane resources, such as Insights boards, are synced only when the runner is
+			// told to, and then only to a Control Plane that takes their kind, and only the kinds
+			// whose CRD is installed and readable here.
+			switch {
+			case !cfg.GitOpsSyncControlPlaneResourcesEnabled:
+			case len(proContext.ControlPlaneResourceCapabilities) == 0:
+				log.DefaultLogger.Infow("not syncing Control Plane resources: the Control Plane does not take them")
+			default:
+				// nil, when every namespace is watched, checks the access cluster-wide.
+				var accessNamespaces []string
+				if !gitopsNamespaces.WatchesAll() {
+					accessNamespaces = gitopsNamespaces.Names()
+				}
+				err = synccontroller.NewControlPlaneResourceSyncControllers(ctx, mgr, gitopsStore, accessNamespaces, syncTarget, proContext.ControlPlaneResourceCapabilities, gitOpsSynced, log.DefaultLogger)
+				commons.ExitOnError("creating Control Plane resource sync controllers", err)
+			}
 		}
 
 		// Initialise controllers
 		if cfg.EnableK8sControllers {
-			err = controller.NewTestWorkflowExecutionExecutorController(mgr, testWorkflowExecutor)
+			err = controller.NewTestWorkflowExecutionExecutorController(mgr, testWorkflowExecutor, cfg.TestkubeNamespace)
 			commons.ExitOnError("creating TestWorkflowExecution controller", err)
 		}
 
@@ -744,6 +860,16 @@ func main() {
 	log.DefaultLogger.Infow("creating HTTP server...", "port", cfg.APIServerPort)
 	httpServer := server.NewServer(server.Config{Port: cfg.APIServerPort, EnableTracing: cfg.TracingEnabled})
 	httpServer.Routes.Use(cors.New())
+
+	// Report a stalled execution poll loop through readiness. /health answers
+	// unconditionally, so a runner that has stopped consuming work looks healthy
+	// to Kubernetes for as long as the process stays up - which is exactly how a
+	// burst-induced stall went unnoticed for hours.
+	if !cfg.DisableRunner {
+		httpServer.AddReadinessCheck("runner-execution-updates", func() error {
+			return runnerClient.Healthy(time.Now(), cfg.RunnerPollStaleAfter)
+		})
+	}
 
 	isStandalone := mode == common.ModeStandalone
 	var executionController scheduling.Controller
@@ -781,19 +907,21 @@ func main() {
 		testWorkflowExecutor,
 		cfg.ExportArchiveMaxSize,
 	)
+	api.Maintenance = maintenanceState
 	api.ClusterDiscoverer = clusterdiscovery.New(clientset, cfg.TestkubeNamespace).WithSchemas(apiextClient)
 	api.Init(httpServer)
 
-	// Push watchable cluster-resources snapshot to CP on startup, on CRD
-	// informer events, and as an hourly safety net. CP caches the result to
-	// render the TestTrigger resourceRef picker (see AgentInventoryService).
-	if proContext.APIKey != "" {
+	// Push a cluster-resources snapshot to the CP on startup, on CRD informer
+	// events, and as an hourly safety net. The CP caches it to render the
+	// TestTrigger resourceRef picker (see AgentInventoryService).
+	if intconfig.ShouldPushClusterInventory(proContext, cfg.DisableTestTriggers) {
 		crdNotifier := inventorycontroller.StartCRDChangeNotifier(ctx, apiextClient, log.DefaultLogger)
 		clusterResourcesController := &inventorycontroller.ClusterResourcesController{
-			Discoverer: api.ClusterDiscoverer,
-			Pusher:     inventoryClient,
-			Notifier:   crdNotifier,
-			Log:        log.DefaultLogger,
+			Discoverer:  api.ClusterDiscoverer,
+			Pusher:      inventoryClient,
+			Notifier:    crdNotifier,
+			Log:         log.DefaultLogger,
+			Maintenance: maintenanceState,
 		}
 		g.Go(func() error { return clusterResourcesController.Run(ctx) })
 	}
@@ -802,8 +930,9 @@ func main() {
 
 	shouldRunAgent := shouldRunDefaultAgent(cfg, proContext)
 	shouldRunEventReader := shouldRunAgent || shouldRunWebhookEventReader(cfg, proContext)
+	shouldRunHealthcheck := shouldRunGitOpsHealthcheck(cfg, shouldRunAgent)
 	var agentHandle *agent.Agent
-	if shouldRunAgent || shouldRunEventReader {
+	if shouldRunAgent || shouldRunEventReader || shouldRunHealthcheck {
 		var err error
 		agentHandle, err = agent.NewAgent(
 			log.DefaultLogger,
@@ -829,6 +958,18 @@ func main() {
 			},
 		})
 		eventsEmitter.Register(agentHandle)
+	}
+	if shouldRunHealthcheck {
+		leaderTasks = append(leaderTasks, leader.Task{
+			Name: "agent-healthcheck",
+			Start: func(taskCtx context.Context) error {
+				err := agentHandle.RunHealthcheck(taskCtx)
+				if err != nil && !errors.Is(err, context.Canceled) {
+					commons.ExitOnError("running agent healthcheck", err)
+				}
+				return err
+			},
+		})
 	}
 	if shouldRunEventReader {
 		leaderTasks = append(leaderTasks, leader.Task{
@@ -895,6 +1036,7 @@ func main() {
 			triggers.WithDynamicClient(dynamicClient),
 			triggers.WithLeaseCheckInterval(leaseCheckInterval),
 			triggers.WithLeaderElectionDisabled(cfg.LeaderElectionDisabled),
+			triggers.WithMaintenance(maintenanceState),
 		)
 
 		// Start git content informer when enabled for trigger source-of-truth (cloud or OSS).
@@ -943,7 +1085,7 @@ func main() {
 	leaderTasks = append(leaderTasks, leader.Task{
 		Name: "telemetry-heartbeat",
 		Start: func(taskCtx context.Context) error {
-			services.HandleTelemetryHeartbeat(taskCtx, clusterId, configMapConfig, capabilities)
+			services.HandleTelemetryHeartbeat(taskCtx, clusterId, configMapConfig, capabilities, gitOpsSynced.Counts)
 			return nil
 		},
 	})
@@ -988,6 +1130,7 @@ func main() {
 			log.DefaultLogger,
 			testWorkflowExecutor,
 			proContext.APIKey != "",
+			robfig.WithMaintenance(maintenanceState),
 		)
 		cronService := cronjob.NewService(
 			log.DefaultLogger,
@@ -1010,6 +1153,9 @@ func main() {
 	} else {
 		log.DefaultLogger.Infow("Not configured to handle cronjobs")
 	}
+
+	// Release the port before the real server binds it.
+	stopStartupHealth()
 
 	g.Go(func() error {
 		log.DefaultLogger.Infow("http server starting...", "port", cfg.APIServerPort)
@@ -1051,6 +1197,36 @@ func main() {
 }
 
 const defaultLeaseCheckInterval = 5 * time.Second
+const remoteControlPlaneRetryDelay = 5 * time.Second
+
+func connectToRemoteControlPlane(ctx context.Context, cfg *intconfig.Config) (*grpc.ClientConn, error) {
+	for {
+		conn, err := agentclient.NewGRPCConnectionWithTracing(
+			ctx,
+			cfg.TestkubeProTLSInsecure,
+			cfg.TestkubeProSkipVerify,
+			cfg.TestkubeProURL,
+			cfg.TestkubeProCAFile, //nolint
+			log.DefaultLogger,
+			cfg.TracingEnabled,
+		)
+		if err == nil {
+			return conn, nil
+		}
+		log.DefaultLogger.Errorw("connecting to remote Control Plane failed, retrying",
+			"url", cfg.TestkubeProURL,
+			"error", err,
+			"retryIn", remoteControlPlaneRetryDelay,
+		)
+		timer := time.NewTimer(remoteControlPlaneRetryDelay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return nil, ctx.Err()
+		case <-timer.C:
+		}
+	}
+}
 
 // resolveLeaseCheckInterval validates the configured lease check interval. The lease
 // expires after leasebackend.DefaultMaxLeaseDuration, so checking/renewing less often
@@ -1093,6 +1269,7 @@ func buildStartupCapabilities(cfg *intconfig.Config) []cloud.AgentCapability {
 	caps := make([]cloud.AgentCapability, 0, 4)
 	if !cfg.DisableRunner {
 		caps = append(caps, cloud.AgentCapability_AGENT_CAPABILITY_RUNNER)
+		caps = append(caps, cloud.AgentCapability_AGENT_CAPABILITY_EXECUTION)
 	}
 	if !cfg.DisableTestTriggers {
 		caps = append(caps, cloud.AgentCapability_AGENT_CAPABILITY_LISTENER)
@@ -1193,6 +1370,13 @@ func shouldRunDefaultAgent(cfg *intconfig.Config, proContext intconfig.ProContex
 		return false
 	}
 	return !proContext.HasSourceOfTruthCapability || proContext.Agent.IsSuperAgent
+}
+
+// The Control Plane shows an agent offline once it stops receiving traffic from it. Execution and
+// webhooks call it every few seconds, but GitOps sync calls it only when a resource changes, so a
+// GitOps-only runner sends health checks of its own.
+func shouldRunGitOpsHealthcheck(cfg *intconfig.Config, runsDefaultAgent bool) bool {
+	return cfg.GitOpsSyncKubernetesToCloudEnabled && cfg.DisableRunner && cfg.DisableWebhooks && !runsDefaultAgent
 }
 
 func shouldRunWebhookEventReader(cfg *intconfig.Config, proContext intconfig.ProContext) bool {

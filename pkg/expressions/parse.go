@@ -26,7 +26,9 @@ func parseNextExpression(t []token, priority int) (e Expression, i int, err erro
 				return e, i, nil
 			}
 			i += 1
-			te, ti, terr := parseNextExpression(t[i:], 0)
+			// Both branches take a whole expression, so a ternary in the "else" branch is
+			// nested in it: a ? b : c ? d : e is a ? b : (c ? d : e).
+			te, ti, terr := parseNextExpression(t[i:], -1)
 			i += ti
 			if terr != nil {
 				return nil, i, terr
@@ -38,7 +40,7 @@ func parseNextExpression(t []token, priority int) (e Expression, i int, err erro
 				return nil, i, fmt.Errorf("expression syntax error: expected ternary separator: found %v", t[i])
 			}
 			i++
-			fe, fi, ferr := parseNextExpression(t[i:], 0)
+			fe, fi, ferr := parseNextExpression(t[i:], -1)
 			i += fi
 			if ferr != nil {
 				return nil, i, ferr
@@ -99,8 +101,9 @@ func getNextSegment(t []token) (e Expression, i int, err error) {
 	}
 
 	// Negative numbers - -5
+	// Like the negation, it binds tighter than any operator, so -2 + 3 is (-2) + 3.
 	if t[0].Type == tokenTypeMath && operator(t[0].Value.(string)) == operatorSubtract {
-		e, i, err = parseNextExpression(t[1:], -1)
+		e, i, err = parseNextExpression(t[1:], math2.MaxInt)
 		if err != nil {
 			return nil, 0, err
 		}
@@ -166,7 +169,11 @@ func parse(t []token) (e Expression, err error) {
 	return e, nil
 }
 
-func Compile(exp string) (Expression, error) {
+// Parse reads exp into its syntax tree without resolving it: no function is called, so the work
+// is bounded by the length of exp. Use it to check an expression written by someone else, such as
+// a manifest field; Compile also resolves what it can, which calls functions on constant
+// arguments.
+func Parse(exp string) (Expression, error) {
 	t, _, e := tokenize(exp, 0)
 	if e != nil {
 		return nil, fmt.Errorf("tokenizer error: %v", e)
@@ -174,6 +181,17 @@ func Compile(exp string) (Expression, error) {
 	v, e := parse(t)
 	if e != nil {
 		return nil, fmt.Errorf("parser error: %v", e)
+	}
+	return v, nil
+}
+
+// Compile parses exp and resolves what it can without a machine, calling functions on constant
+// arguments. Do not use it to check an untrusted expression: a call such as range(1000000000000)
+// is run here. Use Parse instead.
+func Compile(exp string) (Expression, error) {
+	v, err := Parse(exp)
+	if err != nil {
+		return nil, err
 	}
 	return v.Resolve()
 }
@@ -226,6 +244,45 @@ func CompileTemplate(tpl string) (Expression, error) {
 		return NewStringValue(""), nil
 	}
 	return e.Resolve()
+}
+
+// TemplateExpressions returns the source of each expression embedded in a template, in
+// the order they appear, and nothing for a template that carries none.
+//
+// It walks the template the same way CompileTemplate does, with the same tokenizer, so a
+// "}}" inside a string literal ends the expression in neither and the two can never
+// disagree about where one stops.
+//
+// It exists so a caller can judge the parts rather than only the result. The dependency
+// cache is the case in point: a key of npm-{{ hash_files("package-lock.json") }} becomes
+// the perfectly valid-looking "npm-" when the lockfile is absent, and nothing about the
+// resolved string says a component of it evaluated to nothing.
+func TemplateExpressions(tpl string) ([]string, error) {
+	var expressions []string
+
+	offset := 0
+	for index := strings.Index(tpl[offset:], "{{"); index != -1; index = strings.Index(tpl[offset:], "{{") {
+		offset += index + 2
+		start := offset
+
+		tokens, i, err := tokenize(tpl, offset)
+		offset = i
+		if err == nil {
+			return nil, errors.New("template error: expression not closed")
+		}
+		if !endExprRe.MatchString(tpl[offset:]) || !strings.Contains(err.Error(), "unknown character") {
+			return nil, fmt.Errorf("tokenizer error: %v", err)
+		}
+		end := offset
+		offset += len(endExprRe.FindString(tpl[offset:]))
+		if len(tokens) == 0 {
+			// "{{ }}" contributes nothing and is not an expression to judge.
+			continue
+		}
+		expressions = append(expressions, strings.TrimSpace(tpl[start:end]))
+	}
+
+	return expressions, nil
 }
 
 func MustCompileTemplate(tpl string) Expression {

@@ -2,13 +2,20 @@ package expressions
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
+	"maps"
 	math2 "math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/itchyny/gojq"
 	"github.com/kballard/go-shellquote"
@@ -243,7 +250,21 @@ var stdFunctions = map[string]StdFunction{
 				return nil, fmt.Errorf(`"json" function argument should be a string`)
 			}
 			var v interface{}
-			err := json.Unmarshal([]byte(value[0].Value().(string)), &v)
+			decoder := json.NewDecoder(strings.NewReader(value[0].Value().(string)))
+			decoder.UseNumber()
+			err := decoder.Decode(&v)
+			if err == nil {
+				// Anything after the value is an error, like json.Unmarshal reports it.
+				var extra interface{}
+				if err = decoder.Decode(&extra); err == io.EOF {
+					err = nil
+				} else if err == nil {
+					err = errors.New("invalid character after top-level value")
+				}
+			}
+			if err == nil {
+				v, err = decodeJSONNumbers(v)
+			}
 			if err != nil {
 				return nil, fmt.Errorf(`"json" function had problem unmarshalling: %w`, err)
 			}
@@ -276,6 +297,10 @@ var stdFunctions = map[string]StdFunction{
 			if err != nil {
 				return nil, fmt.Errorf(`"yaml" function had problem unmarshalling: %w`, err)
 			}
+			v, err = stringifyYAMLKeys(v)
+			if err != nil {
+				return nil, fmt.Errorf(`"yaml" function had problem reading the keys: %w`, err)
+			}
 			return NewValue(v), nil
 		}),
 	},
@@ -297,6 +322,49 @@ var stdFunctions = map[string]StdFunction{
 			v, _ := value[0].StringValue()
 			words, err := shellquote.Split(v)
 			return NewValue(words), err
+		}),
+	},
+	"hash": {
+		ReturnType: TypeString,
+		Handler: ToStdFunctionHandler(func(value ...StaticValue) (Expression, error) {
+			if len(value) == 0 {
+				return nil, fmt.Errorf(`"hash" function expects at least 1 argument, 0 provided`)
+			}
+			h := sha256.New()
+			for i := range value {
+				// A string contributes its own bytes, so hash(file("x")) is the hash of
+				// the file's contents. Anything else contributes its canonical JSON,
+				// which sorts map keys and so stays stable between runs - the
+				// expression serialiser makes no such guarantee.
+				var encoded []byte
+				kind := byte('s')
+				if value[i].IsString() {
+					str, _ := value[i].StringValue()
+					encoded = []byte(str)
+				} else {
+					var err error
+					encoded, err = json.Marshal(value[i].Value())
+					if err != nil {
+						return nil, fmt.Errorf(`"hash" function: argument %d: %w`, i+1, err)
+					}
+					kind = 'j'
+				}
+
+				// Framed by length, not by a separator. A separator only works if it
+				// cannot occur inside an argument, and a string here can be the bytes of
+				// a file, so it can contain anything - with a NUL between them,
+				// hash("a", "b") and hash("a\x00b") both came to a\x00b\x00, and two
+				// different dependency sets shared a cache key.
+				//
+				// The kind is folded in as well, so a string is never confused with the
+				// JSON that happens to spell it.
+				var frame [9]byte
+				frame[0] = kind
+				binary.BigEndian.PutUint64(frame[1:], uint64(len(encoded)))
+				_, _ = h.Write(frame[:])
+				_, _ = h.Write(encoded)
+			}
+			return NewValue(hex.EncodeToString(h.Sum(nil))), nil
 		}),
 	},
 	"trim": {
@@ -323,8 +391,9 @@ var stdFunctions = map[string]StdFunction{
 				return NewValue(int64(len(v))), err
 			}
 			if value[0].IsString() {
+				// Count characters, not bytes, so it matches the indexes at() takes.
 				v, err := value[0].StringValue()
-				return NewValue(int64(len(v))), err
+				return NewValue(int64(utf8.RuneCountInString(v))), err
 			}
 			if value[0].IsMap() {
 				v, err := value[0].MapValue()
@@ -339,11 +408,18 @@ var stdFunctions = map[string]StdFunction{
 			if len(value) != 1 {
 				return nil, fmt.Errorf(`"floor" function expects 1 argument, %d provided`, len(value))
 			}
+			if i, ok := wholeNumber(value[0]); ok {
+				return NewValue(i), nil
+			}
 			f, err := value[0].FloatValue()
 			if err != nil {
 				return nil, fmt.Errorf(`"floor" function expects a number, %s provided: %v`, value[0], err)
 			}
-			return NewValue(int64(math2.Floor(f))), nil
+			i, err := floatToInt(math2.Floor(f))
+			if err != nil {
+				return nil, fmt.Errorf(`"floor" function: %v`, err)
+			}
+			return NewValue(i), nil
 		}),
 	},
 	"ceil": {
@@ -352,11 +428,18 @@ var stdFunctions = map[string]StdFunction{
 			if len(value) != 1 {
 				return nil, fmt.Errorf(`"ceil" function expects 1 argument, %d provided`, len(value))
 			}
+			if i, ok := wholeNumber(value[0]); ok {
+				return NewValue(i), nil
+			}
 			f, err := value[0].FloatValue()
 			if err != nil {
 				return nil, fmt.Errorf(`"ceil" function expects a number, %s provided: %v`, value[0], err)
 			}
-			return NewValue(int64(math2.Ceil(f))), nil
+			i, err := floatToInt(math2.Ceil(f))
+			if err != nil {
+				return nil, fmt.Errorf(`"ceil" function: %v`, err)
+			}
+			return NewValue(i), nil
 		}),
 	},
 	"round": {
@@ -365,11 +448,18 @@ var stdFunctions = map[string]StdFunction{
 			if len(value) != 1 {
 				return nil, fmt.Errorf(`"round" function expects 1 argument, %d provided`, len(value))
 			}
+			if i, ok := wholeNumber(value[0]); ok {
+				return NewValue(i), nil
+			}
 			f, err := value[0].FloatValue()
 			if err != nil {
 				return nil, fmt.Errorf(`"round" function expects a number, %s provided: %v`, value[0], err)
 			}
-			return NewValue(int64(math2.Round(f))), nil
+			i, err := floatToInt(math2.Round(f))
+			if err != nil {
+				return nil, fmt.Errorf(`"round" function: %v`, err)
+			}
+			return NewValue(i), nil
 		}),
 	},
 	"chunk": {
@@ -461,9 +551,10 @@ var stdFunctions = map[string]StdFunction{
 			if err != nil {
 				return nil, fmt.Errorf(`"entries" function expects 1st argument to be a map, %s provided: %v`, value[0], err)
 			}
+			// Sorted by key, so the order is the same on every run, like in tojson().
 			list := make([]MapEntry, 0, len(dict))
-			for k, v := range dict {
-				list = append(list, MapEntry{Key: k, Value: v})
+			for _, k := range slices.Sorted(maps.Keys(dict)) {
+				list = append(list, MapEntry{Key: k, Value: dict[k]})
 			}
 			return NewValue(list), nil
 		}),
@@ -533,8 +624,12 @@ var stdFunctions = map[string]StdFunction{
 			if err != nil {
 				return nil, fmt.Errorf(`"jq" error: could not marshal the value: %v: %v`, value[0].Value(), err)
 			}
+			// Decode numbers as json.Number, which gojq reads exactly. Decoding them into
+			// float64 rounded every integer above 2^53, like IDs and timestamps in nanoseconds.
 			var v interface{}
-			_ = json.Unmarshal(bytes, &v)
+			decoder := json.NewDecoder(strings.NewReader(string(bytes)))
+			decoder.UseNumber()
+			_ = decoder.Decode(&v)
 
 			// Run query against the value
 			ctx, ctxCancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -547,7 +642,12 @@ var stdFunctions = map[string]StdFunction{
 					break
 				}
 				if err, ok := v.(error); ok {
-					return nil, errors.Wrap(err, `"jq" error: executing: %v`)
+					return nil, errors.Wrapf(err, `"jq" error: executing: %s`, queryStr)
+				}
+				// The values the query passes through are still json.Number.
+				v, err := decodeJSONNumbers(v)
+				if err != nil {
+					return nil, errors.Wrapf(err, `"jq" error: reading the result: %s`, queryStr)
 				}
 				result = append(result, v)
 			}
@@ -712,6 +812,97 @@ const (
 	floatCastStdFn  = "float"
 )
 
+// decodeJSONNumbers turns the json.Number values of a decoded document into int64 when
+// they are whole numbers that fit, and into float64 otherwise. Decoding straight into
+// float64 rounded every integer above 2^53, like IDs and timestamps in nanoseconds,
+// while yaml() kept them exact.
+func decodeJSONNumbers(v interface{}) (interface{}, error) {
+	var err error
+	switch t := v.(type) {
+	case json.Number:
+		if i, err := t.Int64(); err == nil {
+			return i, nil
+		}
+		// Out of range for a float64 too, like 1e400, which json.Unmarshal rejected.
+		f, err := t.Float64()
+		if err != nil {
+			return nil, err
+		}
+		return f, nil
+	case map[string]interface{}:
+		for k := range t {
+			if t[k], err = decodeJSONNumbers(t[k]); err != nil {
+				return nil, err
+			}
+		}
+		return t, nil
+	case []interface{}:
+		for i := range t {
+			if t[i], err = decodeJSONNumbers(t[i]); err != nil {
+				return nil, err
+			}
+		}
+		return t, nil
+	}
+	return v, nil
+}
+
+// wholeNumber returns the value of an integer as it is. floor(), ceil() and round()
+// went through float64 for them too, which holds only 53 bits, so a large one like a
+// timestamp in nanoseconds came back changed.
+func wholeNumber(v StaticValue) (int64, bool) {
+	switch v.Value().(type) {
+	case int, int8, int16, int32, int64, uint8, uint16, uint32:
+		i, err := v.IntValue()
+		return i, err == nil
+	}
+	return 0, false
+}
+
+// stringifyYAMLKeys turns the maps with non-string keys, which YAML decodes for keys
+// like 200 or true, into maps with string keys. JSON can't encode the former, so the
+// value printed as null and tojson() failed on it.
+func stringifyYAMLKeys(v interface{}) (interface{}, error) {
+	switch t := v.(type) {
+	case map[string]interface{}:
+		for k := range t {
+			item, err := stringifyYAMLKeys(t[k])
+			if err != nil {
+				return nil, err
+			}
+			t[k] = item
+		}
+		return t, nil
+	case map[interface{}]interface{}:
+		res := make(map[string]interface{}, len(t))
+		for k := range t {
+			key, err := toString(k)
+			if err != nil {
+				return nil, err
+			}
+			if _, ok := res[key]; ok {
+				return nil, fmt.Errorf("duplicate key %q after converting the keys to strings", key)
+			}
+			item, err := stringifyYAMLKeys(t[k])
+			if err != nil {
+				return nil, err
+			}
+			res[key] = item
+		}
+		return res, nil
+	case []interface{}:
+		for i := range t {
+			item, err := stringifyYAMLKeys(t[i])
+			if err != nil {
+				return nil, err
+			}
+			t[i] = item
+		}
+		return t, nil
+	}
+	return v, nil
+}
+
 type MapEntry struct {
 	Key   string      `json:"key"`
 	Value interface{} `json:"value"`
@@ -744,7 +935,7 @@ func CastToFloat(v Expression) Expression {
 	if v.Type() == TypeFloat64 {
 		return v
 	}
-	return newCall(intCastStdFn, []CallArgument{{Expression: v}})
+	return newCall(floatCastStdFn, []CallArgument{{Expression: v}})
 }
 
 func IsStdFunction(name string) bool {
