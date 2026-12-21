@@ -228,7 +228,12 @@ jobs:
           TAG: ${{ steps.tag.outputs.tag }}
         run: |
           pub="$RUNNER_TEMP/published"
-          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern '*.deb' --pattern checksums.txt --dir "$pub" --clobber
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern '*.deb' --pattern checksums.txt --pattern checksums.txt.sigstore.json --dir "$pub" --clobber
+          # checksums.txt must carry the keyless signature of a release workflow of this repo.
+          cosign verify-blob --bundle "$pub/checksums.txt.sigstore.json" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            --certificate-identity-regexp '^https://github\.com/kubeshop/testkube/\.github/workflows/release(-cli-manual)?\.yaml@refs/(tags|heads)/' \
+            "$pub/checksums.txt"
           (cd "$pub" && sha256sum --check --ignore-missing --strict checksums.txt)
           cp "$pub"/*.deb dist/
       - name: Publish package
@@ -266,7 +271,20 @@ jobs:
           TAG: ${{ steps.tag.outputs.tag }}
         run: |
           formula=$(gh api -H 'Accept: application/vnd.github.raw' repos/kubeshop/homebrew-testkube/contents/testkube.rb)
-          if ! grep -qF "version \"${TAG}\"" <<<"$formula"; then
-            echo "::error::kubeshop/homebrew-testkube is not at ${TAG}. Publish was skipped because the release is already published, so bump testkube.rb by hand with the sha256 values from the published checksums.txt."
+          tap=$(grep -m1 -oE 'version "[^"]+"' <<<"$formula" | cut -d'"' -f2)
+          # at_least A B: A >= B in semver order (a release is newer than its prereleases).
+          at_least() {
+            [ "$1" = "$2" ] && return 0
+            local b1=${1%%-*} b2=${2%%-*}
+            if [ "$b1" != "$b2" ]; then
+              [ "$(printf '%s\n' "$b1" "$b2" | sort -V | tail -1)" = "$b1" ]; return
+            fi
+            [ "$1" = "$b1" ] && return 0
+            [ "$2" = "$b2" ] && return 1
+            [ "$(printf '%s\n' "$1" "$2" | sort -V | tail -1)" = "$1" ]
+          }
+          if [ -z "$tap" ] || ! at_least "$tap" "$TAG"; then
+            echo "::error::kubeshop/homebrew-testkube is at '${tap}', behind ${TAG}. Publish was skipped because the release is already published, so bump testkube.rb by hand with the sha256 values from the published checksums.txt."
             exit 1
           fi
+          echo "Homebrew tap is at ${tap} (>= ${TAG})."
