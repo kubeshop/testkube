@@ -432,3 +432,74 @@ Define containerSecurityContext for MinIo
 {{- toYaml .Values.minio.securityContext }}
 {{- end }}
 {{- end }}
+
+{{/*
+"true" when the API Deployment of this release still runs on MongoDB, else empty:
+a container sets API_MONGO_DSN and no API_POSTGRES_DSN (a DSN counts with a
+non-empty value or a valueFrom reference). The API is found by its DSN env among
+the Deployments of this release (Helm's meta.helm.sh/release-name annotation),
+so a changed fullnameOverride does not hide it. `lookup` reads the cluster as the
+previous release left it, and is empty under helm template, Argo CD and dry
+runs, where this is always empty. The testkube chart has the same check
+(testkube.apiOnMongo).
+Usage: {{ if include "testkube-api.onMongo" . }}
+*/}}
+{{- define "testkube-api.onMongo" -}}
+{{- $release := .Release.Name -}}
+{{- $onMongo := false -}}
+{{- $deployments := lookup "apps/v1" "Deployment" .Release.Namespace "" | default dict -}}
+{{- range $dep := $deployments.items | default list -}}
+{{- $annotations := $dep.metadata.annotations | default dict -}}
+{{- if eq (get $annotations "meta.helm.sh/release-name") $release -}}
+{{- $hasPg := false -}}
+{{- $hasMongo := false -}}
+{{- range $c := $dep.spec.template.spec.containers | default list -}}
+{{- range $e := $c.env | default list -}}
+{{- $set := or (ne (toString ($e.value | default "")) "") (not (empty $e.valueFrom)) -}}
+{{- if and $set (eq $e.name "API_POSTGRES_DSN") -}}{{- $hasPg = true -}}{{- end -}}
+{{- if and $set (eq $e.name "API_MONGO_DSN") -}}{{- $hasMongo = true -}}{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- if and $hasMongo (not $hasPg) -}}{{- $onMongo = true -}}{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- if $onMongo -}}true{{- end -}}
+{{- end }}
+
+{{/*
+The steps that move the data of a testkube-api release installed on its own (not
+through the testkube chart) from MongoDB to PostgreSQL, for the database guard
+(database-preflight.yaml). This chart has no convert Job, so step 2 runs the
+convert tool (cmd/convert) once as a pod. The copy runs with the API stopped, so
+nothing written to MongoDB during it is lost.
+*/}}
+{{- define "testkube-api.mongodbMigrationSteps" -}}
+{{- $upgrade := printf "helm upgrade %s kubeshop/testkube-api -n %s -f <your values>" .Release.Name .Release.Namespace -}}
+{{- $tag := (.Values.global | default dict).testkubeVersion | default .Chart.AppVersion -}}
+MongoDB is no longer supported: the Testkube API stores its data in PostgreSQL only.
+Move this release's data from MongoDB to PostgreSQL with the convert tool before
+the API runs on PostgreSQL. Testkube is unavailable from step 1 until step 3
+completes:
+
+  1. Wait until no executions are running, then stop the API (with
+     autoscaling.enabled, also set it to false for steps 1 and 2) and wait for
+     its pods to go. With the API stopped, nothing is written to MongoDB:
+       {{ $upgrade }} \
+         --set replicaCount=0 --set postgresql.enabled=true \
+         --set postgresql.dsn=<PostgreSQL DSN> --wait --timeout=10m
+       kubectl wait --for=delete pod -n {{ .Release.Namespace }} --timeout=10m \
+         -l app.kubernetes.io/name={{ include "testkube-api.name" . }},app.kubernetes.io/instance={{ .Release.Name }}
+  2. Copy the data with the convert tool, with the API still stopped. It exits 0
+     once every record is copied and verified, and can be run again to resume:
+       kubectl run testkube-convert -n {{ .Release.Namespace }} --rm -i --restart=Never \
+         --image=docker.io/kubeshop/testkube-convert:{{ $tag }} \
+         --env=API_MONGO_DSN=<MongoDB DSN> --env=API_POSTGRES_DSN=<PostgreSQL DSN>
+     (the DSNs are visible in the pod spec while it runs; pkg/convert/doc.go lists
+     the tool's other settings, such as MongoDB TLS)
+  3. Start the API on PostgreSQL:
+       {{ $upgrade }} \
+         --set postgresql.enabled=true --set postgresql.dsn=<PostgreSQL DSN>
+
+With the DSN in a Secret, set postgresql.secretName and postgresql.secretKey
+instead of postgresql.dsn.
+{{- end }}

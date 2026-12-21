@@ -308,19 +308,35 @@ Usage: {{ if include "testkube.apiOnMongo" . }}
 {{- end }}
 
 {{/*
-"true" when the bundled MongoDB of this release (the testkube-mongodb StatefulSet
-or Deployment) is in the cluster, else empty. Like testkube.apiOnMongo it reads
-the cluster through `lookup`, and is empty where lookup is.
+"true" when the bundled MongoDB of this release is in the cluster, else empty.
+It is found among the StatefulSets and Deployments of this release (Helm's
+meta.helm.sh/release-name annotation), not by one fixed name, so a
+mongodb.fullnameOverride or nameOverride, today's or the one it was deployed
+with, does not hide it. A workload counts when the mongodb chart made it (its
+helm.sh/chart label is mongodb-<version>, whatever the overrides) or it carries
+the chart's app.kubernetes.io/component=mongodb label, or, for a workload whose
+labels were changed, when it has one of the names the chart gives it: the
+current mongodb.fullnameOverride, testkube-mongodb or <release>-mongodb. Like
+testkube.apiOnMongo it reads the cluster through `lookup`, and is empty where
+lookup is.
 Usage: {{ if include "testkube.bundledMongo" . }}
 */}}
 {{- define "testkube.bundledMongo" -}}
 {{- $release := .Release.Name -}}
+{{- $mongo := .Values.mongodb | default dict -}}
+{{- $names := list "testkube-mongodb" (printf "%s-mongodb" $release) -}}
+{{- with $mongo.fullnameOverride }}{{- $names = append $names (toString .) -}}{{- end -}}
 {{- $found := false -}}
 {{- range $kind := list "StatefulSet" "Deployment" -}}
-{{- $w := lookup "apps/v1" $kind $.Release.Namespace "testkube-mongodb" -}}
-{{- if $w -}}
+{{- $workloads := lookup "apps/v1" $kind $.Release.Namespace "" | default dict -}}
+{{- range $w := $workloads.items | default list -}}
 {{- $annotations := $w.metadata.annotations | default dict -}}
-{{- if eq (get $annotations "meta.helm.sh/release-name") $release -}}{{- $found = true -}}{{- end -}}
+{{- $labels := $w.metadata.labels | default dict -}}
+{{- if eq (get $annotations "meta.helm.sh/release-name") $release -}}
+{{- if or (hasPrefix "mongodb-" (get $labels "helm.sh/chart")) (eq (get $labels "app.kubernetes.io/component") "mongodb") (has $w.metadata.name $names) -}}
+{{- $found = true -}}
+{{- end -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}
 {{- if $found -}}true{{- end -}}
