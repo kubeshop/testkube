@@ -320,6 +320,13 @@ allowHostPathVolumes: false
 ## (by default it is only mounted in the internal toolkit/init containers, not in user steps)
 allowStepServiceAccountToken: false
 
+## ValidatingAdmissionPolicy (Kubernetes 1.30+) that applies the same rules as the runner (allowed service accounts,
+## privileged containers, hostPath, host namespaces, token mount) to the Jobs that the execution service accounts create,
+## for example the pods of parallel steps and services. Needs permission to create cluster-scoped resources; set it to
+## false when the installer cannot.
+executionAdmissionPolicy:
+  enabled: true
+
 ## default sizeLimit for internally generated emptyDir volumes (e.g. "256Mi", "1Gi")
 ## set this if your cluster enforces sizeLimit on emptyDir volumes via admission policies
 emptyDirSizeLimit: ""

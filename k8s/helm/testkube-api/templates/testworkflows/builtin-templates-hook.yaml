@@ -30,8 +30,32 @@ data:
     metadata:
       name: serviceaccount--fullaccess
     spec:
+      # Runs as the agent service account and mounts its token in the steps (TKC-8236: steps get no token
+      # otherwise). The runner only accepts it when the agent service account is in jobAllowedServiceAccounts.
       pod:
         serviceAccountName: {{ include "testkube-api.serviceAccountName" . }}
+        volumes:
+        - name: serviceaccount-token
+          projected:
+            sources:
+            - serviceAccountToken:
+                path: token
+                expirationSeconds: 3600
+            - configMap:
+                name: kube-root-ca.crt
+                items:
+                - key: ca.crt
+                  path: ca.crt
+            - downwardAPI:
+                items:
+                - path: namespace
+                  fieldRef:
+                    fieldPath: metadata.namespace
+      container:
+        volumeMounts:
+        - name: serviceaccount-token
+          mountPath: /var/run/secrets/kubernetes.io/serviceaccount
+          readOnly: true
     {{- end }}
     {{- if and .Values.global.testWorkflows.createServiceAccountTemplates $createGlobalTemplate }}
     ---

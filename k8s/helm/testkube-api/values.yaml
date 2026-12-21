@@ -36,7 +36,7 @@ global:
     whitelistedContainers: init,logs,scraper
   testWorkflows:
     ## Create TestWorkflowTemplates to easily use the service account.
-    ## The serviceaccount--fullaccess template runs a workflow as the AGENT service account (full access),
+    ## The serviceaccount--fullaccess template runs a workflow as the AGENT service account (full access) and mounts its token in the steps,
     ## so it is disabled by default. To use it, also add the agent service account name to
     ## jobAllowedServiceAccounts, otherwise the runner rejects the workflow.
     createServiceAccountTemplates: false
@@ -426,6 +426,11 @@ allowHostPathVolumes: false
 ## legacy opt-out: mount the service account token in every test workflow container again
 ## (by default it is only mounted in the internal toolkit/init containers, not in user steps)
 allowStepServiceAccountToken: false
+# -- ValidatingAdmissionPolicy (Kubernetes 1.30+) that applies the runner rules (allowed service accounts, privileged
+# containers, hostPath, host namespaces, token mount) to the Jobs that the job service accounts create, such as the pods
+# of parallel steps and services. Needs permission to create cluster-scoped resources; set false when the installer cannot.
+executionAdmissionPolicy:
+  enabled: true
 
 ## default sizeLimit for internally generated emptyDir volumes (e.g. "256Mi", "1Gi")
 ## set this if your cluster enforces sizeLimit on emptyDir volumes via admission policies

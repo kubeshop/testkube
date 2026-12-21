@@ -32,3 +32,16 @@ tests:
     asserts:
       - hasDocuments:
           count: 0
+
+  - it: mounts the agent token in the steps of serviceaccount--fullaccess
+    set:
+      global.testWorkflows.createServiceAccountTemplates: true
+    asserts:
+      - matchRegex:
+          path: data["templates.yaml"]
+          pattern: "serviceAccountToken:"
+        documentIndex: 0
+      - matchRegex:
+          path: data["templates.yaml"]
+          pattern: "mountPath: /var/run/secrets/kubernetes.io/serviceaccount"
+        documentIndex: 0

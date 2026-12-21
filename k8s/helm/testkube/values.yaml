@@ -54,7 +54,7 @@ global:
   # -- Test Workflows configuration
   testWorkflows:
     # -- Create TestWorkflowTemplates to easily use the service account.
-    # The serviceaccount--fullaccess template runs a workflow as the AGENT service account (full access),
+    # The serviceaccount--fullaccess template runs a workflow as the AGENT service account (full access) and mounts its token in the steps,
     # so it is disabled by default. To use it, also add the agent service account name to
     # testkube-api.jobAllowedServiceAccounts, otherwise the runner rejects the workflow.
     createServiceAccountTemplates: false
@@ -1231,6 +1231,11 @@ testkube-api:
 
   # -- legacy opt-out: mount the service account token in every test workflow container again (by default only the internal toolkit/init containers get it)
   allowStepServiceAccountToken: false
+  # -- ValidatingAdmissionPolicy (Kubernetes 1.30+) that applies the runner rules (allowed service accounts, privileged
+  # containers, hostPath, host namespaces, token mount) to the Jobs that the job service accounts create, such as the pods
+  # of parallel steps and services. Needs permission to create cluster-scoped resources; set false when the installer cannot.
+  executionAdmissionPolicy:
+    enabled: true
 
   # Testkube log server parameters
   testkubeLogs:

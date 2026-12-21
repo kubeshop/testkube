@@ -1,0 +1,59 @@
+suite: testkube-runner execution admission policy
+templates:
+  - admissionpolicy.yaml
+release:
+  name: tk
+  namespace: testkube-dev
+capabilities:
+  apiVersions:
+    - admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy
+tests:
+  - it: renders the policy and its binding for the execution service accounts
+    set:
+      execution.default.allowedServiceAccounts: [kube-tests]
+      execution.additionalNamespaces:
+        ns1:
+          serviceAccount:
+            autoCreate: true
+          allowedServiceAccounts: ["*"]
+    asserts:
+      - hasDocuments:
+          count: 2
+      - equal:
+          path: kind
+          value: ValidatingAdmissionPolicy
+        documentIndex: 0
+      - equal:
+          path: spec.matchConditions[0].expression
+          value: 'request.userInfo.username in ["system:serviceaccount:testkube-dev:exec-sa-tk","system:serviceaccount:ns1:exec-sa-tk"]'
+        documentIndex: 0
+      - equal:
+          path: spec.variables[1].expression
+          value: '{"ns1":["exec-sa-tk","*"],"testkube-dev":["exec-sa-tk","kube-tests"]}'
+        documentIndex: 0
+      - lengthEqual:
+          path: spec.validations
+          count: 5
+        documentIndex: 0
+      - equal:
+          path: spec.policyName
+          value: testkube-exec-tk-testkube-dev
+        documentIndex: 1
+
+  - it: drops the rules the runner allows
+    set:
+      allowPrivilegedContainers: true
+      allowHostPathVolumes: true
+      allowStepServiceAccountToken: true
+    asserts:
+      - lengthEqual:
+          path: spec.validations
+          count: 2
+        documentIndex: 0
+
+  - it: can be turned off
+    set:
+      executionAdmissionPolicy.enabled: false
+    asserts:
+      - hasDocuments:
+          count: 0

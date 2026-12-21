@@ -171,7 +171,7 @@ kubectl label --overwrite crds scripts.tests.testkube.io app.kubernetes.io/manag
 | global.nodeSelector | object | `{}` | Node labels to add to all deployed Pods |
 | global.testWorkflows | object | `{"createOfficialTemplates":true,"createServiceAccountTemplates":false,"globalTemplate":{"enabled":false,"name":"global-template","spec":{}}}` | Test Workflows configuration |
 | global.testWorkflows.createOfficialTemplates | bool | `true` | Create TestWorkflowTemplates with automatically configured execution |
-| global.testWorkflows.createServiceAccountTemplates | bool | `false` | Create TestWorkflowTemplates to easily use the service account. The serviceaccount--fullaccess template runs a workflow as the AGENT service account (full access), so it is disabled by default. To use it, also add the agent service account name to testkube-api.jobAllowedServiceAccounts, otherwise the runner rejects the workflow. |
+| global.testWorkflows.createServiceAccountTemplates | bool | `false` | Create TestWorkflowTemplates to easily use the service account. The serviceaccount--fullaccess template runs a workflow as the AGENT service account (full access) and mounts its token in the steps, so it is disabled by default. To use it, also add the agent service account name to testkube-api.jobAllowedServiceAccounts, otherwise the runner rejects the workflow. |
 | global.testWorkflows.globalTemplate | object | `{"enabled":false,"name":"global-template","spec":{}}` | Global TestWorkflowTemplate that will be automatically included for all executions |
 | global.testWorkflows.globalTemplate.enabled | bool | `false` | Is global template enabled |
 | global.testWorkflows.globalTemplate.name | string | `"global-template"` | Name of the global template |
@@ -266,6 +266,7 @@ kubectl label --overwrite crds scripts.tests.testkube.io app.kubernetes.io/manag
 | testkube-api.allowPrivilegedContainers | bool | `false` | Allow privileged containers (securityContext.privileged) in test workflow containers |
 | testkube-api.allowHostPathVolumes | bool | `false` | Allow hostPath volumes in test workflow pods |
 | testkube-api.allowStepServiceAccountToken | bool | `false` | Legacy opt-out: mount the service account token in every test workflow container again (by default only the internal toolkit/init containers get it) |
+| testkube-api.executionAdmissionPolicy.enabled | bool | `true` | ValidatingAdmissionPolicy (Kubernetes 1.30+) that applies the runner rules (allowed service accounts, privileged containers, hostPath, host namespaces, token mount) to the Jobs that the job service accounts create. Needs permission to create cluster-scoped resources; set false when the installer cannot. |
 | testkube-api.analyticsEnabled | bool | `true` | Enable analytics for Testkube |
 | testkube-api.cdeventsTarget | string | `""` | target for cdevents emission via http(s) |
 | testkube-api.cliIngress.annotations | object | `{}` | Additional annotations for the Ingress resource. |

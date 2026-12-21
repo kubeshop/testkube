@@ -24,6 +24,7 @@ A Helm chart for Testkube api
 | allowLowSecurityFields |  bool | `false` |  |
 | allowPrivilegedContainers | bool | `false` |  |
 | allowStepServiceAccountToken | bool | `false` |  |
+| executionAdmissionPolicy.enabled | bool | `true` | ValidatingAdmissionPolicy (Kubernetes 1.30+) for the Jobs that the job service accounts create. Set false when the installer cannot create cluster-scoped resources. |
 | analyticsEnabled | bool | `true` |  |
 | autoscaling.annotations | object | `{}` |  |
 | autoscaling.enabled | bool | `false` |  |

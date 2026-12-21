@@ -5,7 +5,7 @@ release:
   name: tk
   namespace: testkube-dev
 tests:
-  - it: renders agent-role, agent-lease-access, exec-role and exec-job-role by default
+  - it: renders agent-role, agent-lease-access, exec-agent-role and exec-role by default
     asserts:
       - hasDocuments:
           count: 4
@@ -19,11 +19,11 @@ tests:
         documentIndex: 1
       - equal:
           path: metadata.name
-          value: exec-role-tk
+          value: exec-agent-role-tk
         documentIndex: 2
       - equal:
           path: metadata.name
-          value: exec-job-role-tk
+          value: exec-role-tk
         documentIndex: 3
 
   - it: agent-role grants the expected verbs on secrets and configmaps
@@ -350,10 +350,10 @@ tests:
           path: metadata.name
           value: watchers-role-tk
 
-  - it: exec-job-role (execution SA) cannot create pods nor list, watch, patch or update secrets
+  - it: exec-role (execution service account) cannot create pods nor list, watch, patch or update secrets
     documentSelector:
       path: metadata.name
-      value: exec-job-role-tk
+      value: exec-role-tk
     asserts:
       - contains:
           path: rules
@@ -367,32 +367,21 @@ tests:
             apiGroups: [""]
             resources: [pods]
             verbs: [get, watch, list, delete, deletecollection]
+      - notContains:
+          path: rules
+          content:
+            apiGroups: [""]
+            resources: [pods, secrets, configmaps, persistentvolumeclaims]
+            verbs: [get, watch, list, create, patch, update, delete, deletecollection]
 
-  - it: exec-job-role is created in each additional namespace with autoCreate
-    set:
-      execution.additionalNamespaces:
-        ns1:
-          serviceAccount:
-            autoCreate: true
-        ns2:
-          serviceAccount:
-            autoCreate: false
+  - it: exec-agent-role keeps the full rights of the agent
+    documentSelector:
+      path: metadata.name
+      value: exec-agent-role-tk
     asserts:
-      - equal:
-          path: metadata.name
-          value: exec-job-role-tk
-        documentIndex: 5
-      - equal:
-          path: metadata.namespace
-          value: testkube-dev
-        documentIndex: 5
-      - equal:
-          path: metadata.name
-          value: exec-job-role-tk
-        documentIndex: 6
-      - equal:
-          path: metadata.namespace
-          value: ns1
-        documentIndex: 6
-      - hasDocuments:
-          count: 7
+      - contains:
+          path: rules
+          content:
+            apiGroups: [""]
+            resources: [pods, secrets, configmaps, persistentvolumeclaims]
+            verbs: [get, watch, list, create, patch, update, delete, deletecollection]

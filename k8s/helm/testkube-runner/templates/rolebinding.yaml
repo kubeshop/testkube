@@ -58,11 +58,12 @@ roleRef:
 
 ---
 
-# Apply execution in default namespace role
+# Bind the agent to its full execution role (TKC-8236). Named aexec-agent-rb-* because roleRef is immutable;
+# a leftover aexec-rb-* only binds the agent to the narrowed exec-role-*, which is harmless.
 apiVersion: {{ include "global.capabilities.rbac.apiVersion" . }}
 kind: RoleBinding
 metadata:
-  name: "aexec-rb-{{ .Release.Name }}"
+  name: "aexec-agent-rb-{{ .Release.Name }}"
   {{- if .Values.execution.default.namespace }}
   namespace: "{{ .Values.execution.default.namespace }}"
   {{- else }}
@@ -87,7 +88,7 @@ subjects:
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
-  name: "exec-role-{{ .Release.Name }}"
+  name: "exec-agent-role-{{ .Release.Name }}"
 
 # Apply execution in additional namespaces roles
 {{- if or .Values.pod.serviceAccount.autoCreate .Values.execution.default.serviceAccount.autoCreate }}
@@ -98,7 +99,7 @@ roleRef:
 apiVersion: {{ include "global.capabilities.rbac.apiVersion" . }}
 kind: RoleBinding
 metadata:
-  name: "aexec-rb-{{ .Release.Name }}"
+  name: "aexec-agent-rb-{{ .Release.Name }}"
   namespace: "{{ $ns }}"
   labels:
     {{- if .Values.global.labels }}
@@ -119,7 +120,7 @@ subjects:
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
-  name: "exec-role-{{ .Release.Name }}"
+  name: "exec-agent-role-{{ .Release.Name }}"
 {{- end }}
 {{- end }}
 {{- end }}
@@ -130,13 +131,11 @@ roleRef:
 {{- $defaultExecutionNamespace := default .Release.Namespace .Values.execution.default.namespace }}
 ---
 
-# Apply the narrowed execution role in default namespace
-# NOTE: named exec-job-rb-* (previously exec-rb-*, which referenced exec-role-*) because RoleBinding.roleRef
-# is immutable: helm upgrade deletes the old binding and creates this one with the narrowed role.
+# Apply execution in default namespace role
 apiVersion: {{ include "global.capabilities.rbac.apiVersion" . }}
 kind: RoleBinding
 metadata:
-  name: "exec-job-rb-{{ .Release.Name }}"
+  name: "exec-rb-{{ .Release.Name }}"
   namespace: "{{ $defaultExecutionNamespace }}"
   labels:
     {{- if .Values.global.labels }}
@@ -157,7 +156,7 @@ subjects:
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
-  name: "exec-job-role-{{ .Release.Name }}"
+  name: "exec-role-{{ .Release.Name }}"
 {{- end }}
 
 
@@ -167,12 +166,11 @@ roleRef:
 {{ with $ }}
 ---
 
-# Apply the narrowed execution role in the additional namespace
-# NOTE: named exec-job-<ns>-rb-* (previously exec-<ns>-rb-*) because RoleBinding.roleRef is immutable.
+# Apply execution in default namespace role
 apiVersion: {{ include "global.capabilities.rbac.apiVersion" . }}
 kind: RoleBinding
 metadata:
-  name: "exec-job-{{ $ns }}-rb-{{ .Release.Name }}"
+  name: "exec-{{ $ns }}-rb-{{ .Release.Name }}"
   namespace: "{{ $ns }}"
   labels:
     {{- if .Values.global.labels }}
@@ -193,7 +191,7 @@ subjects:
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
-  name: "exec-job-role-{{ .Release.Name }}"
+  name: "exec-role-{{ .Release.Name }}"
 {{- end }}
 {{- end }}
 {{- end }}
