@@ -319,7 +319,7 @@ DSN comes from extraEnvVars.
   {{- if .Values.logs.storage }}
   value:  "{{ .Values.logs.storage }}"
   {{- else }}
-  value:  "mongo"
+  value:  "minio"
   {{- end }}
 {{- end }}
 
