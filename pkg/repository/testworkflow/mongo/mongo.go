@@ -885,7 +885,7 @@ func (r *MongoRepository) GetTestWorkflowMetrics(ctx context.Context, name strin
 		return metrics, err
 	}
 
-	metrics = common.CalculateMetrics(executions)
+	metrics = common.CalculateMetrics(executions, nil)
 
 	return metrics, nil
 }

@@ -1305,6 +1305,11 @@ func TestPostgresRepository_GetTestWorkflowMetrics(t *testing.T) {
 				StartTime:   pgtype.Timestamptz{Time: time.Now(), Valid: true},
 				RunnerID:    pgtype.Text{String: "runner1", Valid: true},
 			},
+			{
+				ExecutionID:       "exec2",
+				Status:            pgtype.Text{String: string(testkube.CANCELED_TestWorkflowStatus), Valid: true},
+				StatusDetailsType: string(testkube.StatusDetailsTypeExecutionFailure),
+			},
 		}
 
 		params := sqlc.GetTestWorkflowMetricsParams{
@@ -1318,8 +1323,9 @@ func TestPostgresRepository_GetTestWorkflowMetrics(t *testing.T) {
 		result, err := repo.GetTestWorkflowMetrics(ctx, name, limit, last)
 
 		assert.NoError(t, err)
-		assert.Len(t, result.Executions, 1)
+		assert.Len(t, result.Executions, 2)
 		assert.Equal(t, "exec1", result.Executions[0].ExecutionId)
+		assert.Equal(t, int32(1), result.FailedExecutions)
 		mockQueries.AssertExpectations(t)
 	})
 }

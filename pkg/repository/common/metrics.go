@@ -9,12 +9,15 @@ import (
 	"github.com/kubeshop/testkube/pkg/utils"
 )
 
-func CalculateMetrics(executionsMetrics []testkube.ExecutionsMetricsExecutions) (metrics testkube.ExecutionsMetrics) {
+// CalculateMetrics aggregates the executions into counts, a pass rate and duration percentiles.
+// statusDetailsTypes holds the status details type by execution ID. An execution without
+// an entry has no status details.
+func CalculateMetrics(executionsMetrics []testkube.ExecutionsMetricsExecutions, statusDetailsTypes map[string]string) (metrics testkube.ExecutionsMetrics) {
 	metrics.Executions = executionsMetrics
 	var durations []float64
 
 	for j, execution := range metrics.Executions {
-		if execution.Status == string(testkube.FAILED_ExecutionStatus) {
+		if isFailure(execution.Status, statusDetailsTypes[execution.ExecutionId]) {
 			metrics.FailedExecutions++
 		}
 		metrics.TotalExecutions++
@@ -50,6 +53,20 @@ func CalculateMetrics(executionsMetrics []testkube.ExecutionsMetricsExecutions) 
 	metrics.ExecutionDurationP99ms = int32(durationP99 / time.Millisecond)
 
 	return
+}
+
+// isFailure reports whether an execution counts as a failure. A stop that a person decided
+// is not a failure. A canceled execution without status details counts as such a stop.
+// testkube-cloud-api repeats this rule in flakiness.IsFailure, so change them together.
+func isFailure(status, statusDetailsType string) bool {
+	switch status {
+	case "failed", "aborted", "timeout":
+		return statusDetailsType != string(testkube.StatusDetailsTypeUserCancel)
+	case "canceled", "cancelled":
+		return statusDetailsType != "" && statusDetailsType != string(testkube.StatusDetailsTypeUserCancel)
+	default:
+		return false
+	}
 }
 
 // calculate returns the given percentile of the durations using the

@@ -991,7 +991,8 @@ SELECT
     e.name,
     e.scheduled_at as start_time,
     e.runner_id,
-    e.silent_mode
+    e.silent_mode,
+    COALESCE(r.status_details->>'type', '')::text as status_details_type
 FROM test_workflow_executions e
 LEFT JOIN test_workflow_results r ON e.id = r.execution_id
 WHERE e.workflow_name = @workflow_name::text AND (e.organization_id = @organization_id AND e.environment_id = @environment_id)

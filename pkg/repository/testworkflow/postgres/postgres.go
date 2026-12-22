@@ -1869,7 +1869,9 @@ func (r *PostgresRepository) GetTestWorkflowMetrics(ctx context.Context, name st
 	}
 
 	executions := make([]testkube.ExecutionsMetricsExecutions, len(rows))
+	statusDetailsTypes := make(map[string]string, len(rows))
 	for i, row := range rows {
+		statusDetailsTypes[row.ExecutionID] = row.StatusDetailsType
 		executions[i] = testkube.ExecutionsMetricsExecutions{
 			ExecutionId: row.ExecutionID,
 			GroupId:     fromPgText(row.GroupID),
@@ -1889,7 +1891,7 @@ func (r *PostgresRepository) GetTestWorkflowMetrics(ctx context.Context, name st
 		}
 	}
 
-	metrics = common.CalculateMetrics(executions)
+	metrics = common.CalculateMetrics(executions, statusDetailsTypes)
 	if limit > 0 && limit < len(metrics.Executions) {
 		metrics.Executions = metrics.Executions[:limit]
 	}
