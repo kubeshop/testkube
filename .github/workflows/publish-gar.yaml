@@ -61,6 +61,7 @@ jobs:
           workload_identity_provider: ${{ vars.GAR_WIF_PROVIDER }}
           service_account: ${{ vars.GAR_SERVICE_ACCOUNT }}
           token_format: access_token
+          create_credentials_file: false
 
       - name: Login to GAR
         uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0

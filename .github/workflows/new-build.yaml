@@ -179,7 +179,7 @@ jobs:
     if: ${{ github.ref_type == 'tag' && !contains(github.ref_name, '-') }}
     permissions:
       contents: read
-      id-token: write # cosign keyless signing
+      id-token: write # GAR auth (OIDC) and cosign keyless signing
     uses: ./.github/workflows/publish-gar.yaml
     with:
       version: ${{ github.ref_name }}
