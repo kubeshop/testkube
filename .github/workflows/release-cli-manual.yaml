@@ -192,11 +192,16 @@ jobs:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           TAG: ${{ steps.tag.outputs.tag }}
         run: |
-          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "skip_publish=true" >> "$GITHUB_OUTPUT"
+          # Fail closed: only "release not found" means there is no release.
+          if draft=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>"$RUNNER_TEMP/gh-err.txt"); then
+            if [ "$draft" = "false" ]; then skip=true; else skip=false; fi
+          elif grep -q "release not found" "$RUNNER_TEMP/gh-err.txt"; then
+            skip=false
           else
-            echo "skip_publish=false" >> "$GITHUB_OUTPUT"
+            cat "$RUNNER_TEMP/gh-err.txt" >&2
+            exit 1
           fi
+          echo "skip_publish=$skip" >> "$GITHUB_OUTPUT"
       - name: Install cosign
         uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
         with:
@@ -206,7 +211,7 @@ jobs:
         with:
           distribution: goreleaser-pro
           version: 'v2.18.3' # 2.4.4 fails with "no such file or directory"
-          args: release -f .release-config/.goreleaser.yml --skip=validate${{ steps.release-check.outputs.skip_publish == 'true' && ',publish' || '' }}
+          args: release -f .release-config/.goreleaser.yml --skip=validate${{ steps.release-check.outputs.skip_publish == 'true' && ',publish,sign' || '' }}
         env:
           GITHUB_TOKEN: ${{ steps.app-token.outputs.token }}
           ANALYTICS_TRACKING_ID: "${{secrets.TESTKUBE_CLI_GA_MEASUREMENT_ID}}"
@@ -214,6 +219,27 @@ jobs:
           SLACK_BOT_CLIENT_ID: "${{secrets.TESTKUBE_SLACK_BOT_CLIENT_ID}}"
           SLACK_BOT_CLIENT_SECRET: "${{secrets.TESTKUBE_SLACK_BOT_CLIENT_SECRET}}"
           GORELEASER_KEY: ${{ secrets.GORELEASER_KEY }}
+      # The release is immutable once published: give apt the published,
+      # checksummed packages, not the ones rebuilt by this re-run.
+      - name: Use the published .deb packages
+        if: steps.release-check.outputs.skip_publish == 'true'
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          pub="$RUNNER_TEMP/published"
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern '*.deb' --pattern checksums.txt --pattern checksums.txt.sigstore.json --dir "$pub" --clobber
+          # checksums.txt must carry the keyless signature of a release workflow of this repo.
+          cosign verify-blob --bundle "$pub/checksums.txt.sigstore.json" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            --certificate-identity-regexp '^https://github\.com/kubeshop/testkube/\.github/workflows/release(-cli-manual)?\.yaml@refs/(tags/[0-9][^/]*|heads/main|heads/release/.+)$' \
+            "$pub/checksums.txt"
+          # Require an entry for each package apt gets: --ignore-missing would accept an unlisted file.
+          for arch in amd64 arm64; do
+            deb="testkube_${TAG}_linux_${arch}.deb"
+            (cd "$pub" && awk -v f="$deb" '$2 == f' checksums.txt | sha256sum --check --strict)
+            cp "$pub/$deb" dist/
+          done
       - name: Publish package
         env:
           USERNAME: "aptly"
@@ -240,3 +266,29 @@ jobs:
 
           ### Publish repo with new snapshot (ForceOverwrite handles conflicts in published pool)
           curl --fail-with-body -u "${USERNAME}:${PASSWORD}" -X PUT -H 'Content-Type: application/json' --data '{"Snapshots": [{"Component": "main", "Name": "'"${SNAPSHOT_NAME}"'"}], "ForceOverwrite": true}' "http://${APTLY_URL}/api/publish/:linux/linux"
+      # Publish was skipped, and with it the Homebrew tap bump. Fail the run if the
+      # tap does not have this version, so a failed tap push is not hidden.
+      - name: Check the Homebrew tap
+        if: steps.release-check.outputs.skip_publish == 'true'
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          formula=$(gh api -H 'Accept: application/vnd.github.raw' repos/kubeshop/homebrew-testkube/contents/testkube.rb)
+          tap=$(grep -m1 -oE 'version "[^"]+"' <<<"$formula" | cut -d'"' -f2)
+          # at_least A B: A >= B in semver order (a release is newer than its prereleases).
+          at_least() {
+            [ "$1" = "$2" ] && return 0
+            local b1=${1%%-*} b2=${2%%-*}
+            if [ "$b1" != "$b2" ]; then
+              [ "$(printf '%s\n' "$b1" "$b2" | sort -V | tail -1)" = "$b1" ]; return
+            fi
+            [ "$1" = "$b1" ] && return 0
+            [ "$2" = "$b2" ] && return 1
+            [ "$(printf '%s\n' "$1" "$2" | sort -V | tail -1)" = "$1" ]
+          }
+          if [ -z "$tap" ] || ! at_least "$tap" "$TAG"; then
+            echo "::error::kubeshop/homebrew-testkube is at '${tap}', behind ${TAG}. Publish was skipped because the release is already published, so bump testkube.rb by hand with the sha256 values from the published checksums.txt."
+            exit 1
+          fi
+          echo "Homebrew tap is at ${tap} (>= ${TAG})."
