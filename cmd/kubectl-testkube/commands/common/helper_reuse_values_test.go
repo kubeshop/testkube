@@ -41,7 +41,7 @@ func TestPrepareTestkubeHelmArgs_ReuseValues(t *testing.T) {
 		options := upgradeOptions()
 		options.ReuseValues = true
 		options.NoPostgres = false
-		options.ExplicitFlags = map[string]bool{"no-postgres": true}
+		options.ExplicitFlags = map[string]bool{flagNoPostgres: true}
 
 		args := prepareTestkubeHelmArgs(options)
 
@@ -54,7 +54,7 @@ func TestPrepareTestkubeHelmArgs_ReuseValues(t *testing.T) {
 	t.Run("never installs MongoDB, even with --no-mongo=false", func(t *testing.T) {
 		options := upgradeOptions()
 		options.NoMongo = false
-		options.ExplicitFlags = map[string]bool{"no-mongo": true}
+		options.ExplicitFlags = map[string]bool{flagNoMongo: true}
 
 		args := prepareTestkubeHelmArgs(options)
 

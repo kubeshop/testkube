@@ -27,6 +27,16 @@ import (
 	"github.com/kubeshop/testkube/pkg/utils"
 )
 
+// Names of the CLI flags that turn the bundled services off.
+const (
+	flagNoMinio    = "no-minio"
+	flagNoMongo    = "no-mongo"
+	flagNoPostgres = "no-postgres"
+)
+
+// kubeconfigCheckHint is the hint of the errors returned when the cluster cannot be checked.
+const kubeconfigCheckHint = "Check does the kubeconfig file (~/.kube/config) exist and has correct permissions and is the Kubernetes cluster reachable and has Ready nodes by running 'kubectl get nodes' "
+
 type HelmOptions struct {
 	Name, Namespace, Chart, Values          string
 	NoMinio, NoMongo, NoPostgres, NoConfirm bool
@@ -532,7 +542,7 @@ func prepareTestkubeOnPremDemoArgs(options HelmOptions) []string {
 func prepareTestkubeProHelmArgs(options HelmOptions, isMigration bool) []string {
 	// a runner disables MinIO, MongoDB and PostgreSQL on purpose, so they are sent even when
 	// the release's values are reused
-	explicit := map[string]bool{"no-minio": true, "no-mongo": true, "no-postgres": true}
+	explicit := map[string]bool{flagNoMinio: true, flagNoMongo: true, flagNoPostgres: true}
 	for name := range options.ExplicitFlags {
 		explicit[name] = true
 	}
@@ -588,13 +598,13 @@ func prepareCommonHelmArgs(options HelmOptions) ([]string, map[string]string) {
 	settings := map[string]string{}
 	flagSettings := []struct{ flag, key, value string }{
 		{"multi-namespace", "testkube-api.multinamespace.enabled", fmt.Sprintf("%t", options.MultiNamespace)},
-		{"no-minio", "testkube-api.minio.enabled", fmt.Sprintf("%t", !options.NoMinio)},
+		{flagNoMinio, "testkube-api.minio.enabled", fmt.Sprintf("%t", !options.NoMinio)},
 		{"no-crds", "testkube-operator.installCRD", fmt.Sprintf("%t", !options.NoCRDs)},
 		// --no-mongo is deprecated and never installs MongoDB: the API no longer supports it. It
 		// still turns the bundled MongoDB off when sent (a runner, or a passed flag). Neither flag
 		// sets testkube-api.*, so an external database configured in the values is kept.
-		{"no-mongo", "mongodb.enabled", "false"},
-		{"no-postgres", "postgresql.enabled", fmt.Sprintf("%t", !options.NoPostgres)},
+		{flagNoMongo, "mongodb.enabled", "false"},
+		{flagNoPostgres, "postgresql.enabled", fmt.Sprintf("%t", !options.NoPostgres)},
 	}
 	for _, s := range flagSettings {
 		if options.sendsFlag(s.flag) {
@@ -630,10 +640,10 @@ func PopulateHelmFlags(cmd *cobra.Command, options *HelmOptions) {
 	cmd.Flags().StringVar(&options.Namespace, "namespace", "testkube", "namespace where to install")
 	cmd.Flags().StringVar(&options.Values, "values", "", "path to Helm values file")
 
-	cmd.Flags().BoolVar(&options.NoMinio, "no-minio", false, "don't install MinIO")
-	cmd.Flags().BoolVar(&options.NoMongo, "no-mongo", true, "don't install MongoDB (deprecated: MongoDB is never installed)")
-	cmd.Flags().MarkDeprecated("no-mongo", "MongoDB is no longer supported and is never installed; Testkube uses PostgreSQL")
-	cmd.Flags().BoolVar(&options.NoPostgres, "no-postgres", false, "don't install PostgreSQL")
+	cmd.Flags().BoolVar(&options.NoMinio, flagNoMinio, false, "don't install MinIO")
+	cmd.Flags().BoolVar(&options.NoMongo, flagNoMongo, true, "don't install MongoDB (deprecated: MongoDB is never installed)")
+	cmd.Flags().MarkDeprecated(flagNoMongo, "MongoDB is no longer supported and is never installed; Testkube uses PostgreSQL")
+	cmd.Flags().BoolVar(&options.NoPostgres, flagNoPostgres, false, "don't install PostgreSQL")
 	cmd.Flags().BoolVar(&options.NoConfirm, "no-confirm", false, "don't ask for confirmation - unatended installation mode")
 	cmd.Flags().BoolVar(&options.DryRun, "dry-run", false, "dry run mode - only print commands that would be executed")
 	cmd.Flags().BoolVar(&options.EmbeddedNATS, "embedded-nats", false, "embedded NATS server in agent")
@@ -1092,7 +1102,7 @@ func DetectDatabaseType(namespace string) (string, *CLIError) {
 		return "", NewCLIError(
 			TKErrMissingDependencyDatabase,
 			"Checking statefulset: PostgreSQL",
-			"Check does the kubeconfig file (~/.kube/config) exist and has correct permissions and is the Kubernetes cluster reachable and has Ready nodes by running 'kubectl get nodes' ",
+			kubeconfigCheckHint,
 			err,
 		)
 	} else if exists {
@@ -1102,7 +1112,7 @@ func DetectDatabaseType(namespace string) (string, *CLIError) {
 		return "", NewCLIError(
 			TKErrMissingDependencyDatabase,
 			"Checking deployment: MongoDB",
-			"Check does the kubeconfig file (~/.kube/config) exist and has correct permissions and is the Kubernetes cluster reachable and has Ready nodes by running 'kubectl get nodes' ",
+			kubeconfigCheckHint,
 			err,
 		)
 	} else if exists {
@@ -1483,7 +1493,7 @@ func runKubectlCommand(kubectlPath string, args []string) (output string, cliErr
 		return "", NewCLIError(
 			TKErrKubectlCommandFailed,
 			"Kubectl command failed",
-			"Check does the kubeconfig file (~/.kube/config) exist and has correct permissions and is the Kubernetes cluster reachable and has Ready nodes by running 'kubectl get nodes' ",
+			kubeconfigCheckHint,
 			err,
 		).WithExecutedCommand(cmd)
 	}
