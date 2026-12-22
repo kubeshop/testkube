@@ -192,9 +192,8 @@ func (p *processor) Bundle(ctx context.Context, workflow *testworkflowsv1.TestWo
 		return nil, errors.New("could not resolve resource.root")
 	}
 
-	// A machine returns its value as a literal string, so the {{resource.root}} template
-	// inside a PVC name would survive Simplify escaped and never resolve.
-	// Evaluating it here gives {{ pvcs.<name>.name }} the final name.
+	// A machine returns its value as a literal string, so Simplify never resolves
+	// the {{resource.root}} template inside a PVC name. Resolve the names first.
 	pvcNames := make(map[string]string)
 	for name, pvc := range layer.Pvcs() {
 		resolved, err := expressions.EvalTemplate(pvc.Name, resourceMachine)
