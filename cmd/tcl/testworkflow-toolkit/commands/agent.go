@@ -127,8 +127,8 @@ type agentStep struct {
 	stepRef   string
 	// outputsDir is the directory that the init process reads the step outputs from.
 	outputsDir string
-	// resultsDir is the results directory of the step. It is empty when the step has no ID. It
-	// holds the answer and the files of the AI Agent.
+	// resultsDir is the results directory of the step. It holds the answer and the files of the AI
+	// Agent.
 	resultsDir   string
 	pollInterval time.Duration
 	// lastText is the last text of the AI Agent that the step printed.
@@ -167,10 +167,10 @@ func (s *agentStep) failWithDefaults(schemas map[string]testworkflowsv1.Paramete
 // runTurn starts the turn and follows it to its end. It returns an error for each end that is
 // not a completed turn with valid outputs.
 func (s *agentStep) runTurn(ctx context.Context, spec testworkflowsv1.StepAgent) error {
-	// The answer is a file in the results directory. The processor gives each step an ID. A turn
-	// costs time and tokens, so the step starts no turn when it has no place for the answer.
+	// The processor gives each step an ID, so the results directory is always set. An empty value is
+	// a defect, and the step must not write the answer to its working directory.
 	if s.resultsDir == "" {
-		return &DefinitionError{Subject: agentSubject, Err: errors.New("the step has no results directory for the answer, because it has no id. Set an id on the step")}
+		return errors.New("the step has no results directory for the answer")
 	}
 	results, err := s.openResults()
 	if err != nil {
@@ -551,7 +551,6 @@ func NewAgentCmd() *cobra.Command {
 
 			machine := agentMachine(data.ExecutionDataMachine())
 			published, capabilitiesErr := env.ReadCapabilities()
-			// The expression has no value for a step with no ID.
 			resultsDir, _ := expressions.EvalExpression("step.results", machine)
 			step := &agentStep{
 				connect: func() (controlplaneclient.AgentTurnClient, error) {
