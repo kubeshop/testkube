@@ -194,8 +194,12 @@ jobs:
             --certificate-oidc-issuer https://token.actions.githubusercontent.com \
             --certificate-identity-regexp '^https://github\.com/kubeshop/testkube/\.github/workflows/release(-cli-manual)?\.yaml@refs/(tags/[0-9][^/]*|heads/main|heads/release/.+)$' \
             "$pub/checksums.txt"
-          (cd "$pub" && sha256sum --check --ignore-missing --strict checksums.txt)
-          cp "$pub"/*.deb dist/
+          # Require an entry for each package apt gets: --ignore-missing would accept an unlisted file.
+          for arch in amd64 arm64; do
+            deb="testkube_${TAG}_linux_${arch}.deb"
+            (cd "$pub" && awk -v f="$deb" '$2 == f' checksums.txt | sha256sum --check --strict)
+            cp "$pub/$deb" dist/
+          done
       - name: Publish package
         env:
           USERNAME: "aptly"
