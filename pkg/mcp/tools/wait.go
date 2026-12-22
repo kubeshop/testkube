@@ -17,8 +17,11 @@ type ExecutionReader func(ctx context.Context, executionID string) (string, erro
 // until each one has finished or ctx ends. It returns a JSON array of their records, in the order
 // of executionIDs.
 func PollExecutions(ctx context.Context, executionIDs []string, interval time.Duration, read ExecutionReader) (string, error) {
-	records := make(map[string]json.RawMessage, len(executionIDs))
-	readFailed := make(map[string]bool)
+	p := executionPoller{
+		read:       read,
+		records:    make(map[string]json.RawMessage, len(executionIDs)),
+		readFailed: make(map[string]bool),
+	}
 
 	var remaining []string
 	for _, id := range executionIDs {
@@ -28,36 +31,10 @@ func PollExecutions(ctx context.Context, executionIDs []string, interval time.Du
 	}
 
 	for {
-		if ctx.Err() != nil {
-			return "", waitEnded(ctx)
+		unfinished, err := p.readRound(ctx, remaining)
+		if err != nil {
+			return "", err
 		}
-
-		var unfinished []string
-		for _, id := range remaining {
-			record, err := read(ctx, id)
-			if err != nil {
-				if ctx.Err() != nil {
-					return "", waitEnded(ctx)
-				}
-				// A database replica may not have a new execution yet, so the first read may fail once.
-				if records[id] != nil || readFailed[id] {
-					return "", fmt.Errorf("failed to get execution %s: %w", id, err)
-				}
-				readFailed[id] = true
-				unfinished = append(unfinished, id)
-				continue
-			}
-
-			status, err := executionStatus(id, record)
-			if err != nil {
-				return "", err
-			}
-			records[id] = json.RawMessage(record)
-			if !status.Finished() {
-				unfinished = append(unfinished, id)
-			}
-		}
-
 		if len(unfinished) == 0 {
 			break
 		}
@@ -71,13 +48,60 @@ func PollExecutions(ctx context.Context, executionIDs []string, interval time.Du
 
 	results := make([]json.RawMessage, 0, len(executionIDs))
 	for _, id := range executionIDs {
-		results = append(results, records[id])
+		results = append(results, p.records[id])
 	}
 	encoded, err := json.Marshal(results)
 	if err != nil {
 		return "", fmt.Errorf("failed to encode execution results: %w", err)
 	}
 	return string(encoded), nil
+}
+
+type executionPoller struct {
+	read       ExecutionReader
+	records    map[string]json.RawMessage
+	readFailed map[string]bool
+}
+
+// readRound reads each execution once and returns the IDs of those that have not finished.
+func (p *executionPoller) readRound(ctx context.Context, executionIDs []string) ([]string, error) {
+	if ctx.Err() != nil {
+		return nil, waitEnded(ctx)
+	}
+
+	var unfinished []string
+	for _, id := range executionIDs {
+		finished, err := p.readExecution(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		if !finished {
+			unfinished = append(unfinished, id)
+		}
+	}
+	return unfinished, nil
+}
+
+func (p *executionPoller) readExecution(ctx context.Context, id string) (finished bool, err error) {
+	record, err := p.read(ctx, id)
+	if err != nil {
+		if ctx.Err() != nil {
+			return false, waitEnded(ctx)
+		}
+		// A database replica may not have a new execution yet, so the first read may fail once.
+		if p.records[id] != nil || p.readFailed[id] {
+			return false, fmt.Errorf("failed to get execution %s: %w", id, err)
+		}
+		p.readFailed[id] = true
+		return false, nil
+	}
+
+	status, err := executionStatus(id, record)
+	if err != nil {
+		return false, err
+	}
+	p.records[id] = json.RawMessage(record)
+	return status.Finished(), nil
 }
 
 func waitEnded(ctx context.Context) error {
