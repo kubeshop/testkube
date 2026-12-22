@@ -86,11 +86,12 @@ func process(currentStatus string, parents []string, stage stage2.Stage, parentC
 		}
 		actions = append(actions, actiontypes.Action{
 			Execute: &lite.ActionExecute{
-				Ref:           exec.Ref(),
-				Negative:      exec.Negative(),
-				Toolkit:       toolkit,
-				Pure:          pure,
-				StartsWorkers: exec.StartsWorkers(),
+				Ref:             exec.Ref(),
+				Negative:        exec.Negative(),
+				Toolkit:         toolkit,
+				Pure:            pure,
+				StartsWorkers:   exec.StartsWorkers(),
+				NeedsKubernetes: exec.StartsWorkers() || exec.StopsServices(),
 			},
 		})
 	}

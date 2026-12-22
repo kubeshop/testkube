@@ -301,3 +301,14 @@ rules:
   {{- end }}
   {{- end }}
 {{- end }}
+
+{{/*
+The service account of the agent. Empty means that the pod names none and runs as "default".
+*/}}
+{{- define "testkube-runner.agentServiceAccountName" -}}
+{{- if .Values.pod.serviceAccount.name -}}
+{{ .Values.pod.serviceAccount.name }}
+{{- else if .Values.pod.serviceAccount.autoCreate -}}
+agent-sa-{{ .Release.Name }}
+{{- end -}}
+{{- end }}

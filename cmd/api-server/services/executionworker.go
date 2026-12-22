@@ -79,6 +79,7 @@ func CreateExecutionWorker(
 		AllowLowSecurityFields:                   cfg.AllowLowSecurityFields,
 		AllowPrivilegedContainers:                cfg.AllowPrivilegedContainers,
 		AllowHostPathVolumes:                     cfg.AllowHostPathVolumes,
+		AllowStepServiceAccountToken:             cfg.AllowStepServiceAccountToken,
 		AgentServiceAccountName:                  agentServiceAccount,
 		WorkflowLogsInsecureSkipTLSVerifyBackend: cfg.WorkflowLogsInsecureSkipTLSVerifyBackend,
 		TLSRetry: controller.TLSRetryConfig{
@@ -141,18 +142,22 @@ func clusterDomainFromResolvConf(r io.Reader, namespace string) string {
 	return defaultClusterDomain
 }
 
-// WarnWithoutExecutionAdmissionPolicy logs when the cluster cannot serve the ValidatingAdmissionPolicy that the
-// charts install for the execution service accounts (Kubernetes 1.30+). Without it nothing stops the
-// toolkit token from creating a Job with any pod template, so the operator should know.
-func WarnWithoutExecutionAdmissionPolicy(clientSet kubernetes.Interface, logger *zap.SugaredLogger) {
-	resources, err := clientSet.Discovery().ServerResourcesForGroupVersion("admissionregistration.k8s.io/v1")
-	if err == nil {
-		for _, r := range resources.APIResources {
-			if r.Name == "validatingadmissionpolicies" {
-				return
-			}
-		}
+// Values of EXECUTION_ADMISSION_POLICY, which the charts set to what they rendered.
+const (
+	admissionPolicyInstalled = "installed"
+	admissionPolicyDisabled  = "disabled"
+)
+
+// WarnAboutExecutionSecurity logs what weakens the protection of the job service accounts, for installations that
+// never show the notes of the Helm chart: the ValidatingAdmissionPolicy is not installed, or the job service account
+// can still read Secrets.
+func WarnAboutExecutionSecurity(cfg *config.Config, logger *zap.SugaredLogger) {
+	if cfg.ExecutionAdmissionPolicy != admissionPolicyInstalled && cfg.ExecutionAdmissionPolicy != admissionPolicyDisabled {
+		logger.Warn("the execution admission policy is not installed, so only the runner checks the Jobs of the job service accounts: " +
+			"it needs Kubernetes 1.30+, and helm template needs --api-versions admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy")
 	}
-	logger.Warnw("the cluster does not serve admissionregistration.k8s.io/v1 ValidatingAdmissionPolicy (Kubernetes 1.30+): "+
-		"the Jobs that the execution service accounts create are only checked by the runner, not at admission", "error", err)
+	if cfg.LegacyJobSecretsAccess {
+		logger.Warn("legacyJobSecretsAccess is on, so the job service account can read Secrets: " +
+			"turn it off once the agent, toolkit and init images are as new as the chart")
+	}
 }

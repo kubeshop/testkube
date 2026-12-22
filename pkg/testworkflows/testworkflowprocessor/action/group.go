@@ -71,6 +71,18 @@ func MarkPullSecretSteps(actions actiontypes.ActionList, hasPullSecrets bool) {
 	}
 }
 
+// NeedsKubernetes reports whether any step in the containers of a pod calls the Kubernetes API.
+func NeedsKubernetes(groups actiontypes.ActionGroups) bool {
+	for i := range groups {
+		for j := range groups[i] {
+			if groups[i][j].Execute != nil && groups[i][j].Execute.NeedsKubernetes {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // pullSecretSteps reports whether the actions run a step that reads the pull secrets, and whether they run any other.
 func pullSecretSteps(actions actiontypes.ActionList) (reads, other bool) {
 	for i := range actions {

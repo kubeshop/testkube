@@ -393,6 +393,8 @@ func ProcessServicesStop(_ testworkflowprocessor.InternalProcessor, layer testwo
 	stage.SetCondition("always") // TODO: actually, it's enough to do it when "Start services" is not skipped
 	stage.SetCategory("Stop services")
 
+	stage.SetStopsServices(true)
+
 	// Allow to combine it within other containers
 	stage.SetPure(true)
 

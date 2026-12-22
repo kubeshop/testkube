@@ -2,10 +2,12 @@ package imageinspector
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/validation"
 )
 
@@ -37,5 +39,10 @@ func (f *fileSecretFetcher) Get(ctx context.Context, name string) (*corev1.Secre
 			}
 		}
 	}
-	return f.next.Get(ctx, name)
+	secret, err := f.next.Get(ctx, name)
+	if apierrors.IsForbidden(err) {
+		return nil, fmt.Errorf("the pull secret %q is not mounted in this step: when its name comes from an expression, "+
+			"list the possible names in spec.pod.imagePullSecrets of the workflow too: %w", name, err)
+	}
+	return secret, err
 }

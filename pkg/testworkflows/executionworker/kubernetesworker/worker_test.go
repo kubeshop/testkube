@@ -157,6 +157,44 @@ func TestWorker_BuildInternalConfig_SourceNamespace(t *testing.T) {
 	}
 }
 
+// The allow list is the one of the execution namespace, and the agent service account is protected only in its own.
+func TestWorker_BuildInternalConfig_SecurityGate(t *testing.T) {
+	tests := map[string]struct {
+		namespace     string
+		wantAllowed   []string
+		wantProtected string
+	}{
+		"agent namespace": {namespace: "ns", wantAllowed: []string{"kube-tests"}, wantProtected: "agent"},
+		"other namespace": {namespace: "src", wantAllowed: []string{"*"}},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			w := NewWorker(fake.NewSimpleClientset(), nil, Config{
+				Cluster: ClusterConfig{DefaultNamespace: "ns", Namespaces: map[string]NamespaceConfig{
+					"ns":  {DefaultServiceAccountName: "sa", AllowedServiceAccountNames: []string{"kube-tests"}},
+					"src": {DefaultServiceAccountName: "sa", AllowedServiceAccountNames: []string{"*"}},
+				}},
+				AgentNamespace:               "ns",
+				AgentServiceAccountName:      "agent",
+				AllowPrivilegedContainers:    true,
+				AllowHostPathVolumes:         true,
+				AllowStepServiceAccountToken: true,
+			})
+			workflow := testworkflowsv1.TestWorkflow{Spec: testworkflowsv1.TestWorkflowSpec{
+				TestWorkflowSpecBase: testworkflowsv1.TestWorkflowSpecBase{Job: &testworkflowsv1.JobConfig{Namespace: tt.namespace}},
+			}}
+
+			cfg := w.buildInternalConfig("exec-1", "", testworkflowconfig.ExecutionConfig{Id: "exec-1"}, testworkflowconfig.ControlPlaneConfig{}, workflow, "")
+
+			assert.Equal(t, tt.wantAllowed, cfg.Worker.AllowedServiceAccounts)
+			assert.Equal(t, tt.wantProtected, cfg.Worker.ProtectedServiceAccount)
+			assert.True(t, cfg.Worker.AllowPrivilegedContainers)
+			assert.True(t, cfg.Worker.AllowHostPathVolumes)
+			assert.True(t, cfg.Worker.AllowStepServiceAccountToken)
+		})
+	}
+}
+
 func TestWorker_BuildInternalConfig_LocalApiUrl(t *testing.T) {
 	const (
 		shortUrl = "http://testkube-api-server:8088"

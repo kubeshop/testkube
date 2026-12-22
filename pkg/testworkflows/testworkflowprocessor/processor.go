@@ -651,7 +651,7 @@ func (p *processor) Bundle(ctx context.Context, workflow *testworkflowsv1.TestWo
 	podSpec.Spec.Containers = containers[len(containers)-1:]
 
 	// Security gate, see security.go
-	if err = secureBundle(options, &podSpec.Spec, actionGroups, workflow.Spec); err != nil {
+	if err = secureBundle(options, &podSpec, actionGroups, workflow.Spec); err != nil {
 		return nil, err
 	}
 

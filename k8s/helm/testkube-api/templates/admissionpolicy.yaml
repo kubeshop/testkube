@@ -1,4 +1,4 @@
-{{- if and .Values.executionAdmissionPolicy.enabled (.Capabilities.APIVersions.Has "admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy") }}
+{{- if eq (include "testkube-api.executionAdmissionPolicy.status" .) "installed" }}
 {{- /* Same service account as JOB_SERVICE_ACCOUNT_NAME in deployment.yaml */ -}}
 {{- $jobSA := .Values.jobServiceAccountName }}
 {{- if and (not $jobSA) .Values.testServiceAccount.create }}
@@ -8,9 +8,16 @@
 {{- range .Values.executionNamespaces }}
 {{- $entries = append $entries (dict "namespace" .namespace "serviceAccount" .jobServiceAccountName "allowed" (default (list) .allowedServiceAccounts)) }}
 {{- end }}
-{{- $secrets := list }}
-{{- range list .Values.cloud.existingSecret.name .Values.postgresql.secretName .Values.nats.secretName .Values.storage.secretNameAccessKeyId .Values.storage.secretNameSecretAccessKey .Values.mongodb.secretName .Values.mongodb.sslClientFileKeySecretName .Values.mongodb.sslClientFilePassKeySecretName }}
-{{- $secrets = append $secrets (default "" .) }}
+{{- /* Every value that names a Secret with credentials, see deployment.yaml, minio.yaml and _helpers.tpl. Not the custom CA: it is public. */}}
+{{- $secrets := list .Values.cloud.existingSecret.name .Values.cloud.tls.certificate.secretRef .Values.postgresql.secretName .Values.nats.secretName .Values.nats.tls.certSecret.name .Values.storage.secretNameAccessKeyId .Values.storage.secretNameSecretAccessKey .Values.storage.certSecret.name .Values.testkubeLogs.tls.certSecret.name .Values.minio.secretUserName .Values.minio.secretPasswordName }}
+{{- range $key, $value := .Values.mongodb }}
+{{- if hasSuffix "SecretName" (title $key) }}{{ $secrets = append $secrets $value }}{{ end }}
 {{- end }}
+{{- if kindIs "slice" .Values.extraEnvVars }}
+{{- range .Values.extraEnvVars }}
+{{- $secrets = append $secrets (tpl (dig "valueFrom" "secretKeyRef" "name" "" .) $) }}
+{{- end }}
+{{- end }}
+{{- $secrets = compact $secrets }}
 {{ include "testkube-api.executionAdmissionPolicy" (dict "root" . "entries" $entries "agentNamespace" .Release.Namespace "agentServiceAccount" (include "testkube-api.serviceAccountName" .) "secrets" $secrets) }}
 {{- end }}

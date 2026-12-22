@@ -30,6 +30,7 @@ const (
 type securityGate struct {
 	allowPrivilegedContainers bool
 	allowHostPathVolumes      bool
+	allowStepToken            bool
 	allowedServiceAccounts    []string
 	protectedServiceAccount   string
 	defaultServiceAccount     string
@@ -41,6 +42,7 @@ func newSecurityGate(options BundleOptions) securityGate {
 	return securityGate{
 		allowPrivilegedContainers: options.AllowLowSecurityFields || worker.AllowPrivilegedContainers,
 		allowHostPathVolumes:      options.AllowLowSecurityFields || worker.AllowHostPathVolumes,
+		allowStepToken:            worker.AllowStepServiceAccountToken,
 		allowedServiceAccounts:    worker.AllowedServiceAccounts,
 		protectedServiceAccount:   worker.ProtectedServiceAccount,
 		defaultServiceAccount:     worker.DefaultServiceAccount,
@@ -63,6 +65,30 @@ func (g securityGate) checkServiceAccount(name string) error {
 	return fmt.Errorf("pod.serviceAccountName: service account %q is not allowed in namespace %q; "+
 		"an administrator allows it in the runner settings (JOB_ALLOWED_SERVICE_ACCOUNTS or TESTKUBE_EXECUTION_ALLOWED_SERVICE_ACCOUNTS)",
 		name, g.namespace)
+}
+
+// mountsToken reports whether the pod gets the token of its service account: a step calls the Kubernetes API, the
+// workflow names a service account other than the default one, or the runner gives the token to every pod.
+func (g securityGate) mountsToken(serviceAccount string, actionGroups actiontypes.ActionGroups) bool {
+	named := serviceAccount != "" && serviceAccount != g.defaultServiceAccount
+	return g.allowStepToken || named || action.NeedsKubernetes(actionGroups)
+}
+
+// checkTokenVolumes refuses a volume that would mount a token for the Kubernetes API in a pod that gets none. A token
+// for another audience, such as a cloud provider or Vault, is fine.
+func checkTokenVolumes(volumes []corev1.Volume) error {
+	for _, v := range volumes {
+		if v.Projected == nil {
+			continue
+		}
+		for _, source := range v.Projected.Sources {
+			if source.ServiceAccountToken != nil && source.ServiceAccountToken.Audience == "" {
+				return fmt.Errorf("pod.volumes[%s]: a service account token for the Kubernetes API needs pod.serviceAccountName "+
+					"with an allowed service account, or ALLOW_STEP_SERVICE_ACCOUNT_TOKEN on the runner", v.Name)
+			}
+		}
+	}
+	return nil
 }
 
 // checkVolumes refuses hostPath volumes, unless they are allowed, and the volume names the processor keeps for itself.
@@ -102,10 +128,18 @@ const privilegedHint = "; an administrator allows it with ALLOW_PRIVILEGED_CONTA
 // (SYS_ADMIN, NET_ADMIN, SYS_PTRACE, ...), an unmasked /proc, SELinux types or users outside the baseline set,
 // Unconfined seccomp or AppArmor profiles and unsafe sysctls. Running as root or with privilege escalation stays
 // allowed, as in the baseline Pod Security Standard.
-func (g securityGate) checkPrivileged(spec *corev1.PodSpec) error {
+func (g securityGate) checkPrivileged(pod *corev1.PodTemplateSpec) error {
 	if g.allowPrivilegedContainers {
 		return nil
 	}
+	// Kubernetes copies the deprecated annotation to the AppArmor profile of the container.
+	for key, profile := range pod.Annotations {
+		if strings.HasPrefix(key, corev1.DeprecatedAppArmorBetaContainerAnnotationKeyPrefix) &&
+			profile == corev1.DeprecatedAppArmorBetaProfileNameUnconfined {
+			return fmt.Errorf("pod.annotations[%s]: %s is not allowed%s", key, profile, privilegedHint)
+		}
+	}
+	spec := &pod.Spec
 	if err := checkPodSecurityContext(spec.SecurityContext); err != nil {
 		return err
 	}
@@ -298,20 +332,28 @@ func pullSecretContainers(spec *corev1.PodSpec, actionGroups actiontypes.ActionG
 }
 
 // secureBundle applies the security gate to the pod of a bundle: it checks the service account, the volumes and the
-// privileges the workflow asks for, and gives the containers that start parallel workers and services the pull secrets.
-func secureBundle(options BundleOptions, spec *corev1.PodSpec, actionGroups actiontypes.ActionGroups, workflow testworkflowsv1.TestWorkflowSpec) error {
+// privileges the workflow asks for, leaves out the token when no step needs it, and gives the pull secrets to the
+// containers that start parallel workers and services.
+func secureBundle(options BundleOptions, pod *corev1.PodTemplateSpec, actionGroups actiontypes.ActionGroups, workflow testworkflowsv1.TestWorkflowSpec) error {
 	gate := newSecurityGate(options)
+	spec := &pod.Spec
 	if err := gate.checkServiceAccount(spec.ServiceAccountName); err != nil {
 		return err
 	}
 	if err := gate.checkVolumes(spec.Volumes); err != nil {
 		return err
 	}
-	if err := gate.checkPrivileged(spec); err != nil {
+	if err := gate.checkPrivileged(pod); err != nil {
 		return err
 	}
 	if err := checkReservedMounts(spec); err != nil {
 		return err
+	}
+	if !gate.mountsToken(spec.ServiceAccountName, actionGroups) {
+		if err := checkTokenVolumes(spec.Volumes); err != nil {
+			return err
+		}
+		spec.AutomountServiceAccountToken = common.Ptr(false)
 	}
 	mountPullSecrets(spec, pullSecretContainers(spec, actionGroups), workflowPullSecrets(spec.ImagePullSecrets, workflow))
 	return nil

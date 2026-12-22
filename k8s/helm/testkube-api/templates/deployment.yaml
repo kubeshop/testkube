@@ -285,9 +285,15 @@ spec:
             - name: ALLOW_LOW_SECURITY_FIELDS
               value: "{{ .Values.allowLowSecurityFields }}"
             - name: ALLOW_PRIVILEGED_CONTAINERS
-              value: "{{ .Values.allowPrivilegedContainers }}"
+              value: "{{ .Values.allowPrivilegedContainers | default false }}"
             - name: ALLOW_HOST_PATH_VOLUMES
-              value: "{{ .Values.allowHostPathVolumes }}"
+              value: "{{ .Values.allowHostPathVolumes | default false }}"
+            - name: ALLOW_STEP_SERVICE_ACCOUNT_TOKEN
+              value: "{{ .Values.allowStepServiceAccountToken | default false }}"
+            - name: EXECUTION_ADMISSION_POLICY
+              value: "{{ include "testkube-api.executionAdmissionPolicy.status" . }}"
+            - name: LEGACY_JOB_SECRETS_ACCESS
+              value: "{{ .Values.legacyJobSecretsAccess | default false }}"
             # The agent's own service account: "*" in an allow list never covers it
             - name: TESTKUBE_AGENT_SERVICE_ACCOUNT
               valueFrom:

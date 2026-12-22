@@ -81,9 +81,10 @@ func buildKubernetesWorkerConfig(cfg *testworkflowconfig.InternalConfig, debug b
 		LogAbortedDetails:      debug,
 		AllowLowSecurityFields: cfg.Worker.AllowLowSecurityFields,
 		// The children of a parallel step or a service go through the same security gate as their parent.
-		AllowPrivilegedContainers: cfg.Worker.AllowPrivilegedContainers,
-		AllowHostPathVolumes:      cfg.Worker.AllowHostPathVolumes,
-		SkipSecretsCleanup:        true,
+		AllowPrivilegedContainers:    cfg.Worker.AllowPrivilegedContainers,
+		AllowHostPathVolumes:         cfg.Worker.AllowHostPathVolumes,
+		AllowStepServiceAccountToken: cfg.Worker.AllowStepServiceAccountToken,
+		SkipSecretsCleanup:           true,
 		// Keep "*" from covering the agent service account in the pods of parallel workers and services as well.
 		AgentServiceAccountName: cfg.Worker.ProtectedServiceAccount,
 		AgentNamespace:          cfg.Worker.Namespace,

@@ -11,9 +11,8 @@ import (
 // InClusterTokenPath is the service account token of the agent pod.
 const InClusterTokenPath = "/var/run/secrets/kubernetes.io/serviceaccount/token"
 
-// ResolveAgentServiceAccount returns the service account of the agent, which "*" in an allow list never covers
-// : the configured name (TESTKUBE_AGENT_SERVICE_ACCOUNT, from the downward API), or else the subject of
-// the agent's own in-cluster token. The token is only decoded, not verified: it is the agent's own file.
+// ResolveAgentServiceAccount returns the service account of the agent, which "*" in an allow list never covers:
+// the configured name (TESTKUBE_AGENT_SERVICE_ACCOUNT, from the downward API), or else the subject of the agent's own in-cluster token. The token is only decoded, not verified: it is the agent's own file.
 func ResolveAgentServiceAccount(configured, namespace, tokenPath string) (string, error) {
 	if configured != "" {
 		return configured, nil

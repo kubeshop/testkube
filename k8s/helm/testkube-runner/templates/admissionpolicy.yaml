@@ -1,4 +1,4 @@
-{{- if and .Values.executionAdmissionPolicy.enabled (.Capabilities.APIVersions.Has "admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy") }}
+{{- if eq (include "testkube-runner.executionAdmissionPolicy.status" .) "installed" }}
 {{- $entries := list }}
 {{- $defaultSA := .Values.execution.default.serviceAccount.name }}
 {{- if and (not $defaultSA) .Values.execution.default.serviceAccount.autoCreate }}
@@ -19,7 +19,11 @@
 {{- end }}
 {{- $entries = append $entries (dict "namespace" $ns "serviceAccount" $sa "allowed" $allowed) }}
 {{- end }}
-{{- $agentSA := .Values.pod.serviceAccount.name | default (printf "agent-sa-%s" .Release.Name) }}
-{{- $secrets := list (printf "%s-self-registration" (include "testkube-runner.fullname" .)) (default "" .Values.runner.secretRef.name) (default "" .Values.runner.register.tokenSecret.name) }}
-{{ include "testkube-runner.executionAdmissionPolicy" (dict "root" . "entries" $entries "agentNamespace" .Release.Namespace "agentServiceAccount" $agentSA "secrets" $secrets) }}
+{{- /* Every value that names a Secret with credentials of the agent, see deployment.yaml. Not the custom CA: it is public. */}}
+{{- $secrets := list (printf "%s-self-registration" (include "testkube-runner.fullname" .)) .Values.runner.secretRef.name .Values.runner.register.tokenSecret.name .Values.cloud.tls.certificate.secretRef }}
+{{- range .Values.pod.extraEnvVars }}
+{{- $secrets = append $secrets (dig "valueFrom" "secretKeyRef" "name" "" .) }}
+{{- end }}
+{{- $secrets = compact $secrets }}
+{{ include "testkube-runner.executionAdmissionPolicy" (dict "root" . "entries" $entries "agentNamespace" .Release.Namespace "agentServiceAccount" (default "default" (include "testkube-runner.agentServiceAccountName" .)) "secrets" $secrets) }}
 {{- end }}

@@ -315,6 +315,14 @@ type Config struct {
 	AllowPrivilegedContainers bool `envconfig:"ALLOW_PRIVILEGED_CONTAINERS" default:"false"`
 	// AllowHostPathVolumes lets a workflow mount a hostPath volume.
 	AllowHostPathVolumes bool `envconfig:"ALLOW_HOST_PATH_VOLUMES" default:"false"`
+	// AllowStepServiceAccountToken mounts the service account token in every workflow pod, also when no step of the
+	// workflow needs the Kubernetes API.
+	AllowStepServiceAccountToken bool `envconfig:"ALLOW_STEP_SERVICE_ACCOUNT_TOKEN" default:"false"`
+	// ExecutionAdmissionPolicy says whether the Helm chart rendered the admission policy for the Jobs of the job service
+	// accounts: "installed", "disabled" or "missing". The agent only logs a warning when it is not there.
+	ExecutionAdmissionPolicy string `envconfig:"EXECUTION_ADMISSION_POLICY" default:""`
+	// LegacyJobSecretsAccess says whether the job service account may still read Secrets, for a warning in the log.
+	LegacyJobSecretsAccess bool `envconfig:"LEGACY_JOB_SECRETS_ACCESS" default:"false"`
 	// JobAllowedServiceAccounts lists the service accounts, besides the default one, that a workflow may set in
 	// spec.pod.serviceAccountName in the default execution namespace. "*" allows any.
 	JobAllowedServiceAccounts string `envconfig:"JOB_ALLOWED_SERVICE_ACCOUNTS" default:""`

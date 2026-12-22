@@ -117,9 +117,10 @@ type WorkerConfig struct {
 
 	// The security gate of the processor. The toolkit runs the processor again for parallel steps and
 	// services, so the gate travels with the worker config.
-	AllowPrivilegedContainers bool     `json:"ap,omitempty"`
-	AllowHostPathVolumes      bool     `json:"ah,omitempty"`
-	AllowedServiceAccounts    []string `json:"as,omitempty"`
+	AllowPrivilegedContainers    bool     `json:"ap,omitempty"`
+	AllowHostPathVolumes         bool     `json:"ah,omitempty"`
+	AllowStepServiceAccountToken bool     `json:"at,omitempty"`
+	AllowedServiceAccounts       []string `json:"as,omitempty"`
 	// ProtectedServiceAccount is the agent service account when it lives in the execution namespace: "*" does not
 	// cover it.
 	ProtectedServiceAccount string `json:"ag,omitempty"`

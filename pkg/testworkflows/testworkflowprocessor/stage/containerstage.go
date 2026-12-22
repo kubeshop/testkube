@@ -32,6 +32,7 @@ type containerStage struct {
 	container     Container
 	pure          bool
 	startsWorkers bool
+	stopsServices bool
 }
 
 type ContainerStage interface {
@@ -45,6 +46,10 @@ type ContainerStage interface {
 	// SetStartsWorkers marks a toolkit stage that starts parallel workers or services.
 	SetStartsWorkers(startsWorkers bool) ContainerStage
 	StartsWorkers() bool
+
+	// SetStopsServices marks the toolkit stage that stops services.
+	SetStopsServices(stopsServices bool) ContainerStage
+	StopsServices() bool
 }
 
 func NewContainerStage(ref string, container Container) ContainerStage {
@@ -126,5 +131,14 @@ func (s *containerStage) StartsWorkers() bool {
 
 func (s *containerStage) SetStartsWorkers(startsWorkers bool) ContainerStage {
 	s.startsWorkers = startsWorkers
+	return s
+}
+
+func (s *containerStage) StopsServices() bool {
+	return s.stopsServices
+}
+
+func (s *containerStage) SetStopsServices(stopsServices bool) ContainerStage {
+	s.stopsServices = stopsServices
 	return s
 }

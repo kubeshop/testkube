@@ -1,8 +1,13 @@
-{{- if and .Values.executionAdmissionPolicy.enabled (not (.Capabilities.APIVersions.Has "admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy")) }}
+{{- if eq (include "testkube-runner.executionAdmissionPolicy.status" .) "missing" }}
 
 WARNING: this cluster does not serve admissionregistration.k8s.io/v1 ValidatingAdmissionPolicy (Kubernetes 1.30+),
 or the chart was rendered without the cluster's API versions. The execution admission policy was not installed, so
 only the runner checks the Jobs that the job service accounts create. Upgrade the cluster, or render
 with --api-versions admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy, or set executionAdmissionPolicy.enabled=false
 to accept the risk.
+{{- end }}
+{{- if .Values.legacyJobSecretsAccess }}
+
+WARNING: legacyJobSecretsAccess is on, so the job service account can read the Secrets of the execution namespaces. It is
+only for agent, toolkit and init images older than this chart. Turn it off once the images are up to date.
 {{- end }}

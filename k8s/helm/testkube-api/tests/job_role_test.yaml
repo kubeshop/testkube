@@ -1,0 +1,55 @@
+suite: testkube-api job service account role
+templates:
+  - templates/role.yaml
+release:
+  name: testkube
+  namespace: testkube
+set:
+  executionNamespaces:
+    - namespace: src
+      jobServiceAccountName: job
+      generateTestJobRBAC: true
+tests:
+  - it: tests-job-role-testkube cannot create pods nor touch Secrets
+    documentSelector:
+      path: metadata.name
+      value: tests-job-role-testkube
+    asserts:
+      - notExists:
+          path: rules[?(@.resources[0] == "secrets")]
+      - notMatchRegex:
+          path: rules[?(@.resources[0] == "pods")].verbs[*]
+          pattern: ^create$
+
+  - it: tests-job-role-testkube gets back only the Secrets rights an older toolkit needs
+    set:
+      legacyJobSecretsAccess: true
+    documentSelector:
+      path: metadata.name
+      value: tests-job-role-testkube
+    asserts:
+      - equal:
+          path: rules[?(@.resources[0] == "secrets")].verbs
+          value: [get, deletecollection]
+
+  - it: tests-job-role-src cannot create pods nor touch Secrets
+    documentSelector:
+      path: metadata.name
+      value: tests-job-role-src
+    asserts:
+      - notExists:
+          path: rules[?(@.resources[0] == "secrets")]
+      - notMatchRegex:
+          path: rules[?(@.resources[0] == "pods")].verbs[*]
+          pattern: ^create$
+
+  - it: tests-job-role-src gets back only the Secrets rights an older toolkit needs
+    set:
+      legacyJobSecretsAccess: true
+    documentSelector:
+      path: metadata.name
+      value: tests-job-role-src
+    asserts:
+      - equal:
+          path: rules[?(@.resources[0] == "secrets")].verbs
+          value: [get, deletecollection]

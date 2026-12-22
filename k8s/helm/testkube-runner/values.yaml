@@ -319,12 +319,19 @@ allowPrivilegedContainers: false
 ## allow hostPath volumes in test workflow pods
 allowHostPathVolumes: false
 
+## Mount the service account token in every workflow pod. By default only a pod with a parallel step or services gets it,
+## or one whose workflow names an allowed service account.
+allowStepServiceAccountToken: false
+
 ## ValidatingAdmissionPolicy (Kubernetes 1.30+) for the Jobs that the job service accounts create, such as the pods of
 ## parallel steps and services. It applies the same rules as the runner (allowed service accounts, privileged containers,
 ## hostPath, host namespaces) and refuses the Secrets with the credentials of this release. It needs permission to create
 ## cluster-scoped resources; set it to false when the installer cannot.
 executionAdmissionPolicy:
   enabled: true
+  ## More Secrets of the release namespace that those Jobs may not use. The Secrets that the values of this chart name
+  ## are always refused.
+  protectedSecrets: []
 
 ## Temporary: give the job service account back the rights on Secrets that images from before the narrowed role need (get
 ## and deletecollection). Without them, their toolkit fails every workflow with services. Turn it on when the images are

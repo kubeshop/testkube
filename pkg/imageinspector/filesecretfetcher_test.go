@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 )
 
 type nextFetcher struct{ asked []string }
@@ -45,4 +46,17 @@ func TestFileSecretFetcher(t *testing.T) {
 		assert.ErrorContains(t, err, "forbidden")
 	}
 	assert.Equal(t, []string{"from-expression", "../registry", ""}, next.asked)
+}
+
+type forbiddenFetcher struct{}
+
+func (forbiddenFetcher) Get(_ context.Context, name string) (*corev1.Secret, error) {
+	return nil, apierrors.NewForbidden(corev1.Resource("secrets"), name, errors.New("no access"))
+}
+
+// A pull secret name that is known only when the step runs has no file, so the error says how to provide it.
+func TestFileSecretFetcher_ForbiddenSaysWhatToDo(t *testing.T) {
+	_, err := NewFileSecretFetcher(t.TempDir(), forbiddenFetcher{}).Get(context.Background(), "from-expression")
+	require.ErrorContains(t, err, "spec.pod.imagePullSecrets")
+	assert.True(t, apierrors.IsForbidden(err))
 }

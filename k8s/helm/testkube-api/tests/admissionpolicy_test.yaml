@@ -19,11 +19,52 @@ tests:
     asserts:
       - matchRegex:
           path: spec.matchConditions[0].expression
-          pattern: 'request.userInfo.username in \["system:serviceaccount:testkube:testkube-testkube-api-tests-job","system:serviceaccount:testkube:kube-tests","system:serviceaccount:other:other-job","system:serviceaccount:other:irsa"\]'
+          pattern: 'request.userInfo.username in \["system:serviceaccount:testkube:testkube-testkube-api-tests-job","system:serviceaccount:other:other-job"\].*\["system:serviceaccount:testkube:kube-tests","system:serviceaccount:other:irsa"\]'
         documentIndex: 0
       - equal:
           path: spec.variables[1].expression
           value: '{"other":["other-job","irsa"],"testkube":["testkube-testkube-api-tests-job","kube-tests"]}'
+        documentIndex: 0
+
+  - it: covers the default service account when the chart creates none
+    set:
+      testServiceAccount.create: false
+    asserts:
+      - matchRegex:
+          path: spec.matchConditions[0].expression
+          pattern: '^request.userInfo.username in \["system:serviceaccount:testkube:default"\]'
+        documentIndex: 0
+
+  - it: refuses every Secret that the values name and the extra ones
+    set:
+      cloud.existingSecret.name: s1
+      cloud.tls.certificate.secretRef: s2
+      postgresql.secretName: s3
+      nats.secretName: s4
+      nats.tls.certSecret.name: s5
+      storage.secretNameAccessKeyId: s6
+      storage.secretNameSecretAccessKey: s7
+      storage.certSecret.name: s8
+      testkubeLogs.tls.certSecret.name: s9
+      minio.secretUserName: s10
+      minio.secretPasswordName: s11
+      mongodb:
+        secretName: s12
+        sslCertSecretSecretName: s13
+        sslClientFileKeySecretName: s14
+      extraEnvVars:
+        - name: FROM_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: "{{ .Release.Name }}-extra"
+              key: key
+      executionAdmissionPolicy.protectedSecrets: [hand-made]
+    asserts:
+      - contains:
+          path: spec.variables
+          content:
+            name: secrets
+            expression: '["s1","s2","s3","s4","s5","s6","s7","s8","s9","s10","s11","s12","s13","s14","testkube-extra","hand-made"]'
         documentIndex: 0
 
   - it: can be turned off

@@ -23,9 +23,11 @@ type ActionExecute struct {
 	Toolkit  bool   `json:"t,omitempty"`
 	Pure     bool   `json:"p,omitempty"`
 	// StartsWorkers marks a toolkit step that starts parallel workers or services. ReadsPullSecrets marks such a step
-	// in a workflow with pull secrets. Only the processor uses them, so the pod never sees them.
+	// in a workflow with pull secrets. NeedsKubernetes marks a step that calls the Kubernetes API: it starts workers or
+	// services, or stops services. Only the processor uses them, so the pod never sees them.
 	StartsWorkers    bool `json:"-"`
 	ReadsPullSecrets bool `json:"-"`
+	NeedsKubernetes  bool `json:"-"`
 }
 
 type ActionPause struct {

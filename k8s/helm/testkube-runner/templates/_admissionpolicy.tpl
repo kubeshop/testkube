@@ -1,32 +1,59 @@
 {{- /*
+Whether the execution admission policy is installed: "installed", "disabled" by the values, or "missing" because the
+cluster (or helm template without --api-versions) does not serve the API. The agent gets it as EXECUTION_ADMISSION_POLICY.
+Values reused from an older release (helm upgrade --reuse-values) have no executionAdmissionPolicy, which means enabled.
+*/ -}}
+{{- define "testkube-runner.executionAdmissionPolicy.status" -}}
+{{- if eq (toString (get (default dict .Values.executionAdmissionPolicy) "enabled")) "false" -}}
+disabled
+{{- else if .Capabilities.APIVersions.Has "admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy" -}}
+installed
+{{- else -}}
+missing
+{{- end -}}
+{{- end -}}
+
+{{- /*
+CEL condition: the Secret name in the expression . is one that a Job may not use.
+*/ -}}
+{{- define "testkube-runner.executionAdmissionPolicy.protected" -}}
+({{ . }}.startsWith("sh.helm.release.v1.") || (request.namespace == variables.agentNamespace && {{ . }} in variables.secrets))
+{{- end -}}
+
+{{- /*
 ValidatingAdmissionPolicy for the Jobs that the job service accounts create.
-Every workflow pod holds the token of its service account, which may create Jobs for parallel steps and services. RBAC
-cannot restrict the pod template of a Job, so this policy applies the runner gate at admission: the service account
-allow list, privileged containers and the other baseline Pod Security fields, hostPath and the host namespaces. It also
-keeps the Secrets with the credentials of this release out of those Jobs.
-It cannot tell whether another Secret is used on purpose, so a Job may still mount any other Secret of its namespace.
-.entries: list of dicts {namespace, serviceAccount (the job SA, may be empty), allowed (list)}.
+The job service account may create Jobs for parallel steps and services. RBAC cannot restrict the pod template of a Job,
+so this policy applies the runner gate at admission: the service account allow list, privileged containers and the other
+baseline Pod Security fields, hostPath and the host namespaces. It also keeps the Secrets of this release and of Helm
+out of those Jobs. It cannot tell whether another Secret is used on purpose, so it does not restrict the others.
+The Jobs of an account that only an allow list names are checked in the execution namespaces; RBAC governs the rest.
+.entries: list of dicts {namespace, serviceAccount (the job SA, empty means "default"), allowed (list)}.
 .agentNamespace, .agentServiceAccount: the agent, which "*" never covers.
-.secrets: names of the Secrets of this release, in .agentNamespace.
+.secrets: names of the Secrets that the values of this release name, in .agentNamespace.
+executionAdmissionPolicy.protectedSecrets adds names.
 */ -}}
 {{- define "testkube-runner.executionAdmissionPolicy" -}}
 {{- $root := .root -}}
 {{- $agent := printf "system:serviceaccount:%s:%s" .agentNamespace .agentServiceAccount -}}
-{{- $name := printf "testkube-exec-%s-%s" $root.Release.Name $root.Release.Namespace -}}
-{{- if gt (len $name) 63 }}{{ $name = printf "%s-%s" ($name | trunc 54 | trimSuffix "-") ($name | sha256sum | trunc 8) }}{{ end -}}
+{{- /* The hash keeps apart releases whose name and namespace join to the same text */ -}}
+{{- $hash := printf "%s/%s" $root.Release.Namespace $root.Release.Name | sha256sum | trunc 8 -}}
+{{- $name := printf "%s-%s" (printf "testkube-exec-%s-%s" $root.Release.Name $root.Release.Namespace | trunc 54 | trimSuffix "-") $hash -}}
 {{- $usernames := list -}}
+{{- $allowedUsernames := list -}}
 {{- $wildcardNamespaces := list -}}
 {{- $allowed := dict -}}
-{{- $secrets := without (uniq (default (list) .secrets)) "" -}}
+{{- $secrets := without (uniq (concat (default (list) .secrets) (default (list) (get (default dict $root.Values.executionAdmissionPolicy) "protectedSecrets")))) "" -}}
 {{- range .entries -}}
 {{- $ns := .namespace -}}
 {{- $list := default (list) .allowed -}}
-{{- if .serviceAccount }}{{ $usernames = append $usernames (printf "system:serviceaccount:%s:%s" $ns .serviceAccount) }}{{ end -}}
-{{- range $list }}{{ if ne . "*" }}{{ $usernames = append $usernames (printf "system:serviceaccount:%s:%s" $ns .) }}{{ end }}{{ end -}}
+{{- $jobSA := default "default" .serviceAccount -}}
+{{- $usernames = append $usernames (printf "system:serviceaccount:%s:%s" $ns $jobSA) -}}
+{{- range $list }}{{ if ne . "*" }}{{ $allowedUsernames = append $allowedUsernames (printf "system:serviceaccount:%s:%s" $ns .) }}{{ end }}{{ end -}}
 {{- if has "*" $list }}{{ $wildcardNamespaces = append $wildcardNamespaces $ns }}{{ end -}}
-{{- $_ := set $allowed $ns (concat (list (default "default" .serviceAccount)) $list | uniq) -}}
+{{- $_ := set $allowed $ns (concat (default (list) (get $allowed $ns)) (list $jobSA) $list | uniq) -}}
 {{- end -}}
 {{- $usernames = without (uniq $usernames) $agent -}}
+{{- $allowedUsernames = without (uniq $allowedUsernames) $agent -}}
 {{- $low := $root.Values.allowLowSecurityFields -}}
 {{- $privileged := or $low $root.Values.allowPrivilegedContainers -}}
 {{- $baseline := list "AUDIT_WRITE" "CHOWN" "DAC_OVERRIDE" "FOWNER" "FSETID" "KILL" "MKNOD" "NET_BIND_SERVICE" "SETFCAP" "SETGID" "SETPCAP" "SETUID" "SYS_CHROOT" -}}
@@ -54,8 +81,9 @@ spec:
   - name: created-by-execution-service-account
     expression: >-
       request.userInfo.username in {{ toJson $usernames }} ||
-      ({{ toJson $wildcardNamespaces }}.exists(n, request.userInfo.username.startsWith("system:serviceaccount:" + n + ":")) &&
-      request.userInfo.username != {{ toJson $agent }})
+      (request.namespace in {{ keys $allowed | sortAlpha | toJson }} && request.userInfo.username != {{ toJson $agent }} &&
+      (request.userInfo.username in {{ toJson $allowedUsernames }} ||
+      {{ toJson (uniq $wildcardNamespaces) }}.exists(n, request.userInfo.username.startsWith("system:serviceaccount:" + n + ":"))))
   variables:
   - name: pod
     expression: 'object.spec.template.spec'
@@ -63,26 +91,32 @@ spec:
     expression: '{{ toJson $allowed }}'
   - name: serviceAccount
     expression: 'has(variables.pod.serviceAccountName) && variables.pod.serviceAccountName != "" ? variables.pod.serviceAccountName : "default"'
+  - name: agentNamespace
+    expression: '{{ toJson .agentNamespace }}'
+  - name: secrets
+    expression: '{{ toJson $secrets }}'
   - name: containers
     expression: 'variables.pod.containers + (has(variables.pod.initContainers) ? variables.pod.initContainers : [])'
   validations:
+  - expression: 'request.namespace in variables.allowed'
+    message: "Testkube: a job service account may create Jobs only in the execution namespaces of the runner"
   - expression: >-
-      request.namespace in variables.allowed &&
-      (variables.serviceAccount in variables.allowed[request.namespace] ||
+      !(request.namespace in variables.allowed) ||
+      variables.serviceAccount in variables.allowed[request.namespace] ||
       ("*" in variables.allowed[request.namespace] &&
-      !(request.namespace == {{ toJson .agentNamespace }} && variables.serviceAccount == {{ toJson .agentServiceAccount }})))
+      !(request.namespace == variables.agentNamespace && variables.serviceAccount == {{ toJson .agentServiceAccount }}))
     message: "Testkube: the service account of this Job is not in the allowed service accounts of the runner"
-  {{- if $secrets }}
   - expression: >-
-      request.namespace != {{ toJson .agentNamespace }} || (
       variables.containers.all(c,
-      (!has(c.env) || c.env.all(e, !has(e.valueFrom) || !has(e.valueFrom.secretKeyRef) || !(e.valueFrom.secretKeyRef.name in {{ toJson $secrets }}))) &&
-      (!has(c.envFrom) || c.envFrom.all(f, !has(f.secretRef) || !(f.secretRef.name in {{ toJson $secrets }})))) &&
+      (!has(c.env) || c.env.all(e, !has(e.valueFrom) || !has(e.valueFrom.secretKeyRef) || !{{ include "testkube-runner.executionAdmissionPolicy.protected" "e.valueFrom.secretKeyRef.name" }})) &&
+      (!has(c.envFrom) || c.envFrom.all(f, !has(f.secretRef) || !{{ include "testkube-runner.executionAdmissionPolicy.protected" "f.secretRef.name" }}))) &&
+      (!has(variables.pod.imagePullSecrets) || variables.pod.imagePullSecrets.all(s, !has(s.name) || !{{ include "testkube-runner.executionAdmissionPolicy.protected" "s.name" }})) &&
       (!has(variables.pod.volumes) || variables.pod.volumes.all(v,
-      (!has(v.secret) || !(v.secret.secretName in {{ toJson $secrets }})) &&
-      (!has(v.projected) || !has(v.projected.sources) || v.projected.sources.all(s, !has(s.secret) || !(s.secret.name in {{ toJson $secrets }}))))))
-    message: "Testkube: a Job of a job service account may not use the Secrets of the Testkube release"
-  {{- end }}
+      (!has(v.secret) || !{{ include "testkube-runner.executionAdmissionPolicy.protected" "v.secret.secretName" }}) &&
+      (!has(v.projected) || !has(v.projected.sources) || v.projected.sources.all(s, !has(s.secret) || !{{ include "testkube-runner.executionAdmissionPolicy.protected" "s.secret.name" }}))))
+    message: "Testkube: a Job of a job service account may not use the Secrets of the Testkube release or of Helm"
+  - expression: '!has(variables.pod.ephemeralContainers) || size(variables.pod.ephemeralContainers) == 0'
+    message: "Testkube: a Job may not have ephemeral containers"
   {{- if not $privileged }}
   - expression: >-
       variables.containers.all(c, !has(c.securityContext) || (
@@ -104,6 +138,12 @@ spec:
       (!has(variables.pod.securityContext.appArmorProfile) || variables.pod.securityContext.appArmorProfile.type != "Unconfined") &&
       (!has(variables.pod.securityContext.sysctls) || variables.pod.securityContext.sysctls.all(s, s.name in {{ toJson $sysctls }})))
     message: "Testkube: SELinux overrides, Unconfined profiles and unsafe sysctls are not allowed (allowPrivilegedContainers)"
+  - expression: >-
+      variables.containers.all(c, !has(c.ports) || c.ports.all(p, !has(p.hostPort) || p.hostPort == 0)) &&
+      (!has(object.spec.template.metadata) || !has(object.spec.template.metadata.annotations) ||
+      object.spec.template.metadata.annotations.all(k, !k.startsWith("container.apparmor.security.beta.kubernetes.io/") ||
+      object.spec.template.metadata.annotations[k] != "unconfined"))
+    message: "Testkube: host ports and unconfined AppArmor annotations are not allowed (allowPrivilegedContainers)"
   {{- end }}
   {{- if not (or $low $root.Values.allowHostPathVolumes) }}
   - expression: '!has(variables.pod.volumes) || variables.pod.volumes.all(v, !has(v.hostPath))'

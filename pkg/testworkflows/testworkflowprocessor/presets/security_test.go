@@ -2,6 +2,7 @@ package presets
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -13,6 +14,7 @@ import (
 	testworkflowsv1 "github.com/kubeshop/testkube/api/testworkflows/v1"
 	"github.com/kubeshop/testkube/pkg/testworkflows/testworkflowconfig"
 	"github.com/kubeshop/testkube/pkg/testworkflows/testworkflowprocessor"
+	"github.com/kubeshop/testkube/pkg/testworkflows/testworkflowresolver"
 )
 
 func workflowFromYAML(t *testing.T, spec string) *testworkflowsv1.TestWorkflow {
@@ -281,7 +283,6 @@ func TestPullSecrets_NoneKeepsTheContainers(t *testing.T) {
 		shared = shared || (r.user && r.startsWorkers)
 	}
 	assert.True(t, shared)
-	assert.Nil(t, bundle.Job.Spec.Template.Spec.AutomountServiceAccountToken)
 }
 
 func TestPullSecrets_ReservedVolumeName(t *testing.T) {
@@ -291,5 +292,126 @@ func TestPullSecrets_ReservedVolumeName(t *testing.T) {
 	} {
 		_, err := bundleFor(t, "\nspec:\n  "+spec+"\n  steps:\n  - shell: echo hello\n", testworkflowprocessor.BundleOptions{Config: configWith(nil)})
 		require.ErrorContains(t, err, "reserved for Testkube", spec)
+	}
+}
+
+// The pod gets the service account token only when a step of the resolved workflow calls the Kubernetes API, the
+// workflow names an allowed service account, or the runner gives it to every pod.
+func TestServiceAccountToken_OnlyWhenNeeded(t *testing.T) {
+	named := func(w *testworkflowconfig.WorkerConfig) { w.AllowedServiceAccounts = []string{"kube-tests"} }
+	tests := map[string]struct {
+		spec      string
+		worker    func(*testworkflowconfig.WorkerConfig)
+		templates map[string]string
+		want      bool
+	}{
+		"shell":     {spec: "steps: [{shell: echo user}]"},
+		"artifacts": {spec: "steps: [{shell: echo user, artifacts: {paths: ['**']}}]"},
+		"content":   {spec: "content: {git: {uri: 'https://example.test/r'}}\n  steps: [{shell: echo user}]"},
+		"execute":   {spec: "steps: [{execute: {workflows: [{name: other}]}}]"},
+		"parallel":  {spec: "steps: [{parallel: {count: 2, shell: echo child}}]", want: true},
+		"nested parallel": {
+			spec: "steps: [{steps: [{shell: echo user}, {parallel: {count: 2, shell: echo child}}]}]", want: true},
+		"services":              {spec: "services: {db: {image: 'postgres:16'}}\n  steps: [{shell: echo user}]", want: true},
+		"services of a step":    {spec: "steps: [{services: {db: {image: 'postgres:16'}}, shell: echo user}]", want: true},
+		"parallel that is off":  {spec: "steps: [{condition: never, parallel: {count: 2, shell: echo child}}, {shell: echo user}]"},
+		"default named":         {spec: "pod: {serviceAccountName: exec-sa}\n  steps: [{shell: echo user}]"},
+		"allowed account named": {spec: "pod: {serviceAccountName: kube-tests}\n  steps: [{shell: echo user}]", worker: named, want: true},
+		"runner opt-out": {
+			spec: "steps: [{shell: echo user}]", want: true,
+			worker: func(w *testworkflowconfig.WorkerConfig) { w.AllowStepServiceAccountToken = true }},
+		"template adds parallel": {
+			spec: "use: [{name: workers}]\n  steps: [{shell: echo user}]", want: true,
+			templates: map[string]string{"workers": "after: [{parallel: {count: 2, shell: echo child}}]"}},
+		"template names an allowed account": {
+			spec: "use: [{name: kube}]\n  steps: [{shell: echo user}]", worker: named, want: true,
+			templates: map[string]string{"kube": "pod: {serviceAccountName: kube-tests}"}},
+		"template adds a plain step": {
+			spec: "use: [{name: plain}]\n  steps: [{shell: echo user}]", templates: map[string]string{"plain": "after: [{shell: echo user}]"}},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			wf := workflowFromYAML(t, "\nspec:\n  "+tt.spec+"\n")
+			templates := make(map[string]*testworkflowsv1.TestWorkflowTemplate, len(tt.templates))
+			for n, spec := range tt.templates {
+				tpl := &testworkflowsv1.TestWorkflowTemplate{}
+				require.NoError(t, yaml.Unmarshal([]byte("spec:\n  "+spec), tpl))
+				tpl.Name = n
+				templates[n] = tpl
+			}
+			require.NoError(t, testworkflowresolver.ApplyTemplates(wf, templates, nil))
+			cfg := configWith(func(w *testworkflowconfig.WorkerConfig) {
+				w.DefaultServiceAccount = "exec-sa"
+				if tt.worker != nil {
+					tt.worker(w)
+				}
+			})
+			bundle, err := proc.Bundle(context.Background(), wf, testworkflowprocessor.BundleOptions{Config: cfg, ScheduledAt: dummyTime})
+			require.NoError(t, err)
+			automount := bundle.Job.Spec.Template.Spec.AutomountServiceAccountToken
+			if tt.want {
+				assert.Nil(t, automount, "the pod keeps the token")
+			} else {
+				require.NotNil(t, automount)
+				assert.False(t, *automount)
+			}
+		})
+	}
+}
+
+// A workflow cannot mount the Kubernetes API token back into a pod that gets none, but tokens for other audiences work.
+func TestServiceAccountToken_ProjectedVolume(t *testing.T) {
+	const spec = `
+spec:
+  pod:
+    serviceAccountName: %s
+    volumes:
+    - name: token
+      projected:
+        sources:
+        - serviceAccountToken: {path: token, audience: "%s"}
+  steps: [{shell: echo user}]
+`
+	tests := map[string]struct {
+		account, audience string
+		wantErr           bool
+	}{
+		"API token without opt-in": {account: "job-sa", wantErr: true},
+		"other audience":           {account: "job-sa", audience: "vault"},
+		"allowed account":          {account: "kube-tests"},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			_, err := proc.Bundle(context.Background(), workflowFromYAML(t, fmt.Sprintf(spec, tt.account, tt.audience)), testworkflowprocessor.BundleOptions{
+				Config:      configWith(func(w *testworkflowconfig.WorkerConfig) { w.AllowedServiceAccounts = []string{"kube-tests"} }),
+				ScheduledAt: dummyTime,
+			})
+			if tt.wantErr {
+				require.ErrorContains(t, err, "pod.volumes[token]")
+			} else {
+				require.NoError(t, err)
+			}
+		})
+	}
+}
+
+func TestSecurityGate_AppArmorAnnotation(t *testing.T) {
+	const spec = `
+spec:
+  pod:
+    annotations:
+      container.apparmor.security.beta.kubernetes.io/1: unconfined
+  steps: [{shell: echo user}]
+`
+	for _, allowed := range []bool{false, true} {
+		_, err := proc.Bundle(context.Background(), workflowFromYAML(t, spec), testworkflowprocessor.BundleOptions{
+			Config:      configWith(func(w *testworkflowconfig.WorkerConfig) { w.AllowPrivilegedContainers = allowed }),
+			ScheduledAt: dummyTime,
+		})
+		if allowed {
+			require.NoError(t, err)
+		} else {
+			require.ErrorContains(t, err, "ALLOW_PRIVILEGED_CONTAINERS")
+		}
 	}
 }

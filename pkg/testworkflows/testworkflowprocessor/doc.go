@@ -34,7 +34,15 @@
 //     only in the containers that start parallel workers or services. `action.Group` keeps such a step out of the
 //     containers of all other steps. A workflow without pull secrets keeps its containers as they were.
 //
-// Every container of the pod still holds the service account token, user steps too. With it a step can do what the role
-// of that account allows, such as creating a Job. The ValidatingAdmissionPolicy of the Helm charts applies the gate to
-// those Jobs too (Kubernetes 1.30+), but a Job may still mount a Secret of the namespace that is not the release's own.
+// The pod gets the token of its service account only when it needs one (`mountsToken`). That is one decision for the
+// whole pod, made on the resolved actions, so steps from templates count and steps that never run do not:
+//
+//   - a step calls the Kubernetes API: `parallel`, `services`, and the step that stops the services. `execute`,
+//     `artifacts` and the content steps do not;
+//   - the workflow names an allowed service account other than the default one;
+//   - `AllowStepServiceAccountToken` gives the token to every pod.
+//
+// The pods of parallel workers and services follow the same rule for their own spec. Every container of a pod with the
+// token can use it, user steps too, within the role of the service account. The ValidatingAdmissionPolicy of the Helm
+// charts (Kubernetes 1.30+) applies the gate to the Jobs created with it.
 package testworkflowprocessor
