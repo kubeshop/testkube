@@ -116,8 +116,8 @@ func TestAgentStep_Run(t *testing.T) {
 		gets  []agentReply
 		// stop cancels the context of the step when the script of the control plane ends.
 		stop bool
-		// noStepID runs the step with no results directory.
-		noStepID bool
+		// noResultsDir runs the step with no results directory.
+		noResultsDir bool
 		// outputs are the outputs that the step declares.
 		outputs map[string]testworkflowsv1.ParameterSchema
 		// toolOutputs is whether the control plane gives the AI Agent a tool for the outputs.
@@ -306,10 +306,10 @@ func TestAgentStep_Run(t *testing.T) {
 			wantLog:    []string{"\x05;pass\n", "Tool call: \x05tool \x05args\n"},
 			wantAnswer: "ok\n\x05\x05;output",
 		},
-		"starts no turn for a step with no ID": {
-			start:    agentReply{turn: &cloud.AgentTurn{Id: "turn-1", State: completed, SessionId: "session-1", Answer: "pass"}},
-			noStepID: true,
-			wantErr:  "the step has no results directory for the answer",
+		"starts no turn without a results directory": {
+			start:        agentReply{turn: &cloud.AgentTurn{Id: "turn-1", State: completed, SessionId: "session-1", Answer: "pass"}},
+			noResultsDir: true,
+			wantErr:      "the step has no results directory for the answer",
 		},
 		"fails when the start call fails": {
 			start:   agentReply{err: status.Error(codes.NotFound, "AI Agent not found")},
@@ -394,7 +394,7 @@ func TestAgentStep_Run(t *testing.T) {
 			// A timeout kills the step with no warning, so the defaults must exist before the turn.
 			var outputsAtStart map[string]string
 			client.onStart = func() { outputsAtStart = readDir(t, step.outputsDir) }
-			if tt.noStepID {
+			if tt.noResultsDir {
 				step.resultsDir = ""
 			}
 			resultsDir := filepath.Join(dir, "steps", "results")
@@ -434,7 +434,7 @@ func TestAgentStep_Run(t *testing.T) {
 				require.NoError(t, err)
 			}
 
-			if tt.noStepID || tt.connectErr != nil || tt.capabilitiesErr != nil || tt.published != nil || refused {
+			if tt.noResultsDir || tt.connectErr != nil || tt.capabilitiesErr != nil || tt.published != nil || refused {
 				assert.Empty(t, client.started)
 			} else {
 				require.Len(t, client.started, 1)
