@@ -176,12 +176,12 @@ func (p *processor) Bundle(ctx context.Context, workflow *testworkflowsv1.TestWo
 	}
 
 	mapEnv := make(map[string]corev1.EnvVarSource)
+	resourceMachine := testworkflowconfig.CreateResourceMachine(&options.Config.Resource)
 	machines = append(machines,
 		createSecretMachine(mapEnv),
 		testworkflowconfig.CreateWorkerMachine(&options.Config.Worker),
-		testworkflowconfig.CreateResourceMachine(&options.Config.Resource),
+		resourceMachine,
 		testworkflowconfig.CreateCloudMachine(&options.Config.ControlPlane, orgSlug, envSlug),
-		testworkflowconfig.CreatePvcMachine(common.MapMap(layer.Pvcs(), func(v corev1.PersistentVolumeClaim) string { return v.Name })),
 	)
 
 	// Fetch resource root and resource ID
@@ -191,6 +191,19 @@ func (p *processor) Bundle(ctx context.Context, workflow *testworkflowsv1.TestWo
 	if options.Config.Resource.RootId == "" {
 		return nil, errors.New("could not resolve resource.root")
 	}
+
+	// A machine returns its value as a literal string, so the {{resource.root}} template
+	// inside a PVC name would survive Simplify escaped and never resolve.
+	// Evaluating it here gives {{ pvcs.<name>.name }} the final name.
+	pvcNames := make(map[string]string)
+	for name, pvc := range layer.Pvcs() {
+		resolved, err := expressions.EvalTemplate(pvc.Name, resourceMachine)
+		if err != nil {
+			return nil, errors.Wrapf(err, "resolving name of pvc %q", name)
+		}
+		pvcNames[name] = resolved
+	}
+	machines = append(machines, testworkflowconfig.CreatePvcMachine(pvcNames))
 
 	err = expressions.Simplify(&workflow, machines...)
 	if err != nil {
