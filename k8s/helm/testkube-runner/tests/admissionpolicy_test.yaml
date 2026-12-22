@@ -111,13 +111,30 @@ tests:
             secretKeyRef:
               name: extra-env
               key: key
+      pod.additionalVolumes:
+        - name: volume
+          secret:
+            secretName: agent-volume
+        - name: projected
+          projected:
+            sources:
+              - configMap:
+                  name: some-config
+              - secret:
+                  name: agent-projected
+        - name: plain
+          emptyDir: {}
+      global.volumes.additionalVolumes:
+        - name: shared
+          secret:
+            secretName: shared-with-workflows
       executionAdmissionPolicy.protectedSecrets: [hand-made, agent-credentials]
     asserts:
       - contains:
           path: spec.variables
           content:
             name: secrets
-            expression: '["tk-testkube-runner-self-registration","agent-credentials","register-token","agent-cert","extra-env","hand-made"]'
+            expression: '["tk-testkube-runner-self-registration","tk-testkube-runner-agent-credentials","agent-credentials","register-token","agent-cert","extra-env","agent-volume","agent-projected","hand-made"]'
         documentIndex: 0
       - matchRegex:
           path: spec.validations[2].expression

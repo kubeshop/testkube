@@ -312,3 +312,59 @@ The service account of the agent. Empty means that the pod names none and runs a
 agent-sa-{{ .Release.Name }}
 {{- end -}}
 {{- end }}
+
+{{/*
+Name of the Secret that holds the credentials given as plain values
+*/}}
+{{- define "testkube-runner.credentials.name" -}}
+{{- printf "%s-agent-credentials" (include "testkube-runner.fullname" .) -}}
+{{- end -}}
+
+{{/*
+Whether the credential . goes into that Secret. An empty value has nothing to keep, and Kubernetes expands $(VAR)
+only in a plain value, so both stay in the environment.
+*/}}
+{{- define "testkube-runner.credentials.keep" -}}
+{{- if and . (not (contains "$(" (toString .))) -}}true{{- end -}}
+{{- end -}}
+
+{{/*
+The credentials given as plain values, as JSON: environment variable name to value
+*/}}
+{{- define "testkube-runner.credentials" -}}
+{{- $all := dict -}}
+{{- $register := or .Values.runner.register.token .Values.runner.register.tokenSecret.name -}}
+{{- if not (or $register .Values.runner.secretRef.name) }}{{ $_ := set $all "TESTKUBE_PRO_API_KEY" .Values.runner.secret }}{{ end -}}
+{{- $_ := set $all "TESTKUBE_PRO_AGENT_REGISTRATION_TOKEN" .Values.runner.register.token -}}
+{{- $kept := dict -}}
+{{- range $name, $value := $all -}}
+{{- if include "testkube-runner.credentials.keep" $value }}{{ $_ := set $kept $name (toString $value) }}{{ end -}}
+{{- end -}}
+{{- toJson $kept -}}
+{{- end -}}
+
+{{/*
+Environment variable with a credential given as a plain value (.root, .name, .value)
+*/}}
+{{- define "testkube-runner.credentials.env" -}}
+- name: {{ .name }}
+  {{- if include "testkube-runner.credentials.keep" .value }}
+  valueFrom:
+    secretKeyRef:
+      name: {{ include "testkube-runner.credentials.name" .root }}
+      key: {{ .name }}
+  {{- else }}
+  value: {{ default "" .value | toString | quote }}
+  {{- end }}
+{{- end -}}
+
+{{/*
+Pod annotation that restarts the pod when a credential changes. It is a slow hash, since pods are easier to read
+than Secrets.
+*/}}
+{{- define "testkube-runner.credentials.checksum" -}}
+{{- $credentials := include "testkube-runner.credentials" . -}}
+{{- if ne $credentials "{}" -}}
+checksum/credentials: {{ derivePassword 1 "maximum" $credentials .Release.Name .Release.Namespace | sha256sum }}
+{{- end -}}
+{{- end -}}

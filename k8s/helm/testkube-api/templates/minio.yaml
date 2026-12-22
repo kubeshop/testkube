@@ -60,6 +60,10 @@ spec:
       {{- end }}
       # This label is used as a selector in Service definition
         app: testkube-minio-{{ .Release.Namespace }}
+      {{- with include "testkube-api.credentials.checksum" . }}
+      annotations:
+        {{- . | nindent 8 }}
+      {{- end }}
     spec:
       {{- include "global.images.renderPullSecrets" (dict "global" .Values.global "secretPath" .Values.minio.image.pullSecrets) | nindent 6 }}
         {{- if .Values.minio.priorityClassName }}
@@ -100,24 +104,24 @@ spec:
               value: "public"
             {{- end }}
             # MinIO access key and secret key
+            {{- if .Values.minio.secretUserName }}
             - name: MINIO_ROOT_USER
-              {{- if .Values.minio.secretUserName }}
               valueFrom:
                 secretKeyRef:
                   name: {{ .Values.minio.secretUserName }}
                   key: {{ .Values.minio.secretUserKey }}
-              {{- else }}
-              value: {{ .Values.minio.minioRootUser }}
-              {{- end }}
+            {{- else }}
+            {{- include "testkube-api.credentials.env" (dict "root" . "name" "MINIO_ROOT_USER" "value" .Values.minio.minioRootUser) | nindent 12 }}
+            {{- end }}
+            {{- if .Values.minio.secretPasswordName }}
             - name: MINIO_ROOT_PASSWORD
-              {{- if .Values.minio.secretPasswordName }}
               valueFrom:
                 secretKeyRef:
                   name: {{ .Values.minio.secretPasswordName }}
                   key: {{ .Values.minio.secretPasswordKey }}
-              {{- else }}
-              value: {{ .Values.minio.minioRootPassword }}
-              {{- end }}
+            {{- else }}
+            {{- include "testkube-api.credentials.env" (dict "root" . "name" "MINIO_ROOT_PASSWORD" "value" .Values.minio.minioRootPassword) | nindent 12 }}
+            {{- end }}
             - name: CONSOLE_PORT
               value: "9090"
             - name: CONSOLE_TLS_PORT

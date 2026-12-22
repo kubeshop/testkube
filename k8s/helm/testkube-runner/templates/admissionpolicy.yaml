@@ -20,9 +20,14 @@
 {{- $entries = append $entries (dict "namespace" $ns "serviceAccount" $sa "allowed" $allowed) }}
 {{- end }}
 {{- /* Every value that names a Secret with credentials of the agent, see deployment.yaml. Not the custom CA: it is public. */}}
-{{- $secrets := list (printf "%s-self-registration" (include "testkube-runner.fullname" .)) .Values.runner.secretRef.name .Values.runner.register.tokenSecret.name .Values.cloud.tls.certificate.secretRef }}
+{{- $secrets := list (printf "%s-self-registration" (include "testkube-runner.fullname" .)) (include "testkube-runner.credentials.name" .) .Values.runner.secretRef.name .Values.runner.register.tokenSecret.name .Values.cloud.tls.certificate.secretRef }}
 {{- range .Values.pod.extraEnvVars }}
 {{- $secrets = append $secrets (dig "valueFrom" "secretKeyRef" "name" "" .) }}
+{{- end }}
+{{- /* Not global.volumes: those are shared with the workflow pods */}}
+{{- range .Values.pod.additionalVolumes }}
+{{- $secrets = append $secrets (dig "secret" "secretName" "" .) }}
+{{- range (dig "projected" "sources" list .) }}{{ $secrets = append $secrets (dig "secret" "name" "" .) }}{{ end }}
 {{- end }}
 {{- $secrets = compact $secrets }}
 {{ include "testkube-runner.executionAdmissionPolicy" (dict "root" . "entries" $entries "agentNamespace" .Release.Namespace "agentServiceAccount" (default "default" (include "testkube-runner.agentServiceAccountName" .)) "secrets" $secrets) }}

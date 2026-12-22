@@ -13,7 +13,8 @@
 // (common.HelmUpgradeOrInstallTestkubeOnPremDemoRunner, then demoRunnerHelmOptions). No secret is
 // baked into the binary or the chart. The runner identity (demoRunnerID, OrgID, EnvID) must stay
 // in sync with the runner declared under bootstrapConfig in values.demo.v2.yaml, in
-// testkube-cloud-charts.
+// testkube-cloud-charts. A rerun reads the key back from the demo runner: from the environment of its
+// deployment or, with charts that keep credentials in a Secret, from the Secret that it names.
 //
 // # Install lifecycle events
 //

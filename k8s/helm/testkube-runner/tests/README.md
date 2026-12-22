@@ -9,7 +9,7 @@ helm plugin install https://github.com/helm-unittest/helm-unittest.git  # once
 helm unittest k8s/helm/testkube-runner
 ```
 
-Expected: `Test Suites: 9 passed, 9 total` / `Tests: 113 passed`.
+Expected: `Test Suites: 10 passed, 10 total` / `Tests: 117 passed`.
 
 ## Suites
 
@@ -23,6 +23,7 @@ Expected: `Test Suites: 9 passed, 9 total` / `Tests: 113 passed`.
 | `rolebinding_test.yaml` | `rolebinding.yaml` | 14 | RoleBinding subjects + roleRef wiring (`agent-sa` → exec-agent-role for jobs, `exec-sa` → exec-role), namespace propagation, watchers ClusterRoleBinding, watchers RoleBinding per `gitops.namespaces` |
 | `deployment_test.yaml` | `deployment.yaml` | 26 | port 8088, ServiceAccount, runner credentials (inline & via secretRef), TLS, listener/gitops toggles, registration token, image references, `GITOPS_NAMESPACES` and `GITOPS_EXECUTE_IN_SOURCE_NAMESPACE` |
 | `admissionpolicy_test.yaml` | `admissionpolicy.yaml` | 9 | the policy and its binding, which service accounts and Secrets it covers, merged allow lists, the values that relax it, `--reuse-values` |
+| `credentials_test.yaml` | `credentials.yaml` | 4 | the Secret for the runner key and the registration token given as plain values |
 | `crds_test.yaml` | `crds.yaml` | 1 | CRDs are rendered when `gitops.enabled && gitops.installCRD` |
 
 CI does not run these yet — they are local-dev guardrails. Wiring into a workflow is a separate follow-up.

@@ -434,7 +434,7 @@ allowStepServiceAccountToken: false
 executionAdmissionPolicy:
   enabled: true
   # -- More Secrets of the release namespace that those Jobs may not use. The Secrets that the values of this chart name
-  # are always refused.
+  # are always refused, except those in global.volumes, which the workflow pods share.
   protectedSecrets: []
 
 # -- Temporary: give the job service account back the rights on Secrets that images from before the narrowed role need (get

@@ -9,13 +9,18 @@
 {{- $entries = append $entries (dict "namespace" .namespace "serviceAccount" .jobServiceAccountName "allowed" (default (list) .allowedServiceAccounts)) }}
 {{- end }}
 {{- /* Every value that names a Secret with credentials, see deployment.yaml, minio.yaml and _helpers.tpl. Not the custom CA: it is public. */}}
-{{- $secrets := list .Values.cloud.existingSecret.name .Values.cloud.tls.certificate.secretRef .Values.postgresql.secretName .Values.nats.secretName .Values.nats.tls.certSecret.name .Values.storage.secretNameAccessKeyId .Values.storage.secretNameSecretAccessKey .Values.storage.certSecret.name .Values.testkubeLogs.tls.certSecret.name .Values.minio.secretUserName .Values.minio.secretPasswordName }}
+{{- $secrets := list (include "testkube-api.credentials.name" .) .Values.mongodb.sslCertSecret .Values.cloud.existingSecret.name .Values.cloud.tls.certificate.secretRef .Values.postgresql.secretName .Values.nats.secretName .Values.nats.tls.certSecret.name .Values.storage.secretNameAccessKeyId .Values.storage.secretNameSecretAccessKey .Values.storage.certSecret.name .Values.testkubeLogs.tls.certSecret.name .Values.minio.secretUserName .Values.minio.secretPasswordName }}
 {{- range $key, $value := .Values.mongodb }}
 {{- if hasSuffix "SecretName" (title $key) }}{{ $secrets = append $secrets $value }}{{ end }}
 {{- end }}
-{{- if kindIs "slice" .Values.extraEnvVars }}
-{{- range .Values.extraEnvVars }}
+{{- /* Not global.volumes: those are shared with the workflow pods */}}
+{{- range $list := list .Values.extraEnvVars .Values.additionalVolumes .Values.minio.extraEnvVars .Values.minio.extraVolumes }}
+{{- if kindIs "slice" $list }}
+{{- range $list }}
 {{- $secrets = append $secrets (tpl (dig "valueFrom" "secretKeyRef" "name" "" .) $) }}
+{{- $secrets = append $secrets (tpl (dig "secret" "secretName" "" .) $) }}
+{{- range (dig "projected" "sources" list .) }}{{ $secrets = append $secrets (tpl (dig "secret" "name" "" .) $) }}{{ end }}
+{{- end }}
 {{- end }}
 {{- end }}
 {{- $secrets = compact $secrets }}

@@ -260,12 +260,44 @@ func readDemoRunnerSecretKey(namespace string) (string, *CLIError) {
 	if cliErr != nil {
 		return "", cliErr
 	}
-	jsonpath := fmt.Sprintf(`jsonpath={.spec.template.spec.containers[*].env[?(@.name=="%s")].value}`, demoRunnerAPIKeyEnvVar)
-	out, cliErr := runKubectlCommand(kubectlPath, []string{"get", "deployment", demoRunnerDeploymentName, "--namespace", namespace, "-o", jsonpath})
+	return demoRunnerSecretKey(func(args ...string) (string, *CLIError) {
+		return runKubectlCommand(kubectlPath, append(args, "--namespace", namespace))
+	})
+}
+
+// demoRunnerSecretKey reads the runner key from the deployment or, with a chart that keeps it in a Secret, from there.
+func demoRunnerSecretKey(kubectl func(args ...string) (string, *CLIError)) (string, *CLIError) {
+	env := fmt.Sprintf(`{.spec.template.spec.containers[*].env[?(@.name=="%s")]`, demoRunnerAPIKeyEnvVar)
+	out, cliErr := kubectl("get", "deployment", demoRunnerDeploymentName, "-o", "jsonpath="+env+".value}")
 	if cliErr != nil {
 		return "", cliErr
 	}
-	return strings.TrimSpace(out), nil
+	if key := strings.TrimSpace(out); key != "" {
+		return key, nil
+	}
+
+	out, cliErr = kubectl("get", "deployment", demoRunnerDeploymentName, "-o", "jsonpath="+env+".valueFrom.secretKeyRef.name}")
+	if cliErr != nil {
+		return "", cliErr
+	}
+	secretName := strings.TrimSpace(out)
+	if secretName == "" {
+		return "", nil
+	}
+	out, cliErr = kubectl("get", "secret", secretName, "-o", fmt.Sprintf("jsonpath={.data.%s}", demoRunnerAPIKeyEnvVar))
+	if cliErr != nil {
+		return "", cliErr
+	}
+	key, err := base64.StdEncoding.DecodeString(strings.TrimSpace(out))
+	if err != nil {
+		return "", NewCLIError(
+			TKErrInvalidInstallConfig,
+			"Reading the key of the existing Testkube demo runner",
+			fmt.Sprintf("Check the Secret %q in the namespace of the demo.", secretName),
+			err,
+		)
+	}
+	return strings.TrimSpace(string(key)), nil
 }
 
 func HelmUpgradeOrInstallTestkubeOnPremDemoRunner(options HelmOptions, runnerSecretKey string) *CLIError {

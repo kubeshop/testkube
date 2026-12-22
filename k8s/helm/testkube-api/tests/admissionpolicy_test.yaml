@@ -49,6 +49,7 @@ tests:
       minio.secretUserName: s10
       minio.secretPasswordName: s11
       mongodb:
+        sslCertSecret: s0
         secretName: s12
         sslCertSecretSecretName: s13
         sslClientFileKeySecretName: s14
@@ -58,13 +59,36 @@ tests:
             secretKeyRef:
               name: "{{ .Release.Name }}-extra"
               key: key
+      additionalVolumes:
+        - name: volume
+          secret:
+            secretName: agent-volume
+        - name: projected
+          projected:
+            sources:
+              - secret:
+                  name: agent-projected
+      global.volumes.additionalVolumes:
+        - name: shared
+          secret:
+            secretName: shared-with-workflows
+      minio.extraEnvVars:
+        - name: FROM_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: minio-extra
+              key: key
+      minio.extraVolumes:
+        - name: certs
+          secret:
+            secretName: minio-certs
       executionAdmissionPolicy.protectedSecrets: [hand-made]
     asserts:
       - contains:
           path: spec.variables
           content:
             name: secrets
-            expression: '["s1","s2","s3","s4","s5","s6","s7","s8","s9","s10","s11","s12","s13","s14","testkube-extra","hand-made"]'
+            expression: '["testkube-testkube-api-agent-credentials","s0","s1","s2","s3","s4","s5","s6","s7","s8","s9","s10","s11","s12","s13","s14","testkube-extra","agent-volume","agent-projected","minio-extra","minio-certs","hand-made"]'
         documentIndex: 0
 
   - it: can be turned off

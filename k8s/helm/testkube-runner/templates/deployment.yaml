@@ -45,6 +45,9 @@ spec:
         {{- if .Values.global.annotations }}
         {{- include "global.tplvalues.render" ( dict "value" .Values.global.annotations "context" $ ) | nindent 8 }}
         {{- end }}
+        {{- with include "testkube-runner.credentials.checksum" . }}
+        {{- . | nindent 8 }}
+        {{- end }}
         {{- if .Values.pod.annotations }}
         {{- include "global.tplvalues.render" ( dict "value" .Values.pod.annotations "context" $ ) | nindent 8 }}
         {{- end }}
@@ -212,8 +215,7 @@ spec:
             {{- if not ( or .Values.runner.register.token .Values.runner.register.tokenSecret.name ) }}
             - name: "TESTKUBE_PRO_AGENT_ID"
               value: "{{ .Values.runner.id }}"
-            - name: "TESTKUBE_PRO_API_KEY"
-              value: "{{ .Values.runner.secret }}"
+            {{- include "testkube-runner.credentials.env" (dict "root" . "name" "TESTKUBE_PRO_API_KEY" "value" .Values.runner.secret) | nindent 12 }}
             {{- end }}
             - name: "TESTKUBE_PRO_ORG_ID"
               value: "{{ .Values.runner.orgId }}"
@@ -446,15 +448,15 @@ spec:
 
             # Self registration
           {{- if or .Values.runner.register.token .Values.runner.register.tokenSecret.name }}
+            {{- if .Values.runner.register.token }}
+            {{- include "testkube-runner.credentials.env" (dict "root" . "name" "TESTKUBE_PRO_AGENT_REGISTRATION_TOKEN" "value" .Values.runner.register.token) | nindent 12 }}
+            {{- else }}
             - name: TESTKUBE_PRO_AGENT_REGISTRATION_TOKEN
-              {{- if .Values.runner.register.token }}
-              value: "{{ .Values.runner.register.token }}"
-              {{- else if .Values.runner.register.tokenSecret.name }}
               valueFrom:
                 secretKeyRef:
                   name: {{ .Values.runner.register.tokenSecret.name }}
                   key: {{ .Values.runner.register.tokenSecret.key | default "token" }}
-              {{- end }}
+            {{- end }}
             - name: RUNNER_NAME
               value: "{{ include "testkube-runner.runnerName" . }}"
             - name: ENABLE_SECRETS_ENDPOINT
