@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
 	"strconv"
@@ -535,6 +536,23 @@ type ExecutionWaiter interface {
 	WaitForExecutions(ctx context.Context, executionIds []string) (string, error)
 }
 
+const (
+	defaultWaitMinutes = 30
+	maxWaitMinutes     = 60
+)
+
+// waitTimeout reads timeoutMinutes, which clients send as a string or as a JSON number.
+func waitTimeout(value any) (timeout time.Duration, valid bool) {
+	if value == nil || value == "" {
+		return defaultWaitMinutes * time.Minute, true
+	}
+	minutes, err := strconv.Atoi(fmt.Sprint(value))
+	if err != nil || minutes < 1 || minutes > maxWaitMinutes {
+		return 0, false
+	}
+	return time.Duration(minutes) * time.Minute, true
+}
+
 func WaitForExecutions(client ExecutionWaiter) (tool mcp.Tool, handler server.ToolHandlerFunc) {
 	tool = mcp.NewTool("wait_for_executions",
 		readOnlyTool(),
@@ -555,22 +573,21 @@ func WaitForExecutions(client ExecutionWaiter) (tool mcp.Tool, handler server.To
 			executionIds[i] = strings.TrimSpace(id)
 		}
 
-		timeoutMinutes := 30 // default
-		if timeoutStr := request.GetString("timeoutMinutes", ""); timeoutStr != "" {
-			if timeout, err := strconv.Atoi(timeoutStr); err == nil && timeout > 0 {
-				timeoutMinutes = timeout
-			}
+		timeoutMinutes := request.GetArguments()["timeoutMinutes"]
+		timeout, valid := waitTimeout(timeoutMinutes)
+		if !valid {
+			return mcp.NewToolResultError(fmt.Sprintf(
+				`timeoutMinutes "%v" isn't valid. Use a whole number from 1 to %d, or leave it out to wait up to %d minutes.`,
+				timeoutMinutes, maxWaitMinutes, defaultWaitMinutes)), nil
 		}
-
-		// Create a context with timeout
-		if timeoutMinutes > 0 {
-			var cancel context.CancelFunc
-			ctx, cancel = context.WithTimeout(ctx, time.Duration(timeoutMinutes)*time.Minute)
-			defer cancel()
-		}
+		ctx, cancel := context.WithTimeout(ctx, timeout)
+		defer cancel()
 
 		result, err := client.WaitForExecutions(ctx, executionIds)
 		if err != nil {
+			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				return mcp.NewToolResultError("The executions didn't all finish in time. They keep running. Call wait_for_executions again with the same executionIds to keep waiting."), nil
+			}
 			return mcp.NewToolResultError(fmt.Sprintf("Failed to wait for executions: %v", err)), nil
 		}
 
