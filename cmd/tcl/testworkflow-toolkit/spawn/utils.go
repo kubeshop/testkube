@@ -84,6 +84,7 @@ func buildKubernetesWorkerConfig(cfg *testworkflowconfig.InternalConfig, debug b
 		AllowPrivilegedContainers:    cfg.Worker.AllowPrivilegedContainers,
 		AllowHostPathVolumes:         cfg.Worker.AllowHostPathVolumes,
 		AllowStepServiceAccountToken: cfg.Worker.AllowStepServiceAccountToken,
+		APIServerAudiences:           cfg.Worker.APIServerAudiences,
 		SkipSecretsCleanup:           true,
 		// Keep "*" from covering the agent service account in the pods of parallel workers and services as well.
 		AgentServiceAccountName: cfg.Worker.ProtectedServiceAccount,

@@ -500,6 +500,24 @@ Define containerSecurityContext for MinIo
 {{- end }}
 
 {{/*
+The default service account of the workflow pods. Same as JOB_SERVICE_ACCOUNT_NAME in deployment.yaml, empty means "default".
+*/}}
+{{- define "testkube-api.jobServiceAccountName" -}}
+{{- if .Values.jobServiceAccountName -}}
+{{ .Values.jobServiceAccountName }}
+{{- else if .Values.testServiceAccount.create -}}
+{{ include "testkube-api.testServiceAccountName" . }}
+{{- end -}}
+{{- end }}
+
+{{/*
+The default namespace of the workflow pods
+*/}}
+{{- define "testkube-api.jobNamespace" -}}
+{{- .Release.Namespace -}}
+{{- end }}
+
+{{/*
 Name of the Secret that holds the credentials given as plain values
 */}}
 {{- define "testkube-api.credentials.name" -}}
@@ -512,6 +530,13 @@ only in a plain value, so both stay in the environment.
 */}}
 {{- define "testkube-api.credentials.keep" -}}
 {{- if and . (not (contains "$(" (toString .))) -}}true{{- end -}}
+{{- end -}}
+
+{{/*
+Kubernetes reduces $$ to $ in a plain value of the environment, but not in a Secret, so do it here
+*/}}
+{{- define "testkube-api.credentials.unescape" -}}
+{{- replace "$$" "$" (toString .) -}}
 {{- end -}}
 
 {{/*
@@ -535,20 +560,21 @@ The credentials given as plain values, as JSON: environment variable name to val
 {{- end -}}
 {{- $kept := dict -}}
 {{- range $name, $value := $all -}}
-{{- if include "testkube-api.credentials.keep" $value }}{{ $_ := set $kept $name (toString $value) }}{{ end -}}
+{{- if include "testkube-api.credentials.keep" $value }}{{ $_ := set $kept $name (include "testkube-api.credentials.unescape" $value) }}{{ end -}}
 {{- end -}}
 {{- toJson $kept -}}
 {{- end -}}
 
 {{/*
-Environment variable with a credential given as a plain value (.root, .name, .value)
+Environment variable with a credential given as a plain value (.root, .name, .value). .secret replaces the name of the
+Secret, for another chart that keeps such a credential.
 */}}
 {{- define "testkube-api.credentials.env" -}}
 - name: {{ .name }}
   {{- if include "testkube-api.credentials.keep" .value }}
   valueFrom:
     secretKeyRef:
-      name: {{ include "testkube-api.credentials.name" .root }}
+      name: {{ if .secret }}{{ .secret }}{{ else }}{{ include "testkube-api.credentials.name" .root }}{{ end }}
       key: {{ .name }}
   {{- else }}
   value: {{ default "" .value | toString | quote }}
@@ -557,11 +583,17 @@ Environment variable with a credential given as a plain value (.root, .name, .va
 
 {{/*
 Pod annotation that restarts the pod when a credential changes. It is a slow hash, since pods are easier to read
-than Secrets.
+than Secrets. It covers the values as Helm sees them: with a tool that fills in placeholders after rendering, a changed
+credential does not restart the pod. .minio picks the credentials of the MinIO pod, otherwise it takes those of the agent.
 */}}
 {{- define "testkube-api.credentials.checksum" -}}
-{{- $credentials := include "testkube-api.credentials" . -}}
-{{- if ne $credentials "{}" -}}
-checksum/credentials: {{ derivePassword 1 "maximum" $credentials .Release.Name .Release.Namespace | sha256sum }}
+{{- $names := list "MINIO_ROOT_USER" "MINIO_ROOT_PASSWORD" -}}
+{{- $used := dict -}}
+{{- $minio := .minio -}}
+{{- range $name, $value := include "testkube-api.credentials" .root | fromJson -}}
+{{- if eq (has $name $names) $minio }}{{ $_ := set $used $name $value }}{{ end -}}
+{{- end -}}
+{{- if $used -}}
+checksum/credentials: {{ derivePassword 1 "maximum" (toJson $used) .root.Release.Name .root.Release.Namespace | sha256sum }}
 {{- end -}}
 {{- end -}}

@@ -1240,10 +1240,11 @@ testkube-api:
   executionAdmissionPolicy:
     enabled: true
     # -- More Secrets of the release namespace that those Jobs may not use. The Secrets that the values of this chart name
-    # are always refused. The default lists the Secrets of the bundled databases, so keep them when you add yours.
-    protectedSecrets:
-      - testkube-postgresql
-      - testkube-mongodb
+    # and those of the bundled databases are always refused.
+    protectedSecrets: []
+    # -- Secrets that those Jobs may use although the values of this chart name them, such as a CA bundle that workflows
+    # mount too.
+    sharedSecrets: []
 
   # -- Temporary: give the job service account back the rights on Secrets that images from before the narrowed role need (get
   # and deletecollection). Without them, their toolkit fails every workflow with services. Turn it on when the images are

@@ -43,6 +43,8 @@ type Config struct {
 	AllowHostPathVolumes      bool
 	// AllowStepServiceAccountToken mounts the service account token in every pod, also when no step needs it.
 	AllowStepServiceAccountToken bool
+	// APIServerAudiences are the token audiences that the Kubernetes API server accepts. Empty means unknown.
+	APIServerAudiences []string
 	// AgentServiceAccountName is the service account of the agent, in AgentNamespace. "*" does not cover it.
 	AgentServiceAccountName string
 	// SkipSecretsCleanup leaves the Secrets alone when an execution is cleaned up. The toolkit sets it, because the

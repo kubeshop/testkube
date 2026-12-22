@@ -9,7 +9,7 @@ helm plugin install https://github.com/helm-unittest/helm-unittest.git  # once
 helm unittest k8s/helm/testkube-runner
 ```
 
-Expected: `Test Suites: 10 passed, 10 total` / `Tests: 117 passed`.
+Expected: `Test Suites: 11 passed, 11 total` / `Tests: 125 passed`.
 
 ## Suites
 
@@ -19,11 +19,12 @@ Expected: `Test Suites: 10 passed, 10 total` / `Tests: 117 passed`.
 | `servicemonitor_test.yaml` | `servicemonitor.yaml` | 13 | gating by `prometheus.enabled`, targetPort sync with Service, interval/monitoringLabels/matchLabels/sampleLimit |
 | `serviceaccount_test.yaml` | `serviceaccount.yaml` | 8 | auto-create branches (`pod.serviceAccount.autoCreate`, `execution.default.serviceAccount.autoCreate`), name/namespace overrides, annotations |
 | `poddisruptionbudget_test.yaml` | `poddisruptionbudget.yaml` | 7 | local vs `global.podDisruptionBudget` fallback, `minAvailable`/`maxUnavailable`, selector, K8s ≥1.21 apiVersion |
-| `role_test.yaml` | `role.yaml` | 24 | the 4 base Roles + watchers ClusterRole/Role per `watchAllNamespaces`; gating via `listener.enabled` / `gitops.enabled`, watchers Role per `gitops.namespaces` and ClusterRole per `gitops.watchAllNamespaces` |
+| `role_test.yaml` | `role.yaml` | 25 | the 4 base Roles + watchers ClusterRole/Role per `watchAllNamespaces`; gating via `listener.enabled` / `gitops.enabled`, watchers Role per `gitops.namespaces` and ClusterRole per `gitops.watchAllNamespaces` |
 | `rolebinding_test.yaml` | `rolebinding.yaml` | 14 | RoleBinding subjects + roleRef wiring (`agent-sa` → exec-agent-role for jobs, `exec-sa` → exec-role), namespace propagation, watchers ClusterRoleBinding, watchers RoleBinding per `gitops.namespaces` |
 | `deployment_test.yaml` | `deployment.yaml` | 26 | port 8088, ServiceAccount, runner credentials (inline & via secretRef), TLS, listener/gitops toggles, registration token, image references, `GITOPS_NAMESPACES` and `GITOPS_EXECUTE_IN_SOURCE_NAMESPACE` |
-| `admissionpolicy_test.yaml` | `admissionpolicy.yaml` | 9 | the policy and its binding, which service accounts and Secrets it covers, merged allow lists, the values that relax it, `--reuse-values` |
-| `credentials_test.yaml` | `credentials.yaml` | 4 | the Secret for the runner key and the registration token given as plain values |
+| `admissionpolicy_test.yaml` | `admissionpolicy.yaml` | 11 | the policy and its binding, which service accounts and Secrets it covers, merged allow lists, the values that relax it, `--reuse-values` |
+| `credentials_test.yaml` | `credentials.yaml` | 5 | the Secret for the runner key and the registration token given as plain values |
+| `admissionpolicy_status_test.yaml` | `admissionpolicy.yaml`, `deployment.yaml` | 4 | what the agent is told about the policy: installed, missing, turned off, or one service account for the agent and the workflow pods |
 | `crds_test.yaml` | `crds.yaml` | 1 | CRDs are rendered when `gitops.enabled && gitops.installCRD` |
 
 CI does not run these yet — they are local-dev guardrails. Wiring into a workflow is a separate follow-up.

@@ -6,8 +6,19 @@ only the runner checks the Jobs that the job service accounts create. Upgrade th
 with --api-versions admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy, or set executionAdmissionPolicy.enabled=false
 to accept the risk.
 {{- end }}
+{{- if eq (include "testkube-runner.executionAdmissionPolicy.status" .) "shared-account" }}
+
+WARNING: the agent and the workflow pods share one service account. The execution admission policy cannot tell them apart, so
+it does not check the Jobs of parallel steps and services, and the workflow pods have the rights of the agent. Give the
+workflow pods their own service account (execution.default.serviceAccount).
+{{- end }}
 {{- if .Values.legacyJobSecretsAccess }}
 
 WARNING: legacyJobSecretsAccess is on, so the job service account can read the Secrets of the execution namespaces. It is
 only for agent, toolkit and init images older than this chart. Turn it off once the images are up to date.
+{{- end }}
+{{- if not .Values.pod.serviceAccount.autoCreate }}
+
+NOTE: the chart does not create the service account of the agent (pod.serviceAccount.autoCreate is off). Bind yours to the Role
+exec-agent-role-{{ .Release.Name }}: exec-role-{{ .Release.Name }} is only for the workflow pods and has fewer rights.
 {{- end }}

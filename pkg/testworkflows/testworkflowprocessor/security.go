@@ -23,6 +23,9 @@ const (
 
 	// anyServiceAccount in the allow list lets a workflow use any service account of the namespace but the agent's.
 	anyServiceAccount = "*"
+
+	// kubernetesDefaultServiceAccount is what Kubernetes uses for a pod that names no service account.
+	kubernetesDefaultServiceAccount = "default"
 )
 
 // securityGate holds what a workflow may ask for in its pod and containers. The settings come from the worker
@@ -31,6 +34,7 @@ type securityGate struct {
 	allowPrivilegedContainers bool
 	allowHostPathVolumes      bool
 	allowStepToken            bool
+	apiServerAudiences        []string
 	allowedServiceAccounts    []string
 	protectedServiceAccount   string
 	defaultServiceAccount     string
@@ -39,13 +43,18 @@ type securityGate struct {
 
 func newSecurityGate(options BundleOptions) securityGate {
 	worker := options.Config.Worker
+	defaultServiceAccount := worker.DefaultServiceAccount
+	if defaultServiceAccount == "" {
+		defaultServiceAccount = kubernetesDefaultServiceAccount
+	}
 	return securityGate{
 		allowPrivilegedContainers: options.AllowLowSecurityFields || worker.AllowPrivilegedContainers,
 		allowHostPathVolumes:      options.AllowLowSecurityFields || worker.AllowHostPathVolumes,
 		allowStepToken:            worker.AllowStepServiceAccountToken,
+		apiServerAudiences:        worker.APIServerAudiences,
 		allowedServiceAccounts:    worker.AllowedServiceAccounts,
 		protectedServiceAccount:   worker.ProtectedServiceAccount,
-		defaultServiceAccount:     worker.DefaultServiceAccount,
+		defaultServiceAccount:     defaultServiceAccount,
 		namespace:                 worker.Namespace,
 	}
 }
@@ -74,15 +83,24 @@ func (g securityGate) mountsToken(serviceAccount string, actionGroups actiontype
 	return g.allowStepToken || named || action.NeedsKubernetes(actionGroups)
 }
 
-// checkTokenVolumes refuses a volume that would mount a token for the Kubernetes API in a pod that gets none. A token
-// for another audience, such as a cloud provider or Vault, is fine.
-func checkTokenVolumes(volumes []corev1.Volume) error {
+// checkTokenVolumes refuses a volume that would mount a token for the Kubernetes API in a pod that gets none: one without
+// an audience, or for an audience of the API server. A token for another audience, such as a cloud provider or Vault, is
+// fine, unless the audiences of the API server are unknown.
+func (g securityGate) checkTokenVolumes(volumes []corev1.Volume) error {
 	for _, v := range volumes {
 		if v.Projected == nil {
 			continue
 		}
 		for _, source := range v.Projected.Sources {
-			if source.ServiceAccountToken != nil && source.ServiceAccountToken.Audience == "" {
+			if source.ServiceAccountToken == nil {
+				continue
+			}
+			audience := source.ServiceAccountToken.Audience
+			if audience != "" && len(g.apiServerAudiences) == 0 {
+				return fmt.Errorf("pod.volumes[%s]: the runner does not know the audiences of the Kubernetes API server, so a service account "+
+					"token for %q needs pod.serviceAccountName with an allowed service account, or ALLOW_STEP_SERVICE_ACCOUNT_TOKEN on the runner", v.Name, audience)
+			}
+			if audience == "" || slices.Contains(g.apiServerAudiences, audience) {
 				return fmt.Errorf("pod.volumes[%s]: a service account token for the Kubernetes API needs pod.serviceAccountName "+
 					"with an allowed service account, or ALLOW_STEP_SERVICE_ACCOUNT_TOKEN on the runner", v.Name)
 			}
@@ -350,7 +368,7 @@ func secureBundle(options BundleOptions, pod *corev1.PodTemplateSpec, actionGrou
 		return err
 	}
 	if !gate.mountsToken(spec.ServiceAccountName, actionGroups) {
-		if err := checkTokenVolumes(spec.Volumes); err != nil {
+		if err := gate.checkTokenVolumes(spec.Volumes); err != nil {
 			return err
 		}
 		spec.AutomountServiceAccountToken = common.Ptr(false)

@@ -36,6 +36,7 @@ func TestBuildKubernetesWorkerConfig(t *testing.T) {
 			AllowPrivilegedContainers:    true,
 			AllowHostPathVolumes:         true,
 			AllowStepServiceAccountToken: true,
+			APIServerAudiences:           []string{"https://kubernetes.default.svc"},
 		},
 	}
 
@@ -47,6 +48,7 @@ func TestBuildKubernetesWorkerConfig(t *testing.T) {
 	assert.True(t, workerCfg.AllowPrivilegedContainers)
 	assert.True(t, workerCfg.AllowHostPathVolumes)
 	assert.True(t, workerCfg.AllowStepServiceAccountToken)
+	assert.Equal(t, []string{"https://kubernetes.default.svc"}, workerCfg.APIServerAudiences)
 	assert.True(t, workerCfg.SkipSecretsCleanup)
 
 	assert.Equal(t, "cluster-id", workerCfg.Cluster.Id)

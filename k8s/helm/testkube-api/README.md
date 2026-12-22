@@ -26,6 +26,7 @@ A Helm chart for Testkube api
 | allowStepServiceAccountToken | bool | `false` | Mount the service account token in every workflow pod, also when no step needs it. |
 | executionAdmissionPolicy.enabled | bool | `true` | ValidatingAdmissionPolicy (Kubernetes 1.30+) for the Jobs that the job service accounts create. Set false when the installer cannot create cluster-scoped resources. |
 | executionAdmissionPolicy.protectedSecrets | list | `[]` | More Secrets of the release namespace that those Jobs may not use. |
+| executionAdmissionPolicy.sharedSecrets | list | `[]` | Secrets that those Jobs may use although the values of this chart name them, such as a CA bundle that workflows mount too. |
 | legacyJobSecretsAccess | bool | `false` | Temporary: give the job service account back the rights on Secrets that images older than the chart need. |
 | analyticsEnabled | bool | `true` |  |
 | autoscaling.annotations | object | `{}` |  |

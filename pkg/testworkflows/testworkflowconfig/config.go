@@ -121,6 +121,8 @@ type WorkerConfig struct {
 	AllowHostPathVolumes         bool     `json:"ah,omitempty"`
 	AllowStepServiceAccountToken bool     `json:"at,omitempty"`
 	AllowedServiceAccounts       []string `json:"as,omitempty"`
+	// APIServerAudiences are the token audiences that the Kubernetes API server accepts. Empty means unknown.
+	APIServerAudiences []string `json:"au,omitempty"`
 	// ProtectedServiceAccount is the agent service account when it lives in the execution namespace: "*" does not
 	// cover it.
 	ProtectedServiceAccount string `json:"ag,omitempty"`

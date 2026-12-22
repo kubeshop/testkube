@@ -314,6 +314,24 @@ agent-sa-{{ .Release.Name }}
 {{- end }}
 
 {{/*
+The default service account of the workflow pods. Same as JOB_SERVICE_ACCOUNT_NAME in deployment.yaml, empty means "default".
+*/}}
+{{- define "testkube-runner.jobServiceAccountName" -}}
+{{- if .Values.execution.default.serviceAccount.name -}}
+{{ .Values.execution.default.serviceAccount.name }}
+{{- else if .Values.execution.default.serviceAccount.autoCreate -}}
+exec-sa-{{ .Release.Name }}
+{{- end -}}
+{{- end }}
+
+{{/*
+The default namespace of the workflow pods
+*/}}
+{{- define "testkube-runner.jobNamespace" -}}
+{{- default .Release.Namespace .Values.execution.default.namespace -}}
+{{- end }}
+
+{{/*
 Name of the Secret that holds the credentials given as plain values
 */}}
 {{- define "testkube-runner.credentials.name" -}}
@@ -329,6 +347,13 @@ only in a plain value, so both stay in the environment.
 {{- end -}}
 
 {{/*
+Kubernetes reduces $$ to $ in a plain value of the environment, but not in a Secret, so do it here
+*/}}
+{{- define "testkube-runner.credentials.unescape" -}}
+{{- replace "$$" "$" (toString .) -}}
+{{- end -}}
+
+{{/*
 The credentials given as plain values, as JSON: environment variable name to value
 */}}
 {{- define "testkube-runner.credentials" -}}
@@ -338,7 +363,7 @@ The credentials given as plain values, as JSON: environment variable name to val
 {{- $_ := set $all "TESTKUBE_PRO_AGENT_REGISTRATION_TOKEN" .Values.runner.register.token -}}
 {{- $kept := dict -}}
 {{- range $name, $value := $all -}}
-{{- if include "testkube-runner.credentials.keep" $value }}{{ $_ := set $kept $name (toString $value) }}{{ end -}}
+{{- if include "testkube-runner.credentials.keep" $value }}{{ $_ := set $kept $name (include "testkube-runner.credentials.unescape" $value) }}{{ end -}}
 {{- end -}}
 {{- toJson $kept -}}
 {{- end -}}
@@ -360,7 +385,8 @@ Environment variable with a credential given as a plain value (.root, .name, .va
 
 {{/*
 Pod annotation that restarts the pod when a credential changes. It is a slow hash, since pods are easier to read
-than Secrets.
+than Secrets. It covers the values as Helm sees them: with a tool that fills in placeholders after rendering, a changed
+credential does not restart the pod.
 */}}
 {{- define "testkube-runner.credentials.checksum" -}}
 {{- $credentials := include "testkube-runner.credentials" . -}}

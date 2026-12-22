@@ -91,6 +91,7 @@ func NewWorker(clientSet kubernetes.Interface, processor testworkflowprocessor.P
 			AllowPrivilegedContainers:         config.AllowPrivilegedContainers,
 			AllowHostPathVolumes:              config.AllowHostPathVolumes,
 			AllowStepServiceAccountToken:      config.AllowStepServiceAccountToken,
+			APIServerAudiences:                config.APIServerAudiences,
 			AllowedServiceAccounts:            config.Cluster.Namespaces[config.Cluster.DefaultNamespace].AllowedServiceAccountNames,
 			DisableResourceMetrics:            config.DisableResourceMetrics,
 			EmptyDirSizeLimit:                 config.EmptyDirSizeLimit,

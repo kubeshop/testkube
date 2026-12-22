@@ -1,19 +1,21 @@
-{{- if eq (include "testkube-api.executionAdmissionPolicy.status" .) "installed" }}
-{{- /* Same service account as JOB_SERVICE_ACCOUNT_NAME in deployment.yaml */ -}}
-{{- $jobSA := .Values.jobServiceAccountName }}
-{{- if and (not $jobSA) .Values.testServiceAccount.create }}
-{{- $jobSA = include "testkube-api.testServiceAccountName" . }}
-{{- end }}
+{{- if has (include "testkube-api.executionAdmissionPolicy.status" .) (list "installed" "shared-account") }}
+{{- $jobSA := include "testkube-api.jobServiceAccountName" . }}
 {{- $entries := list (dict "namespace" .Release.Namespace "serviceAccount" $jobSA "allowed" .Values.jobAllowedServiceAccounts) }}
 {{- range .Values.executionNamespaces }}
 {{- $entries = append $entries (dict "namespace" .namespace "serviceAccount" .jobServiceAccountName "allowed" (default (list) .allowedServiceAccounts)) }}
+{{- if not .jobServiceAccountName }}
+{{- /* job.namespace of a workflow keeps the default job service account there, see buildInternalConfig */}}
+{{- $entries = append $entries (dict "namespace" .namespace "serviceAccount" $jobSA "allowed" (default (list) .allowedServiceAccounts)) }}
+{{- end }}
 {{- end }}
 {{- /* Every value that names a Secret with credentials, see deployment.yaml, minio.yaml and _helpers.tpl. Not the custom CA: it is public. */}}
-{{- $secrets := list (include "testkube-api.credentials.name" .) .Values.mongodb.sslCertSecret .Values.cloud.existingSecret.name .Values.cloud.tls.certificate.secretRef .Values.postgresql.secretName .Values.nats.secretName .Values.nats.tls.certSecret.name .Values.storage.secretNameAccessKeyId .Values.storage.secretNameSecretAccessKey .Values.storage.certSecret.name .Values.testkubeLogs.tls.certSecret.name .Values.minio.secretUserName .Values.minio.secretPasswordName }}
+{{- /* The first two belong to the databases of the testkube chart, the third to its convert Job. They are listed here and not in the
+values of that chart, because helm upgrade --reuse-values would drop them. */}}
+{{- $secrets := list "testkube-postgresql" "testkube-mongodb" (printf "%s-convert-credentials" .Release.Name) (include "testkube-api.credentials.name" .) .Values.mongodb.sslCertSecret .Values.cloud.existingSecret.name .Values.cloud.tls.certificate.secretRef .Values.postgresql.secretName .Values.nats.secretName .Values.nats.tls.certSecret.name .Values.storage.secretNameAccessKeyId .Values.storage.secretNameSecretAccessKey .Values.storage.certSecret.name .Values.testkubeLogs.tls.certSecret.name .Values.minio.secretUserName .Values.minio.secretPasswordName }}
 {{- range $key, $value := .Values.mongodb }}
 {{- if hasSuffix "SecretName" (title $key) }}{{ $secrets = append $secrets $value }}{{ end }}
 {{- end }}
-{{- /* Not global.volumes: those are shared with the workflow pods */}}
+{{- /* Not global.volumes: the legacy test Jobs mount those too */}}
 {{- range $list := list .Values.extraEnvVars .Values.additionalVolumes .Values.minio.extraEnvVars .Values.minio.extraVolumes }}
 {{- if kindIs "slice" $list }}
 {{- range $list }}

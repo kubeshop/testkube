@@ -179,6 +179,7 @@ func TestWorker_BuildInternalConfig_SecurityGate(t *testing.T) {
 				AllowPrivilegedContainers:    true,
 				AllowHostPathVolumes:         true,
 				AllowStepServiceAccountToken: true,
+				APIServerAudiences:           []string{"https://kubernetes.default.svc"},
 			})
 			workflow := testworkflowsv1.TestWorkflow{Spec: testworkflowsv1.TestWorkflowSpec{
 				TestWorkflowSpecBase: testworkflowsv1.TestWorkflowSpecBase{Job: &testworkflowsv1.JobConfig{Namespace: tt.namespace}},
@@ -191,6 +192,7 @@ func TestWorker_BuildInternalConfig_SecurityGate(t *testing.T) {
 			assert.True(t, cfg.Worker.AllowPrivilegedContainers)
 			assert.True(t, cfg.Worker.AllowHostPathVolumes)
 			assert.True(t, cfg.Worker.AllowStepServiceAccountToken)
+			assert.Equal(t, []string{"https://kubernetes.default.svc"}, cfg.Worker.APIServerAudiences)
 		})
 	}
 }

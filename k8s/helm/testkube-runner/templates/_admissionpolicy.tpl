@@ -1,13 +1,19 @@
 {{- /*
 Whether the execution admission policy is installed: "installed", "disabled" by the values, or "missing" because the
-cluster (or helm template without --api-versions) does not serve the API. The agent gets it as EXECUTION_ADMISSION_POLICY.
+cluster (or helm template without --api-versions) does not serve the API. "shared-account" means installed, but the agent
+and the workflow pods of the release namespace share a service account, so it cannot check the Jobs of those pods.
+The agent gets it as EXECUTION_ADMISSION_POLICY.
 Values reused from an older release (helm upgrade --reuse-values) have no executionAdmissionPolicy, which means enabled.
 */ -}}
 {{- define "testkube-runner.executionAdmissionPolicy.status" -}}
 {{- if eq (toString (get (default dict .Values.executionAdmissionPolicy) "enabled")) "false" -}}
 disabled
 {{- else if .Capabilities.APIVersions.Has "admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy" -}}
+{{- if and (eq (include "testkube-runner.jobNamespace" .) .Release.Namespace) (eq (default "default" (include "testkube-runner.jobServiceAccountName" .)) (default "default" (include "testkube-runner.agentServiceAccountName" .))) -}}
+shared-account
+{{- else -}}
 installed
+{{- end -}}
 {{- else -}}
 missing
 {{- end -}}
@@ -30,7 +36,7 @@ The Jobs of an account that only an allow list names are checked in the executio
 .entries: list of dicts {namespace, serviceAccount (the job SA, empty means "default"), allowed (list)}.
 .agentNamespace, .agentServiceAccount: the agent, which "*" never covers.
 .secrets: names of the Secrets that the values of this release name, in .agentNamespace.
-executionAdmissionPolicy.protectedSecrets adds names.
+executionAdmissionPolicy.protectedSecrets adds names, executionAdmissionPolicy.sharedSecrets takes names out.
 */ -}}
 {{- define "testkube-runner.executionAdmissionPolicy" -}}
 {{- $root := .root -}}
@@ -42,7 +48,12 @@ executionAdmissionPolicy.protectedSecrets adds names.
 {{- $allowedUsernames := list -}}
 {{- $wildcardNamespaces := list -}}
 {{- $allowed := dict -}}
-{{- $secrets := without (uniq (concat (default (list) .secrets) (default (list) (get (default dict $root.Values.executionAdmissionPolicy) "protectedSecrets")))) "" -}}
+{{- $config := default dict $root.Values.executionAdmissionPolicy -}}
+{{- $shared := default (list) (get $config "sharedSecrets") -}}
+{{- $secrets := list -}}
+{{- range uniq (concat (default (list) .secrets) (default (list) (get $config "protectedSecrets"))) -}}
+{{- if and . (not (has . $shared)) }}{{ $secrets = append $secrets . }}{{ end -}}
+{{- end -}}
 {{- range .entries -}}
 {{- $ns := .namespace -}}
 {{- $list := default (list) .allowed -}}

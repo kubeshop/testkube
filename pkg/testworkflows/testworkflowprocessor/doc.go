@@ -25,7 +25,8 @@
 // The processor runs in the agent for the pod of an execution and in the toolkit for the pods of parallel steps and
 // services, with the same worker config, so both apply the same gate (security.go):
 //
-//   - `pod.serviceAccountName` is empty, the default service account of the namespace, or in `AllowedServiceAccounts`.
+//   - `pod.serviceAccountName` is empty, the default service account of the namespace (`default` when the runner sets
+//     none), or in `AllowedServiceAccounts`.
 //     `*` allows any but `ProtectedServiceAccount`, the agent's own. Otherwise the bundle fails.
 //   - A privileged container, an added capability outside the baseline Pod Security Standard set or another field that
 //     standard restricts needs `AllowPrivilegedContainers`, a hostPath volume `AllowHostPathVolumes`;
@@ -41,6 +42,9 @@
 //     `artifacts` and the content steps do not;
 //   - the workflow names an allowed service account other than the default one;
 //   - `AllowStepServiceAccountToken` gives the token to every pod.
+//
+// A pod without the token may not mount one through a projected volume either: not without an audience, and not for one
+// of `APIServerAudiences`, which the agent reads from its own token. Other audiences work, unless that list is unknown.
 //
 // The pods of parallel workers and services follow the same rule for their own spec. Every container of a pod with the
 // token can use it, user steps too, within the role of the service account. The ValidatingAdmissionPolicy of the Helm

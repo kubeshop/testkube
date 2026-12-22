@@ -41,6 +41,11 @@ func CreateExecutionWorker(
 		log.DefaultLogger.Errorw("the agent service account is unknown, so \"*\" in the allowed service accounts is ignored", "error", err)
 		allowedServiceAccounts = withoutWildcard(allowedServiceAccounts)
 	}
+	apiServerAudiences, err := ResolveAPIServerAudiences(InClusterTokenPath)
+	if err != nil {
+		log.DefaultLogger.Warnw("the audiences of the Kubernetes API server are unknown, so a workflow pod without a service account token "+
+			"may not mount one for any other audience either", "error", err)
+	}
 	namespacesConfig := map[string]kubernetesworker.NamespaceConfig{}
 	for n, s := range serviceAccountNames {
 		namespacesConfig[n] = kubernetesworker.NamespaceConfig{
@@ -80,6 +85,7 @@ func CreateExecutionWorker(
 		AllowPrivilegedContainers:                cfg.AllowPrivilegedContainers,
 		AllowHostPathVolumes:                     cfg.AllowHostPathVolumes,
 		AllowStepServiceAccountToken:             cfg.AllowStepServiceAccountToken,
+		APIServerAudiences:                       apiServerAudiences,
 		AgentServiceAccountName:                  agentServiceAccount,
 		WorkflowLogsInsecureSkipTLSVerifyBackend: cfg.WorkflowLogsInsecureSkipTLSVerifyBackend,
 		TLSRetry: controller.TLSRetryConfig{
@@ -144,15 +150,21 @@ func clusterDomainFromResolvConf(r io.Reader, namespace string) string {
 
 // Values of EXECUTION_ADMISSION_POLICY, which the charts set to what they rendered.
 const (
-	admissionPolicyInstalled = "installed"
-	admissionPolicyDisabled  = "disabled"
+	admissionPolicyInstalled     = "installed"
+	admissionPolicyDisabled      = "disabled"
+	admissionPolicySharedAccount = "shared-account"
 )
 
 // WarnAboutExecutionSecurity logs what weakens the protection of the job service accounts, for installations that
-// never show the notes of the Helm chart: the ValidatingAdmissionPolicy is not installed, or the job service account
-// can still read Secrets.
+// never show the notes of the Helm chart: the ValidatingAdmissionPolicy is not installed or cannot tell the workflow pods
+// from the agent, or the job service account can still read Secrets.
 func WarnAboutExecutionSecurity(cfg *config.Config, logger *zap.SugaredLogger) {
-	if cfg.ExecutionAdmissionPolicy != admissionPolicyInstalled && cfg.ExecutionAdmissionPolicy != admissionPolicyDisabled {
+	switch cfg.ExecutionAdmissionPolicy {
+	case admissionPolicyInstalled, admissionPolicyDisabled:
+	case admissionPolicySharedAccount:
+		logger.Warn("the agent and the workflow pods share one service account, so the execution admission policy does not check the Jobs " +
+			"of parallel steps and services and the workflow pods have the rights of the agent: give the workflow pods their own service account")
+	default:
 		logger.Warn("the execution admission policy is not installed, so only the runner checks the Jobs of the job service accounts: " +
 			"it needs Kubernetes 1.30+, and helm template needs --api-versions admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy")
 	}

@@ -90,4 +90,23 @@ spec:
           resources:
             {{- toYaml . | nindent 12 }}
           {{- end }}
+{{- $mongo := (index .Values "testkube-api").mongodb }}
+{{- $postgres := (index .Values "testkube-api").postgresql }}
+{{- $credentials := dict }}
+{{- if and (not $mongo.secretName) (include "testkube-api.credentials.keep" $mongo.dsn) }}{{ $_ := set $credentials "API_MONGO_DSN" $mongo.dsn }}{{ end }}
+{{- if and (not $postgres.secretName) (include "testkube-api.credentials.keep" $postgres.dsn) }}{{ $_ := set $credentials "API_POSTGRES_DSN" $postgres.dsn }}{{ end }}
+{{- if $credentials }}
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ include "testkube.convert.credentialsName" . }}
+  labels:
+    {{- include "testkube.convert.labels" . | nindent 4 }}
+type: Opaque
+stringData:
+  {{- range $name, $value := $credentials }}
+  {{ $name }}: {{ include "testkube-api.credentials.unescape" $value | quote }}
+  {{- end }}
+{{- end }}
 {{- end }}

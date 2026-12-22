@@ -60,7 +60,7 @@ spec:
       {{- end }}
       # This label is used as a selector in Service definition
         app: testkube-minio-{{ .Release.Namespace }}
-      {{- with include "testkube-api.credentials.checksum" . }}
+      {{- with include "testkube-api.credentials.checksum" (dict "root" . "minio" true) }}
       annotations:
         {{- . | nindent 8 }}
       {{- end }}

@@ -371,6 +371,29 @@ tests:
             resources: [pods, secrets, configmaps, persistentvolumeclaims]
             verbs: [get, watch, list, create, patch, update, delete, deletecollection]
 
+  - it: exec-role in an additional namespace has the same narrow rights
+    set:
+      execution.additionalNamespaces:
+        ns1:
+          serviceAccount:
+            autoCreate: true
+    documentSelector:
+      path: $[?(@.metadata.namespace == "ns1")].metadata.name
+      value: exec-role-tk
+    asserts:
+      - equal:
+          path: metadata.namespace
+          value: ns1
+      - notMatchRegex:
+          path: rules[*].resources[0]
+          pattern: ^secrets$
+      - contains:
+          path: rules
+          content:
+            apiGroups: [""]
+            resources: [pods]
+            verbs: [get, watch, list, delete, deletecollection]
+
   - it: exec-role gets back only the Secrets rights an older toolkit needs with legacyJobSecretsAccess
     set:
       legacyJobSecretsAccess: true

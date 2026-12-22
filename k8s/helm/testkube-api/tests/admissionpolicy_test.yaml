@@ -88,7 +88,7 @@ tests:
           path: spec.variables
           content:
             name: secrets
-            expression: '["testkube-testkube-api-agent-credentials","s0","s1","s2","s3","s4","s5","s6","s7","s8","s9","s10","s11","s12","s13","s14","testkube-extra","agent-volume","agent-projected","minio-extra","minio-certs","hand-made"]'
+            expression: '["testkube-postgresql","testkube-mongodb","testkube-convert-credentials","testkube-testkube-api-agent-credentials","s0","s1","s2","s3","s4","s5","s6","s7","s8","s9","s10","s11","s12","s13","s14","testkube-extra","agent-volume","agent-projected","minio-extra","minio-certs","hand-made"]'
         documentIndex: 0
 
   - it: can be turned off
@@ -97,3 +97,28 @@ tests:
     asserts:
       - hasDocuments:
           count: 0
+
+  - it: takes shared Secrets out of the protected ones
+    set:
+      additionalVolumes: [{name: ca, secret: {secretName: ca-bundle}}]
+      executionAdmissionPolicy.protectedSecrets: [hand-made, ca-bundle]
+      executionAdmissionPolicy.sharedSecrets: [ca-bundle]
+    asserts:
+      - contains:
+          path: spec.variables
+          content:
+            name: secrets
+            expression: '["testkube-postgresql","testkube-mongodb","testkube-convert-credentials","testkube-testkube-api-agent-credentials","nats-client-cert","grpc-client-cert","hand-made"]'
+        documentIndex: 0
+
+  - it: covers both accounts a namespace without a job service account can use
+    set:
+      executionNamespaces:
+        - namespace: ns1
+    asserts:
+      - contains:
+          path: spec.variables
+          content:
+            name: allowed
+            expression: '{"ns1":["default","testkube-testkube-api-tests-job"],"testkube":["testkube-testkube-api-tests-job"]}'
+        documentIndex: 0

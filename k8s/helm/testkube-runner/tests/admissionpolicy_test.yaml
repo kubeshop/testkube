@@ -127,14 +127,14 @@ tests:
       global.volumes.additionalVolumes:
         - name: shared
           secret:
-            secretName: shared-with-workflows
+            secretName: global-volume
       executionAdmissionPolicy.protectedSecrets: [hand-made, agent-credentials]
     asserts:
       - contains:
           path: spec.variables
           content:
             name: secrets
-            expression: '["tk-testkube-runner-self-registration","tk-testkube-runner-agent-credentials","agent-credentials","register-token","agent-cert","extra-env","agent-volume","agent-projected","hand-made"]'
+            expression: '["tk-testkube-runner-self-registration","tk-testkube-runner-agent-credentials","agent-credentials","register-token","agent-cert","extra-env","agent-volume","agent-projected","global-volume","hand-made"]'
         documentIndex: 0
       - matchRegex:
           path: spec.validations[2].expression
@@ -157,3 +157,28 @@ tests:
     asserts:
       - hasDocuments:
           count: 0
+
+  - it: takes shared Secrets out of the protected ones
+    set:
+      global.volumes.additionalVolumes: [{name: ca, secret: {secretName: ca-bundle}}]
+      executionAdmissionPolicy.protectedSecrets: [hand-made, ca-bundle]
+      executionAdmissionPolicy.sharedSecrets: [ca-bundle]
+    asserts:
+      - contains:
+          path: spec.variables
+          content:
+            name: secrets
+            expression: '["tk-testkube-runner-self-registration","tk-testkube-runner-agent-credentials","hand-made"]'
+        documentIndex: 0
+
+  - it: covers both accounts a namespace without a job service account can use
+    set:
+      execution.additionalNamespaces:
+        ns1: {}
+    asserts:
+      - contains:
+          path: spec.variables
+          content:
+            name: allowed
+            expression: '{"ns1":["default","exec-sa-tk"],"testkube-dev":["exec-sa-tk"]}'
+        documentIndex: 0

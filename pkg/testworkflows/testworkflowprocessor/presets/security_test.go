@@ -374,16 +374,27 @@ spec:
 `
 	tests := map[string]struct {
 		account, audience string
+		unknownAudiences  bool
 		wantErr           bool
 	}{
-		"API token without opt-in": {account: "job-sa", wantErr: true},
-		"other audience":           {account: "job-sa", audience: "vault"},
-		"allowed account":          {account: "kube-tests"},
+		"no audience":                         {account: "job-sa", wantErr: true},
+		"audience of the API server":          {account: "job-sa", audience: "https://kubernetes.default.svc", wantErr: true},
+		"second audience of the API server":   {account: "job-sa", audience: "k3s", wantErr: true},
+		"other audience":                      {account: "job-sa", audience: "vault"},
+		"other audience, API server unknown":  {account: "job-sa", audience: "vault", unknownAudiences: true, wantErr: true},
+		"no audience, API server unknown":     {account: "job-sa", unknownAudiences: true, wantErr: true},
+		"allowed account":                     {account: "kube-tests"},
+		"allowed account, API server unknown": {account: "kube-tests", audience: "vault", unknownAudiences: true},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
 			_, err := proc.Bundle(context.Background(), workflowFromYAML(t, fmt.Sprintf(spec, tt.account, tt.audience)), testworkflowprocessor.BundleOptions{
-				Config:      configWith(func(w *testworkflowconfig.WorkerConfig) { w.AllowedServiceAccounts = []string{"kube-tests"} }),
+				Config: configWith(func(w *testworkflowconfig.WorkerConfig) {
+					w.AllowedServiceAccounts = []string{"kube-tests"}
+					if !tt.unknownAudiences {
+						w.APIServerAudiences = []string{"https://kubernetes.default.svc", "k3s"}
+					}
+				}),
 				ScheduledAt: dummyTime,
 			})
 			if tt.wantErr {
@@ -391,6 +402,41 @@ spec:
 			} else {
 				require.NoError(t, err)
 			}
+		})
+	}
+}
+
+// Without a job service account Kubernetes uses "default", so naming it is the same as naming none.
+func TestServiceAccount_KubernetesDefault(t *testing.T) {
+	tests := map[string]struct {
+		spec, configured string
+		allowed          []string
+		wantErr          bool
+	}{
+		"not named":                       {spec: "steps: [{shell: echo user}]"},
+		"named":                           {spec: "{pod: {serviceAccountName: default}, steps: [{shell: echo user}]}"},
+		"named and allowed":               {spec: "{pod: {serviceAccountName: default}, steps: [{shell: echo user}]}", allowed: []string{"default"}},
+		"named, with another job account": {spec: "{pod: {serviceAccountName: default}, steps: [{shell: echo user}]}", configured: "job-sa", wantErr: true},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			wf := &testworkflowsv1.TestWorkflow{}
+			require.NoError(t, yaml.Unmarshal([]byte(tt.spec), &wf.Spec))
+			bundle, err := proc.Bundle(context.Background(), wf, testworkflowprocessor.BundleOptions{
+				Config: configWith(func(w *testworkflowconfig.WorkerConfig) {
+					w.DefaultServiceAccount = tt.configured
+					w.AllowedServiceAccounts = tt.allowed
+				}),
+				ScheduledAt: dummyTime,
+			})
+			if tt.wantErr {
+				require.ErrorContains(t, err, "pod.serviceAccountName")
+				return
+			}
+			require.NoError(t, err)
+			automount := bundle.Job.Spec.Template.Spec.AutomountServiceAccountToken
+			require.NotNil(t, automount)
+			assert.False(t, *automount)
 		})
 	}
 }

@@ -267,7 +267,8 @@ kubectl label --overwrite crds scripts.tests.testkube.io app.kubernetes.io/manag
 | testkube-api.allowStepServiceAccountToken | bool | `false` | Mount the service account token in every workflow pod, also when no step needs it. |
 | testkube-api.allowHostPathVolumes | bool | `false` | Allow hostPath volumes in test workflow pods |
 | testkube-api.executionAdmissionPolicy.enabled | bool | `true` | ValidatingAdmissionPolicy (Kubernetes 1.30+) for the Jobs that the job service accounts create. Set false when the installer cannot create cluster-scoped resources. |
-| testkube-api.executionAdmissionPolicy.protectedSecrets | list | `["testkube-postgresql","testkube-mongodb"]` | More Secrets of the release namespace that those Jobs may not use. |
+| testkube-api.executionAdmissionPolicy.protectedSecrets | list | `[]` | More Secrets of the release namespace that those Jobs may not use. |
+| testkube-api.executionAdmissionPolicy.sharedSecrets | list | `[]` | Secrets that those Jobs may use although the values of this chart name them, such as a CA bundle that workflows mount too. |
 | testkube-api.legacyJobSecretsAccess | bool | `false` | Temporary: give the job service account back the rights on Secrets that images older than the chart need. |
 | testkube-api.analyticsEnabled | bool | `true` | Enable analytics for Testkube |
 | testkube-api.cdeventsTarget | string | `""` | target for cdevents emission via http(s) |

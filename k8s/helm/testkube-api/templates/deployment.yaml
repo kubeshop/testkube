@@ -26,7 +26,7 @@ spec:
     metadata:
       annotations:
         checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
-        {{- with include "testkube-api.credentials.checksum" . }}
+        {{- with include "testkube-api.credentials.checksum" (dict "root" . "minio" false) }}
         {{- . | nindent 8 }}
         {{- end }}
         {{- if .Values.podAnnotations }}
