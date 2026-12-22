@@ -55,5 +55,6 @@ func RunRepositoryTests(t *testing.T, repo testworkflow.Repository) {
 	t.Run("DeleteByTestWorkflows", func(t *testing.T) { testDeleteByTestWorkflows(t, repo) })
 	t.Run("DeleteAll", func(t *testing.T) { testDeleteAll(t, repo) })
 	t.Run("GetTestWorkflowMetrics", func(t *testing.T) { testGetTestWorkflowMetrics(t, repo) })
+	t.Run("GetTestWorkflowMetricsReadsStatusDetails", func(t *testing.T) { testGetTestWorkflowMetricsReadsStatusDetails(t, repo) })
 	t.Run("GetNextExecutionNumber", func(t *testing.T) { testGetNextExecutionNumber(t, repo) })
 }

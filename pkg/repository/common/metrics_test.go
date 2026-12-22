@@ -3,6 +3,8 @@ package common
 import (
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+
 	"github.com/kubeshop/testkube/pkg/api/v1/testkube"
 )
 
@@ -15,7 +17,7 @@ func Test_ShouldCalculatePercentile_AndGiveNearestIndexResult(t *testing.T) {
 		executions = append(executions, testkube.ExecutionsMetricsExecutions{Duration: duration})
 	}
 
-	result := CalculateMetrics(executions)
+	result := CalculateMetrics(executions, nil)
 	if result.ExecutionDurationP50 != "5.93s" {
 		t.Fatalf("Expected 5.93s but got %s", result.ExecutionDurationP50)
 	}
@@ -39,9 +41,41 @@ func Test_WhenNoDurations_ShouldReturn0FromCalculations(t *testing.T) {
 
 	var executions []testkube.ExecutionsMetricsExecutions
 
-	result := CalculateMetrics(executions)
+	result := CalculateMetrics(executions, nil)
 	assert(t, result.ExecutionDurationP50)
 	assert(t, result.ExecutionDurationP90)
 	assert(t, result.ExecutionDurationP95)
 	assert(t, result.ExecutionDurationP99)
+}
+
+func TestCalculateMetrics_CountsFailures(t *testing.T) {
+	tests := map[string]struct {
+		status      string
+		detailsType string
+		failed      int32
+	}{
+		"failed":                             {status: "failed", failed: 1},
+		"aborted":                            {status: "aborted", failed: 1},
+		"timeout":                            {status: "timeout", failed: 1},
+		"canceled by the system":             {status: "canceled", detailsType: "execution-failure", failed: 1},
+		"canceled by a user":                 {status: "canceled", detailsType: "user-cancel"},
+		"aborted by a user":                  {status: "aborted", detailsType: "user-cancel"},
+		"canceled without details":           {status: "canceled"},
+		"cancelled spelling without details": {status: "cancelled"},
+		"passed":                             {status: "passed"},
+		"running":                            {status: "running"},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			executions := []testkube.ExecutionsMetricsExecutions{
+				{ExecutionId: "subject", Status: tt.status},
+				{ExecutionId: "other", Status: "passed"},
+			}
+
+			result := CalculateMetrics(executions, map[string]string{"subject": tt.detailsType})
+
+			assert.Equal(t, tt.failed, result.FailedExecutions)
+			assert.InDelta(t, 100-50*float64(tt.failed), result.PassFailRatio, 0.001)
+		})
+	}
 }
