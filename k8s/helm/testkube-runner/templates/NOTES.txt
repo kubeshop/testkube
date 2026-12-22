@@ -18,7 +18,19 @@ WARNING: legacyJobSecretsAccess is on, so the job service account can read the S
 only for agent, toolkit and init images older than this chart. Turn it off once the images are up to date.
 {{- end }}
 {{- if not .Values.pod.serviceAccount.autoCreate }}
+{{- /* The condition of the execution Roles in role.yaml */}}
+{{- $roles := .Values.execution.default.serviceAccount.autoCreate }}
+{{- range .Values.execution.additionalNamespaces }}
+{{- $roles = or $roles (and .serviceAccount .serviceAccount.autoCreate) }}
+{{- end }}
+{{- if $roles }}
 
 NOTE: the chart does not create the service account of the agent (pod.serviceAccount.autoCreate is off). Bind yours to the Role
 exec-agent-role-{{ .Release.Name }}: exec-role-{{ .Release.Name }} is only for the workflow pods and has fewer rights.
+{{- else }}
+
+NOTE: the chart creates neither the service accounts nor the execution Roles (every serviceAccount.autoCreate is off). Give the
+account of the agent a Role with the rules of exec-agent-role in templates/role.yaml, and the workflow pods one with the
+rules of exec-role.
+{{- end }}
 {{- end }}

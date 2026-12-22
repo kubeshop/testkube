@@ -73,3 +73,27 @@ tests:
       - matchRegexRaw:
           pattern: the agent and the workflow pods share one service account
         template: NOTES.txt
+      - matchRegexRaw:
+          pattern: creates neither the service accounts nor the execution Roles
+        template: NOTES.txt
+      - notMatchRegexRaw:
+          pattern: Bind yours to the Role
+        template: NOTES.txt
+
+  - it: names the Role for an agent account of your own
+    set:
+      pod.serviceAccount.autoCreate: false
+    asserts:
+      - matchRegexRaw:
+          pattern: Bind yours to the Role\nexec-agent-role-tk
+        template: NOTES.txt
+
+  - it: names the Role when only an additional namespace creates its account
+    set:
+      pod.serviceAccount.autoCreate: false
+      execution.default.serviceAccount.autoCreate: false
+      execution.additionalNamespaces: {team-a: {serviceAccount: {autoCreate: true}}, team-b: {}}
+    asserts:
+      - matchRegexRaw:
+          pattern: Bind yours to the Role\nexec-agent-role-tk
+        template: NOTES.txt

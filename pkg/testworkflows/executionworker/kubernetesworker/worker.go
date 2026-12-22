@@ -140,6 +140,13 @@ func (w *worker) buildInternalConfig(resourceId, fsPrefix string, execution test
 	if w.config.AgentServiceAccountName != "" && cfg.Worker.Namespace == w.config.AgentNamespace {
 		cfg.Worker.ProtectedServiceAccount = w.config.AgentServiceAccountName
 	}
+	// In a namespace without a job service account, a workflow may name the one Kubernetes would use there, unless it is
+	// the agent's. A workflow that names none keeps the default job service account.
+	if ns, ok := w.config.Cluster.Namespaces[cfg.Worker.Namespace]; ok && ns.DefaultServiceAccountName == "" &&
+		workflow.Spec.Pod != nil && workflow.Spec.Pod.ServiceAccountName == testworkflowprocessor.KubernetesDefaultServiceAccount &&
+		cfg.Worker.ProtectedServiceAccount != testworkflowprocessor.KubernetesDefaultServiceAccount {
+		cfg.Worker.DefaultServiceAccount = testworkflowprocessor.KubernetesDefaultServiceAccount
+	}
 	return cfg
 }
 

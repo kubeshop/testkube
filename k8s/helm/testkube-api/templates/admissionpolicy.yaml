@@ -9,9 +9,9 @@
 {{- end }}
 {{- end }}
 {{- /* Every value that names a Secret with credentials, see deployment.yaml, minio.yaml and _helpers.tpl. Not the custom CA: it is public. */}}
-{{- /* The first two belong to the databases of the testkube chart, the third to its convert Job. They are listed here and not in the
+{{- /* The fixed names belong to the databases of the testkube chart (those with a suffix to CloudNativePG) and to its convert Job. They are listed here and not in the
 values of that chart, because helm upgrade --reuse-values would drop them. */}}
-{{- $secrets := list "testkube-postgresql" "testkube-mongodb" (printf "%s-convert-credentials" .Release.Name) (include "testkube-api.credentials.name" .) .Values.mongodb.sslCertSecret .Values.cloud.existingSecret.name .Values.cloud.tls.certificate.secretRef .Values.postgresql.secretName .Values.nats.secretName .Values.nats.tls.certSecret.name .Values.storage.secretNameAccessKeyId .Values.storage.secretNameSecretAccessKey .Values.storage.certSecret.name .Values.testkubeLogs.tls.certSecret.name .Values.minio.secretUserName .Values.minio.secretPasswordName }}
+{{- $secrets := list "testkube-postgresql" "testkube-mongodb" "testkube-postgresql-app" "testkube-postgresql-superuser" "testkube-postgresql-ca" "testkube-postgresql-server" "testkube-postgresql-replication" (printf "%s-convert-credentials" .Release.Name) (include "testkube-api.credentials.name" .) .Values.mongodb.sslCertSecret .Values.cloud.existingSecret.name .Values.cloud.tls.certificate.secretRef .Values.postgresql.secretName .Values.nats.secretName .Values.nats.tls.certSecret.name .Values.storage.secretNameAccessKeyId .Values.storage.secretNameSecretAccessKey .Values.storage.certSecret.name .Values.testkubeLogs.tls.certSecret.name .Values.minio.secretUserName .Values.minio.secretPasswordName }}
 {{- range $key, $value := .Values.mongodb }}
 {{- if hasSuffix "SecretName" (title $key) }}{{ $secrets = append $secrets $value }}{{ end }}
 {{- end }}

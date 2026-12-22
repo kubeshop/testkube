@@ -24,8 +24,8 @@ const (
 	// anyServiceAccount in the allow list lets a workflow use any service account of the namespace but the agent's.
 	anyServiceAccount = "*"
 
-	// kubernetesDefaultServiceAccount is what Kubernetes uses for a pod that names no service account.
-	kubernetesDefaultServiceAccount = "default"
+	// KubernetesDefaultServiceAccount is what Kubernetes uses for a pod that names no service account.
+	KubernetesDefaultServiceAccount = "default"
 )
 
 // securityGate holds what a workflow may ask for in its pod and containers. The settings come from the worker
@@ -45,7 +45,7 @@ func newSecurityGate(options BundleOptions) securityGate {
 	worker := options.Config.Worker
 	defaultServiceAccount := worker.DefaultServiceAccount
 	if defaultServiceAccount == "" {
-		defaultServiceAccount = kubernetesDefaultServiceAccount
+		defaultServiceAccount = KubernetesDefaultServiceAccount
 	}
 	return securityGate{
 		allowPrivilegedContainers: options.AllowLowSecurityFields || worker.AllowPrivilegedContainers,

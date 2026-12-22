@@ -197,6 +197,46 @@ func TestWorker_BuildInternalConfig_SecurityGate(t *testing.T) {
 	}
 }
 
+// The execution admission policy allows the same two accounts in a namespace without a job service account.
+func TestWorker_BuildInternalConfig_NamespaceWithoutServiceAccount(t *testing.T) {
+	tests := map[string]struct {
+		namespace    string
+		named        string
+		agentAccount string
+		want         string
+	}{
+		"named default":                          {namespace: "bare", named: "default", want: "default"},
+		"no account named":                       {namespace: "bare", want: "sa"},
+		"another account named":                  {namespace: "bare", named: "other", want: "sa"},
+		"named default, namespace has its own":   {namespace: "src", named: "default", want: "sa-src"},
+		"named default, which is the agent's":    {namespace: "bare", named: "default", agentAccount: "default", want: "sa"},
+		"named default, namespace not supported": {namespace: "unknown", named: "default", want: "sa"},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			w := NewWorker(fake.NewSimpleClientset(), nil, Config{
+				Cluster: ClusterConfig{DefaultNamespace: "ns", Namespaces: map[string]NamespaceConfig{
+					"ns":   {DefaultServiceAccountName: "sa"},
+					"src":  {DefaultServiceAccountName: "sa-src"},
+					"bare": {},
+				}},
+				AgentNamespace:          "bare",
+				AgentServiceAccountName: tt.agentAccount,
+			})
+			workflow := testworkflowsv1.TestWorkflow{Spec: testworkflowsv1.TestWorkflowSpec{
+				TestWorkflowSpecBase: testworkflowsv1.TestWorkflowSpecBase{
+					Job: &testworkflowsv1.JobConfig{Namespace: tt.namespace},
+					Pod: &testworkflowsv1.PodConfig{ServiceAccountName: tt.named},
+				},
+			}}
+
+			cfg := w.buildInternalConfig("exec-1", "", testworkflowconfig.ExecutionConfig{Id: "exec-1"}, testworkflowconfig.ControlPlaneConfig{}, workflow, "")
+
+			assert.Equal(t, tt.want, cfg.Worker.DefaultServiceAccount)
+		})
+	}
+}
+
 func TestWorker_BuildInternalConfig_LocalApiUrl(t *testing.T) {
 	const (
 		shortUrl = "http://testkube-api-server:8088"
