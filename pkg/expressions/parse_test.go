@@ -522,6 +522,9 @@ a:
 	assert.Equal(t, `[2,4,6,8,10]`, MustCompile(`map([1,2,3,4,5], "_.value * 2")`).String())
 	assert.Equal(t, `[0,2,4,6,8]`, MustCompile(`map([10,20,30,40,50], "_.index * 2")`).String())
 	assert.Equal(t, []interface{}{MapEntry{Key: "A", Value: "B"}, MapEntry{Key: "C", Value: 5.0}}, must(MustCompile(`entries({"A": "B", "C": 5})`).Static().SliceValue()))
+	assert.Equal(t, 5.0, MustCompile(`at(entries({"n":5}), 0).value`).Static().Value())
+	assert.Equal(t, `[1.5,9007199254740993]`, MustCompile(`map(entries({"count":1.5,"id":9007199254740993}), "_.value.value")`).String())
+	assert.Equal(t, `1700000000123456789`, MustCompile(`at(entries({"event":{"ts":1700000000123456789}}), 0).value.ts`).String())
 	// The entries come sorted by key, so the order doesn't change between runs.
 	for i := 0; i < 20; i++ {
 		assert.Equal(t, `"a,b,c,d,e,f,g,h,i,j"`, MustCompile(`join(map(entries({"j":1,"i":1,"h":1,"g":1,"f":1,"e":1,"d":1,"c":1,"b":1,"a":1}), "_.value.key"))`).String())
