@@ -84,30 +84,6 @@ spec:
 apiVersion: testworkflows.testkube.io/v1
 kind: TestWorkflow
 metadata:
-  name: oss-tests-mongo
-  labels:
-    core-tests: workflows
-    tool: testkube-oss
-    environment-specific: dev
-  annotations:
-    testkube.io/description: "Checks that a Testkube OSS installation with MongoDB runs workflows, serves artifacts and enforces the OSS limits; it runs only at .dev."
-description: Testkube OSS tests (standard installation - Mongo)
-spec:
-  use:
-    - name: oss-tests-setup-template
-  steps:
-  - name: Run from template
-    template:
-      name: oss-tests-steps-template
-      config:
-        namespace: "oss-mongodb"
-    artifacts:
-      paths:
-      - '/data/artifacts/**/*'
----
-apiVersion: testworkflows.testkube.io/v1
-kind: TestWorkflow
-metadata:
   name: oss-tests-postgres
   labels:
     core-tests: workflows

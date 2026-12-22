@@ -71,10 +71,7 @@ tilt up
 # Enable Delve debugger (attach on :56268)
 tilt up -- --debug
 
-# Use MongoDB (deprecated) instead of PostgreSQL
-tilt up -- --db=mongo
-
-# Use both PostgreSQL and MongoDB
+# Also deploy MongoDB, as a source for the convert Job (the API still runs on PostgreSQL)
 tilt up -- --db=both
 
 # Disable live reload (force full Docker rebuilds)
@@ -89,9 +86,9 @@ tilt ci
 | ------------------------------------ | -------------- | --------------------------------------------------------------------------------------------------------- |
 | `--live-reload` / `--no-live-reload` | Auto-detect Go | Live reload compiles Go locally and syncs the binary into the container (~2s vs ~30s full Docker rebuild) |
 | `--debug`                            | Off            | Builds with Delve debugger, disables Go optimizations, exposes debug port :56268                          |
-| `--db=<backend>`                     | `postgres`     | Database backend: `postgres`, `mongo` (deprecated), or `both`                                             |
+| `--db=<backend>`                     | `postgres`     | `postgres`, or `both` to also deploy MongoDB as a source for the convert Job                              |
 
-> **Note**: PostgreSQL is the primary database and the default here. MongoDB is deprecated; use `--db=mongo` or `--db=both` only to work on MongoDB compatibility or the MongoDB to PostgreSQL conversion.
+> **Note**: The API runs on PostgreSQL only: MongoDB is no longer supported, and `--db=mongo` fails. Use `--db=both` only to work on the MongoDB to PostgreSQL conversion: it deploys the bundled MongoDB next to PostgreSQL, and `convert.enabled: true` in `tilt-values.local.yaml` runs the convert Job from it.
 
 
 ## Development Workflow
@@ -184,7 +181,7 @@ From the Tilt UI, trigger these manual resources (`make test` and `make lint` ar
 
 - **make test** — Runs the unit tests (integration tests are separate, see [CONTRIBUTING.md](CONTRIBUTING.md#running-tests))
 - **make lint** — Runs golangci-lint
-- **recreate-database** — Recreates the `backend` database for the enabled backend (`--db=postgres`, `--db=mongo`, or both) and restarts `testkube-api-server`
+- **recreate-database** — Recreates the PostgreSQL `backend` database and restarts `testkube-api-server` (with `--db=both`, MongoDB is left as it is)
 
 Or run directly:
 
@@ -228,8 +225,8 @@ kubectl logs -f -n testkube-dev deployment/testkube-api-server
 ├────────────────────────────────────────────────────────────────────────┤
 │                                                                        │
 │  ┌─────────────────────┐    ┌─────────────────────┐                   │
-│  │  testkube-api-server │◄──►│  PostgreSQL / Mongo │                   │
-│  │    (your code)       │    │   :5432 / :27017    │                   │
+│  │  testkube-api-server │◄──►│     PostgreSQL      │                   │
+│  │    (your code)       │    │       :5432         │                   │
 │  │    :8088 (HTTP)      │    └─────────────────────┘                   │
 │  │    :8089 (gRPC)      │                                              │
 │  └──────────┬───────────┘    ┌─────────────────────┐                   │
@@ -292,8 +289,8 @@ Each Dockerfile provides a `dist` and a `debug` target; only `agent-server.Docke
 | testkube-api-server | 8088       | 8088     | HTTP REST API                  | Always                    |
 | testkube-api-server | 8089       | 8089     | gRPC API                       | Always                    |
 | testkube-api-server | 56268      | 56268    | Delve debugger                 | `--debug` only            |
-| PostgreSQL          | 5432       | 5432     | Database                       | `--db=postgres` or `both` |
-| MongoDB             | 27017      | 27017    | Database (deprecated)          | `--db=mongo` or `both`    |
+| PostgreSQL          | 5432       | 5432     | Database                       | Always                    |
+| MongoDB             | 27017      | 27017    | Convert Job source only        | `--db=both`               |
 | MinIO               | 9000       | 9000     | S3-compatible artifact storage | Always                    |
 | MinIO               | 9001       | 9090     | MinIO web console              | Always                    |
 | NATS                | 4222       | 4222     | Message queue                  | Always                    |
@@ -438,7 +435,7 @@ lsof -i :8088
 
 ```bash
 # Check database pods are running
-kubectl get pods -n testkube-dev | grep -E 'postgresql|mongodb'
+kubectl get pods -n testkube-dev | grep postgresql
 
 # Check database logs
 kubectl logs -n testkube-dev statefulset/testkube-postgresql

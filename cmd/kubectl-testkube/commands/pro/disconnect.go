@@ -12,6 +12,13 @@ import (
 	"github.com/kubeshop/testkube/pkg/ui"
 )
 
+// mongoUnsupportedWarning is shown when disconnect restores an installation whose data is in
+// MongoDB: the API runs on PostgreSQL only, so it does not start until the data is moved.
+const mongoUnsupportedWarning = "This installation stores its data in MongoDB, which is no longer supported: " +
+	"testkube-api-server will not start until the data is moved to PostgreSQL. " +
+	"Run 'helm upgrade' on the Testkube release: the chart stops the upgrade and prints the steps " +
+	"that move the data with its convert Job."
+
 func NewDisconnectCmd() *cobra.Command {
 
 	var (
@@ -117,6 +124,8 @@ func NewDisconnectCmd() *cobra.Command {
 			dbType := cfg.CloudContext.DatabaseType
 			switch dbType {
 			case config.DatabaseTypeMongoDB:
+				// MongoDB is still scaled back up: it holds the installation's data, which the
+				// convert Job reads, even though the API no longer runs on it.
 				if mongoReplicas > 0 {
 					spinner = ui.NewSpinner("Scaling up MongoDB")
 					if _, scaleErr := common.KubectlScaleDeployment(ns, "testkube-mongodb", mongoReplicas); scaleErr != nil {
@@ -125,6 +134,7 @@ func NewDisconnectCmd() *cobra.Command {
 						spinner.Success()
 					}
 				}
+				ui.Warn(mongoUnsupportedWarning)
 			case config.DatabaseTypePostgreSQL:
 				if postgresReplicas > 0 {
 					spinner = ui.NewSpinner("Scaling up PostgreSQL")

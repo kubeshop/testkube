@@ -28,10 +28,10 @@ import (
 )
 
 type HelmOptions struct {
-	Name, Namespace, Chart, Values                 string
-	NoMinio, NoMongo, NoPostgres, NoConfirm        bool
-	MinioReplicas, MongoReplicas, PostgresReplicas int
-	SetOptions, ArgOptions                         map[string]string
+	Name, Namespace, Chart, Values          string
+	NoMinio, NoMongo, NoPostgres, NoConfirm bool
+	MinioReplicas, PostgresReplicas         int
+	SetOptions, ArgOptions                  map[string]string
 
 	// On-prem
 	LicenseKey    string
@@ -606,10 +606,6 @@ func prepareCommonHelmArgs(options HelmOptions) ([]string, map[string]string) {
 		settings["testkube-api.minio.replicas"] = fmt.Sprintf("%d", options.MinioReplicas)
 	}
 
-	if options.MongoReplicas > 0 {
-		settings["mongodb.replicas"] = fmt.Sprintf("%d", options.MongoReplicas)
-	}
-
 	if options.PostgresReplicas > 0 {
 		settings["postgresql.primary.replicaCount"] = fmt.Sprintf("%d", options.PostgresReplicas)
 	}
@@ -1089,17 +1085,9 @@ func KubectlResourceExists(namespace, resourceType, name string) (bool, error) {
 
 // DetectDatabaseType inspects the given namespace and returns which database is deployed:
 // config.DatabaseTypeMongoDB, config.DatabaseTypePostgreSQL, or "" if neither is found.
+// PostgreSQL wins when both are deployed: the API runs on PostgreSQL only, and a MongoDB
+// next to it is the source of a conversion.
 func DetectDatabaseType(namespace string) (string, *CLIError) {
-	if exists, err := KubectlResourceExists(namespace, "deployment", "testkube-mongodb"); err != nil {
-		return "", NewCLIError(
-			TKErrMissingDependencyDatabase,
-			"Checking deployment: MongoDB",
-			"Check does the kubeconfig file (~/.kube/config) exist and has correct permissions and is the Kubernetes cluster reachable and has Ready nodes by running 'kubectl get nodes' ",
-			err,
-		)
-	} else if exists {
-		return config.DatabaseTypeMongoDB, nil
-	}
 	if exists, err := KubectlResourceExists(namespace, "statefulset", "testkube-postgresql"); err != nil {
 		return "", NewCLIError(
 			TKErrMissingDependencyDatabase,
@@ -1109,6 +1097,16 @@ func DetectDatabaseType(namespace string) (string, *CLIError) {
 		)
 	} else if exists {
 		return config.DatabaseTypePostgreSQL, nil
+	}
+	if exists, err := KubectlResourceExists(namespace, "deployment", "testkube-mongodb"); err != nil {
+		return "", NewCLIError(
+			TKErrMissingDependencyDatabase,
+			"Checking deployment: MongoDB",
+			"Check does the kubeconfig file (~/.kube/config) exist and has correct permissions and is the Kubernetes cluster reachable and has Ready nodes by running 'kubectl get nodes' ",
+			err,
+		)
+	} else if exists {
+		return config.DatabaseTypeMongoDB, nil
 	}
 	return "", nil
 }
