@@ -140,6 +140,109 @@ func TestBundle_WorkflowNameLabel_Applied(t *testing.T) {
 	assert.Equal(t, "my-workflow", bundle.Job.Spec.Template.Labels[constants.WorkflowNameLabelName])
 }
 
+func TestBundle_PvcNameResolvesInPodVolume(t *testing.T) {
+	pvcWorkflow := func(step testworkflowsv1.Step) *testworkflowsv1.TestWorkflow {
+		return &testworkflowsv1.TestWorkflow{
+			Spec: testworkflowsv1.TestWorkflowSpec{
+				TestWorkflowSpecBase: testworkflowsv1.TestWorkflowSpecBase{
+					Pod: &testworkflowsv1.PodConfig{
+						Volumes: []corev1.Volume{{
+							Name: "logs",
+							VolumeSource: corev1.VolumeSource{
+								PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: "{{ pvcs.logs.name }}"},
+							},
+						}},
+					},
+					Container: &testworkflowsv1.ContainerConfig{
+						VolumeMounts: []corev1.VolumeMount{{Name: "logs", MountPath: "/data"}},
+					},
+				},
+				Pvcs: map[string]corev1.PersistentVolumeClaimSpec{
+					"logs": {
+						AccessModes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce},
+						Resources: corev1.VolumeResourceRequirements{
+							Requests: corev1.ResourceList{corev1.ResourceStorage: resource.MustParse("1Gi")},
+						},
+					},
+				},
+				Steps: []testworkflowsv1.Step{step},
+			},
+		}
+	}
+
+	tests := []struct {
+		name     string
+		step     testworkflowsv1.Step
+		resolved func(t *testing.T, bundle *Bundle) string
+	}{
+		{
+			name: "pod volume claim name",
+			step: testworkflowsv1.Step{StepOperations: testworkflowsv1.StepOperations{Shell: "echo hello"}},
+			resolved: func(t *testing.T, bundle *Bundle) string {
+				for _, v := range bundle.Job.Spec.Template.Spec.Volumes {
+					if v.Name == "logs" {
+						require.NotNil(t, v.PersistentVolumeClaim)
+						return v.PersistentVolumeClaim.ClaimName
+					}
+				}
+				require.FailNow(t, "pod volume logs not found")
+				return ""
+			},
+		},
+		{
+			name: "step container env",
+			step: testworkflowsv1.Step{
+				StepDefaults: testworkflowsv1.StepDefaults{
+					Container: &testworkflowsv1.ContainerConfig{
+						Env: []testworkflowsv1.EnvVar{{EnvVar: corev1.EnvVar{Name: "PVC_NAME", Value: "{{ pvcs.logs.name }}"}}},
+					},
+				},
+				StepOperations: testworkflowsv1.StepOperations{Shell: "echo hello"},
+			},
+			resolved: func(t *testing.T, bundle *Bundle) string {
+				for _, c := range append(bundle.Job.Spec.Template.Spec.InitContainers, bundle.Job.Spec.Template.Spec.Containers...) {
+					for _, e := range c.Env {
+						if strings.HasSuffix(e.Name, "PVC_NAME") {
+							return e.Value
+						}
+					}
+				}
+				require.FailNow(t, "env PVC_NAME not found")
+				return ""
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			proc := New(&dummyInspector{}).
+				Register(ProcessRunCommand).
+				Register(ProcessShellCommand).
+				Register(ProcessNestedSteps)
+
+			bundle, err := proc.Bundle(context.Background(), pvcWorkflow(tt.step), BundleOptions{
+				Config: testworkflowconfig.InternalConfig{
+					Resource: testworkflowconfig.ResourceConfig{
+						Id:     "resource-id",
+						RootId: "resource-root-id",
+					},
+				},
+			})
+
+			require.NoError(t, err)
+			require.Len(t, bundle.Pvcs, 1)
+			pvcName := bundle.Pvcs[0].Name
+			assert.True(t, strings.HasPrefix(pvcName, "resource-root-id-"), pvcName)
+			storage := bundle.Pvcs[0].Spec.Resources.Requests[corev1.ResourceStorage]
+			assert.Equal(t, "1Gi", storage.String())
+
+			value := tt.resolved(t, bundle)
+			assert.NotContains(t, value, "{{")
+			assert.Equal(t, pvcName, value)
+		})
+	}
+}
+
 func TestBundle_WorkflowNameLabel_Sanitized(t *testing.T) {
 	proc := New(&dummyInspector{}).
 		Register(ProcessRunCommand).
