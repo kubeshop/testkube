@@ -12,16 +12,18 @@ import (
 	"github.com/kubeshop/testkube/pkg/ui"
 )
 
-// mongoUnsupportedWarning is shown when disconnect restores an installation whose data is in
-// MongoDB. Disconnect scales the original API server back up with the image it had, so an older
-// API server resumes on MongoDB; only one upgraded to a PostgreSQL-only version (v3.0.0 or later)
-// does not start until the data is moved. The CLI cannot tell which it is, so the warning is
-// conditional.
-const mongoUnsupportedWarning = "This installation stores its data in MongoDB. If its testkube-api-server " +
-	"has been upgraded to v3.0.0 or later, which no longer runs on MongoDB, it will not start until the " +
-	"data is moved to PostgreSQL: run 'helm upgrade' on the Testkube release, and the chart stops the " +
-	"upgrade and prints the steps that move the data with its convert Job. An older API server resumes " +
-	"on MongoDB as before."
+// mongoUnsupportedWarning is shown before disconnect restores an installation whose data is in
+// MongoDB, so the user can stop and migrate first. Disconnect scales the original API server back
+// up with the image it had, so an older API server resumes on MongoDB. One upgraded to a
+// PostgreSQL-only version (v3.0.0 or later) does not check whether the data was moved: with only a
+// MongoDB connection it refuses to start, and with a PostgreSQL connection it starts without the
+// history still in MongoDB. The CLI cannot tell which version runs, so the warning is conditional.
+const mongoUnsupportedWarning = "This installation stores its data in MongoDB. If its testkube-api-server has been upgraded " +
+	"to v3.0.0 or later, complete the migration to PostgreSQL before you disconnect: that API server " +
+	"no longer runs on MongoDB, so with only a MongoDB connection it refuses to start, and with a " +
+	"PostgreSQL connection it starts without the history still in MongoDB. Run 'helm upgrade' on " +
+	"the Testkube release: the chart prints the steps that move the data with its convert Job. " +
+	"An older API server resumes on MongoDB as before."
 
 func NewDisconnectCmd() *cobra.Command {
 
@@ -72,6 +74,10 @@ func NewDisconnectCmd() *cobra.Command {
 			}
 
 			ui.Properties(summary)
+
+			if cfg.CloudContext.DatabaseType == config.DatabaseTypeMongoDB {
+				ui.Warn(mongoUnsupportedWarning)
+			}
 
 			if ok := ui.Confirm("Shall we disconnect your Pro environment now?"); !ok {
 				return
@@ -138,7 +144,6 @@ func NewDisconnectCmd() *cobra.Command {
 						spinner.Success()
 					}
 				}
-				ui.Warn(mongoUnsupportedWarning)
 			case config.DatabaseTypePostgreSQL:
 				if postgresReplicas > 0 {
 					spinner = ui.NewSpinner("Scaling up PostgreSQL")

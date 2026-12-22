@@ -260,7 +260,8 @@ Testkube is unavailable from step 1 until step 3 completes:
          --set convert.enabled=true
        kubectl wait --for=condition=complete job -n {{ .Release.Namespace }} --timeout=1h \
          -l app.kubernetes.io/name=testkube-convert,app.kubernetes.io/instance={{ .Release.Name }}
-  3. Start the API on PostgreSQL, keeping MongoDB until you have checked the data:
+  3. Start the API on PostgreSQL, keeping MongoDB until you have checked the data (and
+     turn testkube-api.autoscaling.enabled back on if you turned it off):
        {{ $upgrade }} \
          --set mongodb.enabled=true \
          --set postgresql.enabled=true --set testkube-api.postgresql.enabled=true
@@ -273,6 +274,12 @@ With an external MongoDB, leave mongodb.enabled off and set testkube-api.mongodb
 (or secretName/secretKey): the convert Job reads it there. With an external
 PostgreSQL, leave postgresql.enabled off and set testkube-api.postgresql.dsn (or
 secretName/secretKey).
+
+The --set flags apply to these upgrades only. Before any later upgrade, put
+postgresql.enabled=true, testkube-api.postgresql.enabled=true and the
+PostgreSQL connection in the values files you upgrade with, and remove any
+enabled: false they set for them: an ordinary upgrade from an older values file
+can otherwise remove PostgreSQL or the API's database connection.
 {{- end }}
 
 {{/*

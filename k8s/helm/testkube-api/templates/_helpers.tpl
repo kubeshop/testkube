@@ -481,12 +481,13 @@ Move this release's data from MongoDB to PostgreSQL with the convert tool before
 the API runs on PostgreSQL. Testkube is unavailable from step 1 until step 3
 completes:
 
-  1. Wait until no executions are running, then stop the API (with
-     autoscaling.enabled, also set it to false for steps 1 and 2) and wait for
-     its pods to go. With the API stopped, nothing is written to MongoDB:
+  1. Wait until no executions are running, then stop the API and wait for its
+     pods to go. With the API stopped, nothing is written to MongoDB. Autoscaling
+     stays off until step 3: with it on, replicaCount=0 does not stop the API:
        {{ $upgrade }} \
-         --set replicaCount=0 --set postgresql.enabled=true \
-         --set postgresql.dsn=<PostgreSQL DSN> --wait --timeout=10m
+         --set replicaCount=0 --set autoscaling.enabled=false \
+         --set postgresql.enabled=true --set postgresql.dsn=<PostgreSQL DSN> \
+         --wait --timeout=10m
        kubectl wait --for=delete pod -n {{ .Release.Namespace }} --timeout=10m \
          -l app.kubernetes.io/name={{ include "testkube-api.name" . }},app.kubernetes.io/instance={{ .Release.Name }}
   2. Copy the data with the convert tool, with the API still stopped. It exits 0
@@ -496,10 +497,13 @@ completes:
          --env=API_MONGO_DSN=<MongoDB DSN> --env=API_POSTGRES_DSN=<PostgreSQL DSN>
      (the DSNs are visible in the pod spec while it runs; pkg/convert/doc.go lists
      the tool's other settings, such as MongoDB TLS)
-  3. Start the API on PostgreSQL:
+  3. Start the API on PostgreSQL (set autoscaling.enabled=true again if it was on):
        {{ $upgrade }} \
          --set postgresql.enabled=true --set postgresql.dsn=<PostgreSQL DSN>
 
 With the DSN in a Secret, set postgresql.secretName and postgresql.secretKey
-instead of postgresql.dsn.
+instead of postgresql.dsn. The --set flags apply to these upgrades only: before
+any later upgrade, put postgresql.enabled=true and the PostgreSQL connection in
+the values files you upgrade with, and remove any postgresql.enabled: false they
+set, so the API keeps its database connection.
 {{- end }}
