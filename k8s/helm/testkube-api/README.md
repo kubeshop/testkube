@@ -20,7 +20,11 @@ A Helm chart for Testkube api
 | additionalVolumeMounts | list | `[]` |  |
 | additionalVolumes | list | `[]` |  |
 | affinity | object | `{}` |  |
+| allowHostPathVolumes | bool | `false` |  |
 | allowLowSecurityFields |  bool | `false` |  |
+| allowPrivilegedContainers | bool | `false` |  |
+| executionAdmissionPolicy.enabled | bool | `true` | ValidatingAdmissionPolicy (Kubernetes 1.30+) for the Jobs that the job service accounts create. Set false when the installer cannot create cluster-scoped resources. |
+| legacyJobSecretsAccess | bool | `false` | Temporary: give the job service account back the rights on Secrets that images older than the chart need. |
 | analyticsEnabled | bool | `true` |  |
 | autoscaling.annotations | object | `{}` |  |
 | autoscaling.enabled | bool | `false` |  |
@@ -80,7 +84,7 @@ A Helm chart for Testkube api
 | global.labels | object | `{}` |  |
 | global.nodeSelector | object | `{}` |  |
 | global.testWorkflows.createOfficialTemplates | bool | `true` |  |
-| global.testWorkflows.createServiceAccountTemplates | bool | `true` |  |
+| global.testWorkflows.createServiceAccountTemplates | bool | `false` |  |
 | global.testWorkflows.globalTemplate.enabled | bool | `false` |  |
 | global.testWorkflows.globalTemplate.external | bool | `false` |  |
 | global.testWorkflows.globalTemplate.name | string | `"global-template"` |  |
@@ -110,6 +114,7 @@ A Helm chart for Testkube api
 | jobContainerTemplate | string | `""` |  |
 | jobPodAnnotations | object | `{}` |  |
 | jobScraperTemplate | string | `""` |  |
+| jobAllowedServiceAccounts | list | `[]` |  |
 | jobServiceAccountName | string | `""` |  |
 | kubeVersion | string | `""` |  |
 | livenessProbe.initialDelaySeconds | int | `30` |  |

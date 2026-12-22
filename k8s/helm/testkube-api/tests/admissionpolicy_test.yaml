@@ -1,0 +1,34 @@
+suite: testkube-api execution admission policy
+templates:
+  - admissionpolicy.yaml
+release:
+  name: testkube
+  namespace: testkube
+capabilities:
+  apiVersions:
+    - admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy
+tests:
+  - it: covers the job service account and the execution namespaces
+    set:
+      jobAllowedServiceAccounts: [kube-tests]
+      executionNamespaces:
+        - namespace: other
+          jobServiceAccountName: other-job
+          generateTestJobRBAC: true
+          allowedServiceAccounts: [irsa]
+    asserts:
+      - matchRegex:
+          path: spec.matchConditions[0].expression
+          pattern: 'request.userInfo.username in \["system:serviceaccount:testkube:testkube-testkube-api-tests-job","system:serviceaccount:testkube:kube-tests","system:serviceaccount:other:other-job","system:serviceaccount:other:irsa"\]'
+        documentIndex: 0
+      - equal:
+          path: spec.variables[1].expression
+          value: '{"other":["other-job","irsa"],"testkube":["testkube-testkube-api-tests-job","kube-tests"]}'
+        documentIndex: 0
+
+  - it: can be turned off
+    set:
+      executionAdmissionPolicy.enabled: false
+    asserts:
+      - hasDocuments:
+          count: 0

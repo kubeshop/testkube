@@ -35,7 +35,11 @@ global:
     logsV2: false
     whitelistedContainers: init,logs,scraper
   testWorkflows:
-    createServiceAccountTemplates: true
+    ## Create TestWorkflowTemplates to easily use the service account.
+    ## The serviceaccount--fullaccess template runs a workflow as the AGENT service account (full access),
+    ## so it is disabled by default. To use it, also add the agent service account name to
+    ## jobAllowedServiceAccounts, otherwise the runner rejects the workflow.
+    createServiceAccountTemplates: false
     createOfficialTemplates: true
     globalTemplate:
       enabled: false
@@ -379,6 +383,8 @@ executionNamespaces:
 #    jobServiceAccountName: tests-job-default
 # -- Whether to generate RBAC for test job or use manually provided
 #    generateTestJobRBAC: true
+# -- Service accounts a test workflow may set in this namespace besides the job one ("*" allows any)
+#    allowedServiceAccounts: []
 
 ## default storage class name for PVC volumes
 defaultStorageClassName: ""
@@ -410,6 +416,24 @@ dockerImageVersion: ""
 
 ## allow to use low securiy fields for test workflow pod and container configurations
 allowLowSecurityFields: false
+
+## allow privileged containers (securityContext.privileged) in test workflow containers
+allowPrivilegedContainers: false
+
+## allow hostPath volumes in test workflow pods
+allowHostPathVolumes: false
+
+# -- ValidatingAdmissionPolicy (Kubernetes 1.30+) for the Jobs that the job service accounts create, such as the pods of
+# parallel steps and services. It applies the same rules as the runner (allowed service accounts, privileged containers,
+# hostPath, host namespaces) and refuses the Secrets with the credentials of this release. It needs permission to create
+# cluster-scoped resources; set it to false when the installer cannot.
+executionAdmissionPolicy:
+  enabled: true
+
+# -- Temporary: give the job service account back the rights on Secrets that images from before the narrowed role need (get
+# and deletecollection). Without them, their toolkit fails every workflow with services. Turn it on when the images are
+# older than the chart, or while executions with services run during the upgrade, and off again afterwards.
+legacyJobSecretsAccess: false
 
 ## default sizeLimit for internally generated emptyDir volumes (e.g. "256Mi", "1Gi")
 ## set this if your cluster enforces sizeLimit on emptyDir volumes via admission policies
@@ -615,6 +639,12 @@ testServiceAccount:
 
 ## Test Job ServiceAccount name
 jobServiceAccountName: ""
+
+## Service accounts a test workflow may set in spec.pod.serviceAccountName in the release namespace,
+## besides the job service account. "*" allows any account but the agent's own. With several agents or runners in one
+## namespace, "*" also covers the other agents. An account that several of them allow needs the job service accounts of
+## the others in each list as well, otherwise their admission policies refuse each other's services.
+jobAllowedServiceAccounts: []
 
 ## Security Context
 ## ref: https://kubernetes.io/docs/tasks/configure-pod-container/security-context/#set-the-security-context-for-a-pod

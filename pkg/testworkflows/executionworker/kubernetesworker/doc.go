@@ -24,7 +24,11 @@
 //
 // The default service account of the chosen namespace in Cluster.Namespaces replaces the default one of the runner.
 // For a source namespace it does so also when it is empty, so that Kubernetes uses the default account of that
-// namespace. A service account in spec.pod of the workflow wins over both.
+// namespace. A service account in spec.pod of the workflow wins over both, when it is in AllowedServiceAccountNames
+// of the namespace (JOB_ALLOWED_SERVICE_ACCOUNTS for the default namespace, TESTKUBE_EXECUTION_ALLOWED_SERVICE_ACCOUNTS
+// for the others, parsed by ParseAllowedServiceAccounts); the processor refuses any other one. The worker puts the
+// list of the execution namespace in the worker config, so the toolkit checks the pods of parallel steps and services
+// against the same list.
 //
 // # Agent API address
 //

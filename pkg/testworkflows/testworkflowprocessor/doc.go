@@ -19,4 +19,22 @@
 // independent of the resources of each container and of the default runner resources, which keep
 // applying to the containers. The cluster needs the `PodLevelResources` feature gate. An API
 // server without the gate drops the field silently, and the pod runs without pod-level resources.
+//
+// # Security gate
+//
+// The processor runs in the agent for the pod of an execution and in the toolkit for the pods of parallel steps and
+// services, with the same worker config, so both apply the same gate (security.go):
+//
+//   - `pod.serviceAccountName` is empty, the default service account of the namespace, or in `AllowedServiceAccounts`.
+//     `*` allows any but `ProtectedServiceAccount`, the agent's own. Otherwise the bundle fails.
+//   - A privileged container, an added capability outside the baseline Pod Security Standard set or another field that
+//     standard restricts needs `AllowPrivilegedContainers`, a hostPath volume `AllowHostPathVolumes`;
+//     `AllowLowSecurityFields` allows both, besides the host namespaces.
+//   - The job service account has no right on Secrets, so the pull secrets named in the workflow are mounted as files,
+//     only in the containers that start parallel workers or services. `action.Group` keeps such a step out of the
+//     containers of all other steps. A workflow without pull secrets keeps its containers as they were.
+//
+// Every container of the pod still holds the service account token, user steps too. With it a step can do what the role
+// of that account allows, such as creating a Job. The ValidatingAdmissionPolicy of the Helm charts applies the gate to
+// those Jobs too (Kubernetes 1.30+), but a Job may still mount a Secret of the namespace that is not the release's own.
 package testworkflowprocessor

@@ -1,0 +1,16 @@
+{{- if and .Values.executionAdmissionPolicy.enabled (.Capabilities.APIVersions.Has "admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy") }}
+{{- /* Same service account as JOB_SERVICE_ACCOUNT_NAME in deployment.yaml */ -}}
+{{- $jobSA := .Values.jobServiceAccountName }}
+{{- if and (not $jobSA) .Values.testServiceAccount.create }}
+{{- $jobSA = include "testkube-api.testServiceAccountName" . }}
+{{- end }}
+{{- $entries := list (dict "namespace" .Release.Namespace "serviceAccount" $jobSA "allowed" .Values.jobAllowedServiceAccounts) }}
+{{- range .Values.executionNamespaces }}
+{{- $entries = append $entries (dict "namespace" .namespace "serviceAccount" .jobServiceAccountName "allowed" (default (list) .allowedServiceAccounts)) }}
+{{- end }}
+{{- $secrets := list }}
+{{- range list .Values.cloud.existingSecret.name .Values.postgresql.secretName .Values.nats.secretName .Values.storage.secretNameAccessKeyId .Values.storage.secretNameSecretAccessKey .Values.mongodb.secretName .Values.mongodb.sslClientFileKeySecretName .Values.mongodb.sslClientFilePassKeySecretName }}
+{{- $secrets = append $secrets (default "" .) }}
+{{- end }}
+{{ include "testkube-api.executionAdmissionPolicy" (dict "root" . "entries" $entries "agentNamespace" .Release.Namespace "agentServiceAccount" (include "testkube-api.serviceAccountName" .) "secrets" $secrets) }}
+{{- end }}

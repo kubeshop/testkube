@@ -62,6 +62,40 @@ func getContainerConfigs(actions actiontypes.ActionList) (configs []testworkflow
 	return
 }
 
+// MarkPullSecretSteps marks the steps that start parallel workers or services, when the workflow has pull secrets.
+func MarkPullSecretSteps(actions actiontypes.ActionList, hasPullSecrets bool) {
+	for i := range actions {
+		if actions[i].Execute != nil {
+			actions[i].Execute.ReadsPullSecrets = hasPullSecrets && actions[i].Execute.StartsWorkers
+		}
+	}
+}
+
+// pullSecretSteps reports whether the actions run a step that reads the pull secrets, and whether they run any other.
+func pullSecretSteps(actions actiontypes.ActionList) (reads, other bool) {
+	for i := range actions {
+		if actions[i].Execute != nil {
+			reads = reads || actions[i].Execute.ReadsPullSecrets
+			other = other || !actions[i].Execute.ReadsPullSecrets
+		}
+	}
+	return
+}
+
+// ReadsPullSecrets reports whether a container group runs a step that reads the pull secrets from files.
+func ReadsPullSecrets(actions actiontypes.ActionList) bool {
+	reads, _ := pullSecretSteps(actions)
+	return reads
+}
+
+// mustStayApart reports whether two groups may not share a container: one reads the pull secrets and the other runs
+// any other step, such as a user command, that could read them too.
+func mustStayApart(g1, g2 actiontypes.ActionList) bool {
+	r1, o1 := pullSecretSteps(g1)
+	r2, o2 := pullSecretSteps(g2)
+	return (r1 && o2) || (r2 && o1)
+}
+
 func Group(actions actiontypes.ActionList, isolatedContainers bool) (groups actiontypes.ActionGroups) {
 	// Detect "start" and "execute" instructions
 	startIndexes := make([]int, 0)
@@ -124,6 +158,11 @@ merging:
 		// TODO: it shouldn't be needed, but it is
 		if i+1 >= len(groups) {
 			continue
+		}
+
+		// A step that reads the pull secrets never shares a container with another step
+		if mustStayApart(groups[i], groups[i+1]) {
+			continue merging
 		}
 
 		// Analyze consecutive groups

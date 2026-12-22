@@ -1,0 +1,25 @@
+{{- if and .Values.executionAdmissionPolicy.enabled (.Capabilities.APIVersions.Has "admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy") }}
+{{- $entries := list }}
+{{- $defaultSA := .Values.execution.default.serviceAccount.name }}
+{{- if and (not $defaultSA) .Values.execution.default.serviceAccount.autoCreate }}
+{{- $defaultSA = printf "exec-sa-%s" .Release.Name }}
+{{- end }}
+{{- $entries = append $entries (dict "namespace" (default .Release.Namespace .Values.execution.default.namespace) "serviceAccount" $defaultSA "allowed" .Values.execution.default.allowedServiceAccounts) }}
+{{- range $ns, $data := .Values.execution.additionalNamespaces }}
+{{- $sa := "" }}
+{{- $allowed := list }}
+{{- if $data }}
+{{- if $data.serviceAccount }}
+{{- $sa = $data.serviceAccount.name }}
+{{- if and (not $sa) $data.serviceAccount.autoCreate }}
+{{- $sa = printf "exec-sa-%s" $.Release.Name }}
+{{- end }}
+{{- end }}
+{{- $allowed = default (list) $data.allowedServiceAccounts }}
+{{- end }}
+{{- $entries = append $entries (dict "namespace" $ns "serviceAccount" $sa "allowed" $allowed) }}
+{{- end }}
+{{- $agentSA := .Values.pod.serviceAccount.name | default (printf "agent-sa-%s" .Release.Name) }}
+{{- $secrets := list (printf "%s-self-registration" (include "testkube-runner.fullname" .)) (default "" .Values.runner.secretRef.name) (default "" .Values.runner.register.tokenSecret.name) }}
+{{ include "testkube-runner.executionAdmissionPolicy" (dict "root" . "entries" $entries "agentNamespace" .Release.Namespace "agentServiceAccount" $agentSA "secrets" $secrets) }}
+{{- end }}

@@ -43,14 +43,14 @@ tests:
           path: subjects[0].name
           value: agent-sa-tk
 
-  - it: aexec-rb (agent → exec) binds agent-sa to exec-role
+  - it: aexec-agent-rb binds agent-sa to the full exec-agent-role
     documentSelector:
       path: metadata.name
-      value: aexec-rb-tk
+      value: aexec-agent-rb-tk
     asserts:
       - equal:
           path: roleRef.name
-          value: exec-role-tk
+          value: exec-agent-role-tk
       - equal:
           path: subjects[0].name
           value: agent-sa-tk
@@ -78,12 +78,12 @@ tests:
           path: subjects[0].name
           value: custom-agent
 
-  - it: places aexec-rb in execution.default.namespace when set
+  - it: places aexec-agent-rb in execution.default.namespace when set
     set:
       execution.default.namespace: jobs-ns
     documentSelector:
       path: metadata.name
-      value: aexec-rb-tk
+      value: aexec-agent-rb-tk
     asserts:
       - equal:
           path: metadata.namespace

@@ -5,10 +5,10 @@ release:
   name: tk
   namespace: testkube-dev
 tests:
-  - it: renders agent-role, agent-lease-access and exec-role by default
+  - it: renders agent-role, agent-lease-access, exec-agent-role and exec-role by default
     asserts:
       - hasDocuments:
-          count: 3
+          count: 4
       - equal:
           path: metadata.name
           value: agent-role-tk
@@ -19,8 +19,12 @@ tests:
         documentIndex: 1
       - equal:
           path: metadata.name
-          value: exec-role-tk
+          value: exec-agent-role-tk
         documentIndex: 2
+      - equal:
+          path: metadata.name
+          value: exec-role-tk
+        documentIndex: 3
 
   - it: agent-role grants the expected verbs on secrets and configmaps
     documentSelector:
@@ -273,14 +277,14 @@ tests:
   - it: no watchers role when listener and gitops both disabled
     asserts:
       - hasDocuments:
-          count: 3
+          count: 4
 
   - it: renders a watchers Role in the release namespace only when gitops.enabled with default namespaces
     set:
       gitops.enabled: true
     asserts:
       - hasDocuments:
-          count: 4
+          count: 5
       - equal:
           path: metadata.namespace
           value: testkube-dev
@@ -294,7 +298,7 @@ tests:
       gitops.namespaces: [team-a, team-b]
     asserts:
       - hasDocuments:
-          count: 6
+          count: 7
       - equal:
           path: kind
           value: Role
@@ -338,10 +342,57 @@ tests:
       gitops.namespaces: [team-a]
     asserts:
       - hasDocuments:
-          count: 4
+          count: 5
       - equal:
           path: metadata.namespace
           value: testkube-dev
         documentSelector:
           path: metadata.name
           value: watchers-role-tk
+
+  - it: exec-role (execution service account) cannot create pods nor touch secrets
+    documentSelector:
+      path: metadata.name
+      value: exec-role-tk
+    asserts:
+      - notMatchRegex:
+          path: rules[*].resources[0]
+          pattern: ^secrets$
+      - contains:
+          path: rules
+          content:
+            apiGroups: [""]
+            resources: [pods]
+            verbs: [get, watch, list, delete, deletecollection]
+      - notContains:
+          path: rules
+          content:
+            apiGroups: [""]
+            resources: [pods, secrets, configmaps, persistentvolumeclaims]
+            verbs: [get, watch, list, create, patch, update, delete, deletecollection]
+
+  - it: exec-role gets back only the Secrets rights an older toolkit needs with legacyJobSecretsAccess
+    set:
+      legacyJobSecretsAccess: true
+    documentSelector:
+      path: metadata.name
+      value: exec-role-tk
+    asserts:
+      - contains:
+          path: rules
+          content:
+            apiGroups: [""]
+            resources: [secrets]
+            verbs: [get, deletecollection]
+
+  - it: exec-agent-role keeps the full rights of the agent
+    documentSelector:
+      path: metadata.name
+      value: exec-agent-role-tk
+    asserts:
+      - contains:
+          path: rules
+          content:
+            apiGroups: [""]
+            resources: [pods, secrets, configmaps, persistentvolumeclaims]
+            verbs: [get, watch, list, create, patch, update, delete, deletecollection]

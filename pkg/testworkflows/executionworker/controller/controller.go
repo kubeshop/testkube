@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"slices"
 	"time"
 
 	"github.com/pkg/errors"
@@ -32,6 +33,8 @@ type ControllerOptions struct {
 	RunnerId                                 string
 	WorkflowLogsInsecureSkipTLSVerifyBackend bool
 	TLSRetry                                 TLSRetryConfig
+	// SkipSecretsCleanup leaves the Secrets alone in Cleanup (see CleanupOptions.SkipSecrets).
+	SkipSecretsCleanup bool
 }
 
 type LightweightNotification struct {
@@ -135,6 +138,7 @@ func New(parentCtx context.Context, clientSet kubernetes.Interface, namespace, i
 		watcher:                                  watcher,
 		workflowLogsInsecureSkipTLSVerifyBackend: workflowLogsInsecureSkipTLSVerifyBackend,
 		tlsRetry:                                 tlsRetry,
+		skipSecretsCleanup:                       skipsSecretsCleanup(opts),
 	}, nil
 }
 
@@ -149,6 +153,7 @@ type controller struct {
 	watcher                                  watchers.ExecutionWatcher
 	workflowLogsInsecureSkipTLSVerifyBackend bool
 	tlsRetry                                 TLSRetryConfig
+	skipSecretsCleanup                       bool
 }
 
 func (c *controller) Signature() []stage.Signature {
@@ -172,7 +177,7 @@ func (c *controller) Abort(ctx context.Context) error {
 }
 
 func (c *controller) Cleanup(ctx context.Context) error {
-	return Cleanup(ctx, c.clientSet, c.namespace, c.id)
+	return Cleanup(ctx, c.clientSet, c.namespace, c.id, CleanupOptions{SkipSecrets: c.skipSecretsCleanup})
 }
 
 func (c *controller) PodIP() (string, error) {
@@ -286,4 +291,9 @@ func (c *controller) Logs(parentCtx context.Context, follow bool) io.Reader {
 		}
 	}()
 	return reader
+}
+
+// skipsSecretsCleanup reports whether any of the options leaves the Secrets alone in Cleanup.
+func skipsSecretsCleanup(opts []ControllerOptions) bool {
+	return slices.ContainsFunc(opts, func(o ControllerOptions) bool { return o.SkipSecretsCleanup })
 }

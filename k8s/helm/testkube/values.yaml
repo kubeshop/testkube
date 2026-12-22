@@ -53,8 +53,11 @@ global:
   containerSecurityContext: {}
   # -- Test Workflows configuration
   testWorkflows:
-    # -- Create TestWorkflowTemplates to easily use the service account
-    createServiceAccountTemplates: true
+    # -- Create TestWorkflowTemplates to easily use the service account.
+    # The serviceaccount--fullaccess template runs a workflow as the AGENT service account (full access),
+    # so it is disabled by default. To use it, also add the agent service account name to
+    # testkube-api.jobAllowedServiceAccounts, otherwise the runner rejects the workflow.
+    createServiceAccountTemplates: false
     # -- Create TestWorkflowTemplates with automatically configured execution
     createOfficialTemplates: true
     # -- Image used by the built-in TestWorkflowTemplate installer hook Job
@@ -1180,6 +1183,8 @@ testkube-api:
   podStartTimeout: "30m"
   # -- SA that is used by a job. Can be annotated with the IAM Role Arn to access S3 service in AWS Cloud.
   jobServiceAccountName: ""
+  # -- Service accounts a test workflow may set in spec.pod.serviceAccountName besides the job service account. Use "*" to allow any.
+  jobAllowedServiceAccounts: []
   # -- target for cdevents emission via http(s)
   cdeventsTarget: ""
   # -- dashboard uri to be used in notification events
@@ -1217,6 +1222,24 @@ testkube-api:
 
   # -- allow to use low security fields for test workflow pod and container configurations
   allowLowSecurityFields: false
+
+  # -- allow privileged containers (securityContext.privileged) in test workflow containers
+  allowPrivilegedContainers: false
+
+  # -- allow hostPath volumes in test workflow pods
+  allowHostPathVolumes: false
+
+  # -- ValidatingAdmissionPolicy (Kubernetes 1.30+) for the Jobs that the job service accounts create, such as the pods of
+  # parallel steps and services. It applies the same rules as the runner (allowed service accounts, privileged containers,
+  # hostPath, host namespaces) and refuses the Secrets with the credentials of this release. It needs permission to create
+  # cluster-scoped resources; set it to false when the installer cannot.
+  executionAdmissionPolicy:
+    enabled: true
+
+  # -- Temporary: give the job service account back the rights on Secrets that images from before the narrowed role need (get
+  # and deletecollection). Without them, their toolkit fails every workflow with services. Turn it on when the images are
+  # older than the chart, or while executions with services run during the upgrade, and off again afterwards.
+  legacyJobSecretsAccess: false
 
   # Testkube log server parameters
   testkubeLogs:

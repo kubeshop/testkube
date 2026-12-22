@@ -7,11 +7,13 @@ import (
 	"os"
 	"strings"
 
+	"go.uber.org/zap"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/client-go/kubernetes"
 
 	"github.com/kubeshop/testkube/cmd/api-server/commons"
 	"github.com/kubeshop/testkube/internal/config"
+	"github.com/kubeshop/testkube/pkg/log"
 	"github.com/kubeshop/testkube/pkg/testworkflows/executionworker"
 	"github.com/kubeshop/testkube/pkg/testworkflows/executionworker/controller"
 	"github.com/kubeshop/testkube/pkg/testworkflows/executionworker/executionworkertypes"
@@ -32,9 +34,19 @@ func CreateExecutionWorker(
 	logAbortedDetails bool,
 	defaultNamespace string,
 ) executionworkertypes.Worker {
+	allowedServiceAccounts := kubernetesworker.ParseAllowedServiceAccounts(defaultNamespace, cfg.JobAllowedServiceAccounts, cfg.TestkubeExecutionAllowedServiceAccounts)
+	agentServiceAccount, err := ResolveAgentServiceAccount(cfg.AgentServiceAccountName, cfg.TestkubeNamespace, InClusterTokenPath)
+	if err != nil {
+		// Without the name, "*" could cover the agent service account, so it allows nothing then.
+		log.DefaultLogger.Errorw("the agent service account is unknown, so \"*\" in the allowed service accounts is ignored", "error", err)
+		allowedServiceAccounts = withoutWildcard(allowedServiceAccounts)
+	}
 	namespacesConfig := map[string]kubernetesworker.NamespaceConfig{}
 	for n, s := range serviceAccountNames {
-		namespacesConfig[n] = kubernetesworker.NamespaceConfig{DefaultServiceAccountName: s}
+		namespacesConfig[n] = kubernetesworker.NamespaceConfig{
+			DefaultServiceAccountName:  s,
+			AllowedServiceAccountNames: allowedServiceAccounts[n],
+		}
 	}
 	insecureRegistries := commons.TrimAndFilterRegistries(cfg.InsecureRegistries)
 	return executionworker.NewKubernetes(clientSet, processor, kubernetesworker.Config{
@@ -65,6 +77,9 @@ func CreateExecutionWorker(
 		CommonEnvVariables:                       commonEnvVariables,
 		LogAbortedDetails:                        logAbortedDetails,
 		AllowLowSecurityFields:                   cfg.AllowLowSecurityFields,
+		AllowPrivilegedContainers:                cfg.AllowPrivilegedContainers,
+		AllowHostPathVolumes:                     cfg.AllowHostPathVolumes,
+		AgentServiceAccountName:                  agentServiceAccount,
 		WorkflowLogsInsecureSkipTLSVerifyBackend: cfg.WorkflowLogsInsecureSkipTLSVerifyBackend,
 		TLSRetry: controller.TLSRetryConfig{
 			MaxAttempts:  cfg.WorkflowLogsTLSRetryMaxAttempts,
@@ -124,4 +139,20 @@ func clusterDomainFromResolvConf(r io.Reader, namespace string) string {
 		}
 	}
 	return defaultClusterDomain
+}
+
+// WarnWithoutExecutionAdmissionPolicy logs when the cluster cannot serve the ValidatingAdmissionPolicy that the
+// charts install for the execution service accounts (Kubernetes 1.30+). Without it nothing stops the
+// toolkit token from creating a Job with any pod template, so the operator should know.
+func WarnWithoutExecutionAdmissionPolicy(clientSet kubernetes.Interface, logger *zap.SugaredLogger) {
+	resources, err := clientSet.Discovery().ServerResourcesForGroupVersion("admissionregistration.k8s.io/v1")
+	if err == nil {
+		for _, r := range resources.APIResources {
+			if r.Name == "validatingadmissionpolicies" {
+				return
+			}
+		}
+	}
+	logger.Warnw("the cluster does not serve admissionregistration.k8s.io/v1 ValidatingAdmissionPolicy (Kubernetes 1.30+): "+
+		"the Jobs that the execution service accounts create are only checked by the runner, not at admission", "error", err)
 }

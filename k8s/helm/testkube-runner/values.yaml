@@ -126,6 +126,12 @@ execution:
       name: ""
       ## Extra annotations for the auto-created execution service account
       annotations: {}
+    ## Service accounts a workflow may set in spec.pod.serviceAccountName in the default execution namespace,
+    ## besides the default job service account. "*" allows any account but the agent's own. With several runners in one
+    ## namespace, "*" also covers the agents of the other runners, and the policy of this runner then checks their Jobs too.
+    ## An account that several runners of one namespace allow needs the job service accounts of the other runners
+    ## (exec-sa-<release>) in each list as well, otherwise their policies refuse each other's services.
+    allowedServiceAccounts: []
   ## Allow run in other namespaces
   additionalNamespaces:
   # another:
@@ -133,6 +139,8 @@ execution:
   #     autoCreate: true
   #     name: ""
   #     annotations: {}
+  #   ## Service accounts a workflow may set in this namespace besides the job one ("*" allows any)
+  #   allowedServiceAccounts: []
 
 cloud:
   ## URL of the Cloud Saas Control Plane
@@ -304,6 +312,24 @@ analyticsEnabled: true
 
 ## allow using low-security fields for test workflow pod and container configurations
 allowLowSecurityFields: false
+
+## allow privileged containers (securityContext.privileged) in test workflow containers
+allowPrivilegedContainers: false
+
+## allow hostPath volumes in test workflow pods
+allowHostPathVolumes: false
+
+## ValidatingAdmissionPolicy (Kubernetes 1.30+) for the Jobs that the job service accounts create, such as the pods of
+## parallel steps and services. It applies the same rules as the runner (allowed service accounts, privileged containers,
+## hostPath, host namespaces) and refuses the Secrets with the credentials of this release. It needs permission to create
+## cluster-scoped resources; set it to false when the installer cannot.
+executionAdmissionPolicy:
+  enabled: true
+
+## Temporary: give the job service account back the rights on Secrets that images from before the narrowed role need (get
+## and deletecollection). Without them, their toolkit fails every workflow with services. Turn it on when the images are
+## older than the chart, or while executions with services run during the upgrade, and off again afterwards.
+legacyJobSecretsAccess: false
 
 ## default sizeLimit for internally generated emptyDir volumes (e.g. "256Mi", "1Gi")
 ## set this if your cluster enforces sizeLimit on emptyDir volumes via admission policies
