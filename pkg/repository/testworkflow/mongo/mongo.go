@@ -865,6 +865,8 @@ func (r *MongoRepository) GetTestWorkflowMetrics(ctx context.Context, name strin
 			"starttime":   "$scheduledat",
 			"runnerid":    1,
 			"silentmode":  1,
+			// The field name ends with an underscore, because type is a keyword in Go.
+			"statusdetailstype": "$result.statusdetails.type_",
 		}},
 	}
 
@@ -878,14 +880,24 @@ func (r *MongoRepository) GetTestWorkflowMetrics(ctx context.Context, name strin
 		return metrics, err
 	}
 
-	var executions []testkube.ExecutionsMetricsExecutions
-	err = cursor.All(ctx, &executions)
+	var rows []struct {
+		testkube.ExecutionsMetricsExecutions `bson:",inline"`
+		StatusDetailsType                    string
+	}
+	err = cursor.All(ctx, &rows)
 
 	if err != nil {
 		return metrics, err
 	}
 
-	metrics = common.CalculateMetrics(executions, nil)
+	executions := make([]testkube.ExecutionsMetricsExecutions, len(rows))
+	statusDetailsTypes := make(map[string]string, len(rows))
+	for i, row := range rows {
+		executions[i] = row.ExecutionsMetricsExecutions
+		statusDetailsTypes[row.ExecutionId] = row.StatusDetailsType
+	}
+
+	metrics = common.CalculateMetrics(executions, statusDetailsTypes)
 
 	return metrics, nil
 }

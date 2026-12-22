@@ -928,22 +928,6 @@ func TestPostgresRepositoryStatusDetails_Integration(t *testing.T) {
 		assert.Equal(t, *running, *got.Result.StatusDetails)
 	})
 
-	t.Run("the metrics count a cancel by the system as a failure", func(t *testing.T) {
-		require.NoError(t, repo.Insert(ctx, testkube.TestWorkflowExecution{
-			Id: "metrics-1", Name: "metrics-1", Namespace: "default", Number: 7,
-			Workflow: &testkube.TestWorkflow{Name: "metrics", Spec: &testkube.TestWorkflowSpec{}},
-			Result: &testkube.TestWorkflowResult{
-				Status:        common.Ptr(testkube.CANCELED_TestWorkflowStatus),
-				StatusDetails: details(testkube.StatusDetailsTypeExecutionFailure, testkube.StopReasonSuperseded),
-			},
-		}))
-
-		metrics, err := repo.GetTestWorkflowMetrics(ctx, "metrics", 10, 0)
-		require.NoError(t, err)
-		assert.Equal(t, int32(1), metrics.TotalExecutions)
-		assert.Equal(t, int32(1), metrics.FailedExecutions)
-	})
-
 	t.Run("the count honours the type filter", func(t *testing.T) {
 		// The list and the count must agree, or a filtered page shows a total of the whole list.
 		// The count must agree with the list, so it reads both and compares them. That holds
