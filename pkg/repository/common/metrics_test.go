@@ -54,16 +54,16 @@ func TestCalculateMetrics_CountsFailures(t *testing.T) {
 		detailsType string
 		failed      int32
 	}{
-		"failed":                           {status: "failed", failed: 1},
-		"aborted":                          {status: "aborted", failed: 1},
-		"legacy timeout":                   {status: "timeout", failed: 1},
-		"canceled by the system":           {status: "canceled", detailsType: "execution-failure", failed: 1},
-		"canceled by a user":               {status: "canceled", detailsType: "user-cancel"},
-		"aborted by a user":                {status: "aborted", detailsType: "user-cancel"},
-		"canceled without details":         {status: "canceled"},
-		"legacy cancelled without details": {status: "cancelled"},
-		"passed":                           {status: "passed"},
-		"running":                          {status: "running"},
+		"failed":                             {status: "failed", failed: 1},
+		"aborted":                            {status: "aborted", failed: 1},
+		"timeout":                            {status: "timeout", failed: 1},
+		"canceled by the system":             {status: "canceled", detailsType: "execution-failure", failed: 1},
+		"canceled by a user":                 {status: "canceled", detailsType: "user-cancel"},
+		"aborted by a user":                  {status: "aborted", detailsType: "user-cancel"},
+		"canceled without details":           {status: "canceled"},
+		"cancelled spelling without details": {status: "cancelled"},
+		"passed":                             {status: "passed"},
+		"running":                            {status: "running"},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {

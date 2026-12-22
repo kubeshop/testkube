@@ -59,11 +59,14 @@ func CalculateMetrics(executionsMetrics []testkube.ExecutionsMetricsExecutions, 
 // is not a failure. A canceled execution without status details counts as such a stop.
 // testkube-cloud-api repeats this rule in flakiness.IsFailure, so change them together.
 func isFailure(status, statusDetailsType string) bool {
-	switch status {
-	case "failed", "aborted", "timeout":
-		return statusDetailsType != string(testkube.StatusDetailsTypeUserCancel)
-	case "canceled", "cancelled":
-		return statusDetailsType != "" && statusDetailsType != string(testkube.StatusDetailsTypeUserCancel)
+	if statusDetailsType == string(testkube.StatusDetailsTypeUserCancel) {
+		return false
+	}
+	switch testkube.ExecutionStatus(status) {
+	case testkube.FAILED_ExecutionStatus, testkube.ABORTED_ExecutionStatus, testkube.TIMEOUT_ExecutionStatus:
+		return true
+	case testkube.CANCELED_ExecutionStatus, "cancelled":
+		return statusDetailsType != ""
 	default:
 		return false
 	}
