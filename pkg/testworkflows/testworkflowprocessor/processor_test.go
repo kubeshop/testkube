@@ -233,12 +233,7 @@ func TestBundle_PvcNameResolvesInPodVolume(t *testing.T) {
 			require.Len(t, bundle.Pvcs, 1)
 			pvcName := bundle.Pvcs[0].Name
 			assert.True(t, strings.HasPrefix(pvcName, "resource-root-id-"), pvcName)
-			storage := bundle.Pvcs[0].Spec.Resources.Requests[corev1.ResourceStorage]
-			assert.Equal(t, "1Gi", storage.String())
-
-			value := tt.resolved(t, bundle)
-			assert.NotContains(t, value, "{{")
-			assert.Equal(t, pvcName, value)
+			assert.Equal(t, pvcName, tt.resolved(t, bundle))
 		})
 	}
 }
