@@ -13,11 +13,15 @@ import (
 )
 
 // mongoUnsupportedWarning is shown when disconnect restores an installation whose data is in
-// MongoDB: the API runs on PostgreSQL only, so it does not start until the data is moved.
-const mongoUnsupportedWarning = "This installation stores its data in MongoDB, which is no longer supported: " +
-	"testkube-api-server will not start until the data is moved to PostgreSQL. " +
-	"Run 'helm upgrade' on the Testkube release: the chart stops the upgrade and prints the steps " +
-	"that move the data with its convert Job."
+// MongoDB. Disconnect scales the original API server back up with the image it had, so an older
+// API server resumes on MongoDB; only one upgraded to a PostgreSQL-only version (v3.0.0 or later)
+// does not start until the data is moved. The CLI cannot tell which it is, so the warning is
+// conditional.
+const mongoUnsupportedWarning = "This installation stores its data in MongoDB. If its testkube-api-server " +
+	"has been upgraded to v3.0.0 or later, which no longer runs on MongoDB, it will not start until the " +
+	"data is moved to PostgreSQL: run 'helm upgrade' on the Testkube release, and the chart stops the " +
+	"upgrade and prints the steps that move the data with its convert Job. An older API server resumes " +
+	"on MongoDB as before."
 
 func NewDisconnectCmd() *cobra.Command {
 
