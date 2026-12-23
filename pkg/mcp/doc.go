@@ -5,7 +5,7 @@
 // points: `testkube mcp serve` (the CLI), the testkube/mcp-server Docker image, and the Control
 // Plane's /mcp endpoint for each environment.
 //
-// Tools are designed around interfaces. A new tool goes in Tools (tools.go), which NewMCPServer
+// Tools are designed around interfaces. A new tool goes in NewTools (tools/tools.go), which NewMCPServer
 // registers; the hosted list in testkube-cloud-api's mcp_handler.go still registers its own.
 //
 // Every request to the Control Plane carries MCPServerConfig.Source as its User-Agent,

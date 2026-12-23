@@ -17,13 +17,14 @@ import (
 	"github.com/mark3labs/mcp-go/server"
 
 	tkhttp "github.com/kubeshop/testkube/pkg/http"
+	"github.com/kubeshop/testkube/pkg/mcp/tools"
 	"github.com/kubeshop/testkube/pkg/ui"
 )
 
 const shttpReadHeaderTimeout = 10 * time.Second
 
 // NewMCPServer creates and configures a new Testkube MCP server
-func NewMCPServer(cfg MCPServerConfig, client Client) (*server.MCPServer, error) {
+func NewMCPServer(cfg MCPServerConfig, client tools.Client) (*server.MCPServer, error) {
 	if err := cfg.Validate(); err != nil {
 		return nil, fmt.Errorf("configuration validation failed: %v", err)
 	}
@@ -43,17 +44,17 @@ func NewMCPServer(cfg MCPServerConfig, client Client) (*server.MCPServer, error)
 		client = NewAPIClient(&cfg, httpClient)
 	}
 
-	skip := map[string]bool{}
+	var opts []tools.Option
 	if apiClient, ok := client.(*APIClient); ok && !cfg.SkipEndpointChecks {
 		ctx := context.Background()
-		skip["query_workflows"] = !apiClient.SupportsEndpoint(ctx, "/agent/test-workflows/definitions")
-		skip["query_executions"] = !apiClient.SupportsEndpoint(ctx, "/agent/test-workflow-executions/summaries")
-	}
-	for _, tool := range Tools(client, cfg.DashboardUrl, cfg.OrgId, cfg.EnvId) {
-		if !skip[tool.Tool.Name] {
-			mcpServer.AddTools(tool)
+		if !apiClient.SupportsEndpoint(ctx, "/agent/test-workflows/definitions") {
+			opts = append(opts, tools.WithSkipTools("query_workflows"))
+		}
+		if !apiClient.SupportsEndpoint(ctx, "/agent/test-workflow-executions/summaries") {
+			opts = append(opts, tools.WithSkipTools("query_executions"))
 		}
 	}
+	mcpServer.AddTools(tools.NewTools(client, cfg.DashboardUrl, cfg.OrgId, cfg.EnvId, opts...)...)
 
 	return mcpServer, nil
 }
@@ -61,7 +62,7 @@ func NewMCPServer(cfg MCPServerConfig, client Client) (*server.MCPServer, error)
 // ServeStdioMCP creates and starts an MCP server with the given configuration,
 // serving over stdio. This is a convenience function that wraps the entire server
 // lifecycle so callers don't need to depend on mcp-go directly.
-func ServeStdioMCP(cfg MCPServerConfig, client Client) error {
+func ServeStdioMCP(cfg MCPServerConfig, client tools.Client) error {
 	mcpServer, err := NewMCPServer(cfg, client)
 	if err != nil {
 		return fmt.Errorf("failed to create MCP server: %v", err)
@@ -99,7 +100,7 @@ func ServeStdioMCP(cfg MCPServerConfig, client Client) error {
 }
 
 // newSHTTPServer constructs the same authenticated transport used by the CLI and tests.
-func newSHTTPServer(cfg MCPServerConfig, client Client) (*server.StreamableHTTPServer, *http.Server, error) {
+func newSHTTPServer(cfg MCPServerConfig, client tools.Client) (*server.StreamableHTTPServer, *http.Server, error) {
 	// Direct callers must validate HTTP configuration even if Transport was omitted.
 	cfg.Transport = TransportSHTTP
 	if cfg.SHTTPConfig.Host == "" {
@@ -142,13 +143,13 @@ func authenticateSHTTP(token string, next http.Handler) http.Handler {
 }
 
 // ServeSHTTPMCP serves authenticated Streamable HTTP until interrupted.
-func ServeSHTTPMCP(cfg MCPServerConfig, client Client) error {
+func ServeSHTTPMCP(cfg MCPServerConfig, client tools.Client) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	return serveSHTTP(ctx, cfg, client)
 }
 
-func serveSHTTP(ctx context.Context, cfg MCPServerConfig, client Client) error {
+func serveSHTTP(ctx context.Context, cfg MCPServerConfig, client tools.Client) error {
 	transport, httpServer, err := newSHTTPServer(cfg, client)
 	if err != nil {
 		return err
@@ -182,7 +183,7 @@ func serveSHTTP(ctx context.Context, cfg MCPServerConfig, client Client) error {
 }
 
 // ServeMCP starts the MCP server using the configured transport type
-func ServeMCP(cfg MCPServerConfig, client Client) error {
+func ServeMCP(cfg MCPServerConfig, client tools.Client) error {
 	switch cfg.Transport {
 	case TransportSHTTP:
 		return ServeSHTTPMCP(cfg, client)
