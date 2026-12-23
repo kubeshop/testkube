@@ -207,11 +207,6 @@ func assignStageId(s stage.Stage, parentId string, used map[string]bool) {
 	group, isGroup := s.(stage.GroupStage)
 	if s.Id() == "" {
 		s.SetId(newStageId(s, parentId, used))
-		// The stage that runs the operation of a step owns the id of the step, because it writes the
-		// outputs of the step. Flatten gives a group id to that stage, so a new group id goes there too.
-		if isGroup && len(group.Children()) > 0 && group.Children()[0].Id() == "" {
-			group.Children()[0].SetId(s.Id())
-		}
 	}
 	if isGroup {
 		for _, child := range group.Children() {

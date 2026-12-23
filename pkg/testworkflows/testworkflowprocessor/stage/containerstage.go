@@ -31,6 +31,7 @@ type containerStage struct {
 	stageLifecycle
 	container Container
 	pure      bool
+	stepRef   string
 }
 
 type ContainerStage interface {
@@ -40,6 +41,11 @@ type ContainerStage interface {
 
 	SetPure(pure bool) ContainerStage
 	Pure() bool
+
+	// SetStepRef records the group of the step that this stage is a part of, for example the
+	// shell or the upload of the artifacts. A stage that is a step itself has no such group.
+	SetStepRef(ref string) ContainerStage
+	StepRef() string
 }
 
 func NewContainerStage(ref string, container Container) ContainerStage {
@@ -112,5 +118,14 @@ func (s *containerStage) Pure() bool {
 
 func (s *containerStage) SetPure(pure bool) ContainerStage {
 	s.pure = pure
+	return s
+}
+
+func (s *containerStage) StepRef() string {
+	return s.stepRef
+}
+
+func (s *containerStage) SetStepRef(ref string) ContainerStage {
+	s.stepRef = ref
 	return s
 }
