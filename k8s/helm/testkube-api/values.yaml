@@ -35,11 +35,7 @@ global:
     logsV2: false
     whitelistedContainers: init,logs,scraper
   testWorkflows:
-    ## Create TestWorkflowTemplates to easily use the service account.
-    ## The serviceaccount--fullaccess template runs a workflow as the AGENT service account (full access),
-    ## so it is disabled by default. To use it, also add the agent service account name to
-    ## jobAllowedServiceAccounts, otherwise the runner rejects the workflow.
-    createServiceAccountTemplates: false
+    createServiceAccountTemplates: true
     createOfficialTemplates: true
     globalTemplate:
       enabled: false
@@ -383,8 +379,6 @@ executionNamespaces:
 #    jobServiceAccountName: tests-job-default
 # -- Whether to generate RBAC for test job or use manually provided
 #    generateTestJobRBAC: true
-# -- Service accounts a test workflow may set in this namespace besides the job one ("*" allows any)
-#    allowedServiceAccounts: []
 
 ## default storage class name for PVC volumes
 defaultStorageClassName: ""
@@ -417,28 +411,9 @@ dockerImageVersion: ""
 ## allow to use low securiy fields for test workflow pod and container configurations
 allowLowSecurityFields: false
 
-## allow privileged containers (securityContext.privileged) in test workflow containers
-allowPrivilegedContainers: false
-
-## allow hostPath volumes in test workflow pods
-allowHostPathVolumes: false
-
 # -- Mount the service account token in every workflow pod. By default only a pod with a parallel step or services gets it,
-# or one whose workflow names an allowed service account.
+# or one whose workflow names a service account other than the default one.
 allowStepServiceAccountToken: false
-
-# -- ValidatingAdmissionPolicy (Kubernetes 1.30+) for the Jobs that the job service accounts create, such as the pods of
-# parallel steps and services. It applies the same rules as the runner (allowed service accounts, privileged containers,
-# hostPath, host namespaces) and refuses the Secrets with the credentials of this release. It needs permission to create
-# cluster-scoped resources; set it to false when the installer cannot.
-executionAdmissionPolicy:
-  enabled: true
-  # -- More Secrets of the release namespace that those Jobs may not use. The Secrets that the values of this chart name
-  # are always refused, except those in global.volumes, which the legacy test Jobs mount too.
-  protectedSecrets: []
-  # -- Secrets that those Jobs may use although the values of this chart name them, such as a CA bundle that workflows
-  # mount too.
-  sharedSecrets: []
 
 # -- Temporary: give the job service account back the rights on Secrets that images from before the narrowed role need (get
 # and deletecollection). Without them, their toolkit fails every workflow with services. Turn it on when the images are
@@ -649,12 +624,6 @@ testServiceAccount:
 
 ## Test Job ServiceAccount name
 jobServiceAccountName: ""
-
-## Service accounts a test workflow may set in spec.pod.serviceAccountName in the release namespace,
-## besides the job service account. "*" allows any account but the agent's own. With several agents or runners in one
-## namespace, "*" also covers the other agents. An account that several of them allow needs the job service accounts of
-## the others in each list as well, otherwise their admission policies refuse each other's services.
-jobAllowedServiceAccounts: []
 
 ## Security Context
 ## ref: https://kubernetes.io/docs/tasks/configure-pod-container/security-context/#set-the-security-context-for-a-pod

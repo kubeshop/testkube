@@ -63,10 +63,7 @@ func buildKubernetesWorkerConfig(cfg *testworkflowconfig.InternalConfig, debug b
 			DefaultRegistry:  cfg.Worker.DefaultRegistry,
 			// TODO: Fetch all the namespaces with service accounts?
 			Namespaces: map[string]kubernetesworker.NamespaceConfig{
-				cfg.Worker.Namespace: {
-					DefaultServiceAccountName:  cfg.Worker.DefaultServiceAccount,
-					AllowedServiceAccountNames: cfg.Worker.AllowedServiceAccounts,
-				},
+				cfg.Worker.Namespace: {DefaultServiceAccountName: cfg.Worker.DefaultServiceAccount},
 			},
 		},
 		ImageInspector: kubernetesworker.ImageInspectorConfig{
@@ -80,19 +77,13 @@ func buildKubernetesWorkerConfig(cfg *testworkflowconfig.InternalConfig, debug b
 		CommonEnvVariables:     cfg.Worker.CommonEnvVariables,
 		LogAbortedDetails:      debug,
 		AllowLowSecurityFields: cfg.Worker.AllowLowSecurityFields,
-		// The children of a parallel step or a service go through the same security gate as their parent.
-		AllowPrivilegedContainers:    cfg.Worker.AllowPrivilegedContainers,
-		AllowHostPathVolumes:         cfg.Worker.AllowHostPathVolumes,
+		// The pods of a parallel step or a service follow the same token rule as their parent.
 		AllowStepServiceAccountToken: cfg.Worker.AllowStepServiceAccountToken,
-		APIServerAudiences:           cfg.Worker.APIServerAudiences,
 		SkipSecretsCleanup:           true,
-		// Keep "*" from covering the agent service account in the pods of parallel workers and services as well.
-		AgentServiceAccountName: cfg.Worker.ProtectedServiceAccount,
-		AgentNamespace:          cfg.Worker.Namespace,
-		DisableResourceMetrics:  cfg.Worker.DisableResourceMetrics,
-		EmptyDirSizeLimit:       cfg.Worker.EmptyDirSizeLimit,
-		DefaultImagePullPolicy:  cfg.Worker.DefaultImagePullPolicy,
-		DefaultRunnerResources:  cfg.Worker.DefaultRunnerResources,
+		DisableResourceMetrics:       cfg.Worker.DisableResourceMetrics,
+		EmptyDirSizeLimit:            cfg.Worker.EmptyDirSizeLimit,
+		DefaultImagePullPolicy:       cfg.Worker.DefaultImagePullPolicy,
+		DefaultRunnerResources:       cfg.Worker.DefaultRunnerResources,
 		TLSRetry: controller.TLSRetryConfig{
 			MaxAttempts:  cfg.Worker.LogsTLSRetryMaxAttempts,
 			InitialDelay: cfg.Worker.LogsTLSRetryInitialDelay,

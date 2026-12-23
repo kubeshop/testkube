@@ -650,10 +650,8 @@ func (p *processor) Bundle(ctx context.Context, workflow *testworkflowsv1.TestWo
 	podSpec.Spec.InitContainers = containers[:len(containers)-1]
 	podSpec.Spec.Containers = containers[len(containers)-1:]
 
-	// Security gate, see security.go
-	if err = secureBundle(options, &podSpec, actionGroups, workflow.Spec); err != nil {
-		return nil, err
-	}
+	// Service account token and pull secrets, see clusteraccess.go
+	limitClusterAccess(options.Config.Worker, &podSpec.Spec, actionGroups, workflow.Spec)
 
 	// Build job spec
 	// TODO: Add ownerReferences in case of parent pod?

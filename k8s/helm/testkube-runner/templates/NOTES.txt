@@ -1,17 +1,3 @@
-{{- if eq (include "testkube-runner.executionAdmissionPolicy.status" .) "missing" }}
-
-WARNING: this cluster does not serve admissionregistration.k8s.io/v1 ValidatingAdmissionPolicy (Kubernetes 1.30+),
-or the chart was rendered without the cluster's API versions. The execution admission policy was not installed, so
-only the runner checks the Jobs that the job service accounts create. Upgrade the cluster, or render
-with --api-versions admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy, or set executionAdmissionPolicy.enabled=false
-to accept the risk.
-{{- end }}
-{{- if eq (include "testkube-runner.executionAdmissionPolicy.status" .) "shared-account" }}
-
-WARNING: the agent and the workflow pods share one service account. The execution admission policy cannot tell them apart, so
-it does not check the Jobs of parallel steps and services, and the workflow pods have the rights of the agent. Give the
-workflow pods their own service account (execution.default.serviceAccount).
-{{- end }}
 {{- if .Values.legacyJobSecretsAccess }}
 
 WARNING: legacyJobSecretsAccess is on, so the job service account can read the Secrets of the execution namespaces. It is

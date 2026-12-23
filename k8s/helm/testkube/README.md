@@ -160,7 +160,7 @@ kubectl label --overwrite crds scripts.tests.testkube.io app.kubernetes.io/manag
 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
-| global | object | `{"affinity":{},"annotations":{},"features":{"logsV2":false,"whitelistedContainers":"init,logs,scraper"},"imagePullSecrets":[],"imageRegistry":"","labels":{},"nodeSelector":{},"testWorkflows":{"createOfficialTemplates":true,"createServiceAccountTemplates":false,"globalTemplate":{"enabled":false,"name":"global-template","spec":{}}},"tls":{"caCertPath":""},"tolerations":[{"effect":"NoSchedule","key":"kubernetes.io/arch","operator":"Equal","value":"arm64"}],"volumes":{"additionalVolumeMounts":[],"additionalVolumes":[]}}` | Important! Please, note that this will override sub-chart image parameters. |
+| global | object | `{"affinity":{},"annotations":{},"features":{"logsV2":false,"whitelistedContainers":"init,logs,scraper"},"imagePullSecrets":[],"imageRegistry":"","labels":{},"nodeSelector":{},"testWorkflows":{"createOfficialTemplates":true,"createServiceAccountTemplates":true,"globalTemplate":{"enabled":false,"name":"global-template","spec":{}}},"tls":{"caCertPath":""},"tolerations":[{"effect":"NoSchedule","key":"kubernetes.io/arch","operator":"Equal","value":"arm64"}],"volumes":{"additionalVolumeMounts":[],"additionalVolumes":[]}}` | Important! Please, note that this will override sub-chart image parameters. |
 | global.affinity | object | `{}` | Affinity rules to add to all deployed Pods |
 | global.annotations | object | `{}` | Annotations to add to all deployed objects |
 | global.features.logsV2 | bool | `false` | Toggle whether to enable V2 log support |
@@ -169,9 +169,9 @@ kubectl label --overwrite crds scripts.tests.testkube.io app.kubernetes.io/manag
 | global.imageRegistry | string | `""` | Global Docker image registry |
 | global.labels | object | `{}` | Labels to add to all deployed objects |
 | global.nodeSelector | object | `{}` | Node labels to add to all deployed Pods |
-| global.testWorkflows | object | `{"createOfficialTemplates":true,"createServiceAccountTemplates":false,"globalTemplate":{"enabled":false,"name":"global-template","spec":{}}}` | Test Workflows configuration |
+| global.testWorkflows | object | `{"createOfficialTemplates":true,"createServiceAccountTemplates":true,"globalTemplate":{"enabled":false,"name":"global-template","spec":{}}}` | Test Workflows configuration |
 | global.testWorkflows.createOfficialTemplates | bool | `true` | Create TestWorkflowTemplates with automatically configured execution |
-| global.testWorkflows.createServiceAccountTemplates | bool | `false` | Create TestWorkflowTemplates to easily use the service account. The serviceaccount--fullaccess template runs a workflow as the AGENT service account (full access), so it is disabled by default. To use it, also add the agent service account name to testkube-api.jobAllowedServiceAccounts, otherwise the runner rejects the workflow. |
+| global.testWorkflows.createServiceAccountTemplates | bool | `true` | Create TestWorkflowTemplates to easily use the service account |
 | global.testWorkflows.globalTemplate | object | `{"enabled":false,"name":"global-template","spec":{}}` | Global TestWorkflowTemplate that will be automatically included for all executions |
 | global.testWorkflows.globalTemplate.enabled | bool | `false` | Is global template enabled |
 | global.testWorkflows.globalTemplate.name | string | `"global-template"` | Name of the global template |
@@ -263,12 +263,7 @@ kubectl label --overwrite crds scripts.tests.testkube.io app.kubernetes.io/manag
 | testkube-api.additionalVolumeMounts | list | `[]` | Additional volume mounts to be added |
 | testkube-api.additionalVolumes | list | `[]` | Additional volumes to be added |
 | testkube-api.allowLowSecurityFields |  bool | `false` | Allow to use low security fields for test workflow pod and container configurations
-| testkube-api.allowPrivilegedContainers | bool | `false` | Allow privileged containers (securityContext.privileged) in test workflow containers |
 | testkube-api.allowStepServiceAccountToken | bool | `false` | Mount the service account token in every workflow pod, also when no step needs it. |
-| testkube-api.allowHostPathVolumes | bool | `false` | Allow hostPath volumes in test workflow pods |
-| testkube-api.executionAdmissionPolicy.enabled | bool | `true` | ValidatingAdmissionPolicy (Kubernetes 1.30+) for the Jobs that the job service accounts create. Set false when the installer cannot create cluster-scoped resources. |
-| testkube-api.executionAdmissionPolicy.protectedSecrets | list | `[]` | More Secrets of the release namespace that those Jobs may not use. |
-| testkube-api.executionAdmissionPolicy.sharedSecrets | list | `[]` | Secrets that those Jobs may use although the values of this chart name them, such as a CA bundle that workflows mount too. |
 | testkube-api.legacyJobSecretsAccess | bool | `false` | Temporary: give the job service account back the rights on Secrets that images older than the chart need. |
 | testkube-api.analyticsEnabled | bool | `true` | Enable analytics for Testkube |
 | testkube-api.cdeventsTarget | string | `""` | target for cdevents emission via http(s) |
@@ -320,7 +315,6 @@ kubectl label --overwrite crds scripts.tests.testkube.io app.kubernetes.io/manag
 | testkube-api.initContainerResources | object | `{}` |  |
 | testkube-api.jobAnnotations | object | `{}` |  |
 | testkube-api.jobPodAnnotations | object | `{}` |  |
-| testkube-api.jobAllowedServiceAccounts | list | `[]` | Service accounts a test workflow may set in spec.pod.serviceAccountName besides the job service account. Use "*" to allow any. |
 | testkube-api.jobServiceAccountName | string | `""` | SA that is used by a job. Can be annotated with the IAM Role Arn to access S3 service in AWS Cloud. |
 | testkube-api.livenessProbe | object | `{"initialDelaySeconds":15}` | Testkube API Liveness probe parameters |
 | testkube-api.livenessProbe.initialDelaySeconds | int | `15` | Initial delay for liveness probe |

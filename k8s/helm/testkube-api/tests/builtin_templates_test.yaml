@@ -6,8 +6,6 @@ release:
   namespace: testkube
 tests:
   - it: installs templates through a hook Job instead of direct custom resource hooks
-    set:
-      global.testWorkflows.createServiceAccountTemplates: true
     asserts:
       - hasDocuments:
           count: 2
@@ -29,11 +27,6 @@ tests:
   - it: renders nothing when built-in templates are disabled
     set:
       global.testWorkflows.createServiceAccountTemplates: false
-    asserts:
-      - hasDocuments:
-          count: 0
-
-  - it: does not install serviceaccount--fullaccess by default
     asserts:
       - hasDocuments:
           count: 0

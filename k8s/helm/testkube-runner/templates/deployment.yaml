@@ -53,8 +53,10 @@ spec:
         {{- end }}
     spec:
       {{- include "global.images.renderPullSecrets" (dict "global" .Values.global "secretPath" .Values.images.agent.pullSecrets) | nindent 6 }}
-      {{- with include "testkube-runner.agentServiceAccountName" . }}
-      serviceAccountName: "{{ . }}"
+      {{- if .Values.pod.serviceAccount.name }}
+      serviceAccountName: "{{ .Values.pod.serviceAccount.name }}"
+      {{- else if .Values.pod.serviceAccount.autoCreate }}
+      serviceAccountName: "agent-sa-{{ .Release.Name }}"
       {{- end }}
       {{- if .Values.pod.priorityClassName }}
       priorityClassName: "{{ .Values.pod.priorityClassName }}"
@@ -240,21 +242,10 @@ spec:
             # Security
             - name: "ALLOW_LOW_SECURITY_FIELDS"
               value: "{{ .Values.allowLowSecurityFields }}"
-            - name: "ALLOW_PRIVILEGED_CONTAINERS"
-              value: "{{ .Values.allowPrivilegedContainers | default false }}"
-            - name: "ALLOW_HOST_PATH_VOLUMES"
-              value: "{{ .Values.allowHostPathVolumes | default false }}"
             - name: "ALLOW_STEP_SERVICE_ACCOUNT_TOKEN"
               value: "{{ .Values.allowStepServiceAccountToken | default false }}"
-            - name: "EXECUTION_ADMISSION_POLICY"
-              value: "{{ include "testkube-runner.executionAdmissionPolicy.status" . }}"
             - name: "LEGACY_JOB_SECRETS_ACCESS"
               value: "{{ .Values.legacyJobSecretsAccess | default false }}"
-            # The agent's own service account: "*" in an allow list never covers it
-            - name: "TESTKUBE_AGENT_SERVICE_ACCOUNT"
-              valueFrom:
-                fieldRef:
-                  fieldPath: spec.serviceAccountName
             {{- if .Values.emptyDirSizeLimit }}
             - name: "TESTKUBE_EMPTYDIR_SIZE_LIMIT"
               value: "{{ .Values.emptyDirSizeLimit }}"
@@ -275,10 +266,6 @@ spec:
             - name: "JOB_SERVICE_ACCOUNT_NAME"
               value: ""
             {{- end }}
-            {{- if .Values.execution.default.allowedServiceAccounts }}
-            - name: "JOB_ALLOWED_SERVICE_ACCOUNTS"
-              value: {{ join "," .Values.execution.default.allowedServiceAccounts | quote }}
-            {{- end }}
             {{- $executionNamespaces := "" }}
             {{- if .Values.execution.additionalNamespaces }}
             {{- range $ns, $data := .Values.execution.additionalNamespaces }}
@@ -297,16 +284,6 @@ spec:
             {{- end }}
             - name: "TESTKUBE_EXECUTION_NAMESPACES"
               value: "{{ $executionNamespaces }}"
-            {{- $allowedServiceAccounts := "" }}
-            {{- range $ns, $data := .Values.execution.additionalNamespaces }}
-            {{- if and $data $data.allowedServiceAccounts }}
-            {{- $allowedServiceAccounts = printf "%s%s%s=%s" $allowedServiceAccounts (ternary "" "," (eq $allowedServiceAccounts "")) $ns (join "|" $data.allowedServiceAccounts) }}
-            {{- end }}
-            {{- end }}
-            {{- if $allowedServiceAccounts }}
-            - name: "TESTKUBE_EXECUTION_ALLOWED_SERVICE_ACCOUNTS"
-              value: {{ $allowedServiceAccounts | quote }}
-            {{- end }}
             {{- end }}
 
             # Global template

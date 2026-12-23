@@ -303,35 +303,6 @@ rules:
 {{- end }}
 
 {{/*
-The service account of the agent. Empty means that the pod names none and runs as "default".
-*/}}
-{{- define "testkube-runner.agentServiceAccountName" -}}
-{{- if .Values.pod.serviceAccount.name -}}
-{{ .Values.pod.serviceAccount.name }}
-{{- else if .Values.pod.serviceAccount.autoCreate -}}
-agent-sa-{{ .Release.Name }}
-{{- end -}}
-{{- end }}
-
-{{/*
-The default service account of the workflow pods. Same as JOB_SERVICE_ACCOUNT_NAME in deployment.yaml, empty means "default".
-*/}}
-{{- define "testkube-runner.jobServiceAccountName" -}}
-{{- if .Values.execution.default.serviceAccount.name -}}
-{{ .Values.execution.default.serviceAccount.name }}
-{{- else if .Values.execution.default.serviceAccount.autoCreate -}}
-exec-sa-{{ .Release.Name }}
-{{- end -}}
-{{- end }}
-
-{{/*
-The default namespace of the workflow pods
-*/}}
-{{- define "testkube-runner.jobNamespace" -}}
-{{- default .Release.Namespace .Values.execution.default.namespace -}}
-{{- end }}
-
-{{/*
 Name of the Secret that holds the credentials given as plain values
 */}}
 {{- define "testkube-runner.credentials.name" -}}

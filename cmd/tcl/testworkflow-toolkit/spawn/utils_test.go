@@ -31,24 +31,14 @@ func TestBuildKubernetesWorkerConfig(t *testing.T) {
 			DisableResourceMetrics: true,
 			EmptyDirSizeLimit:      "256Mi",
 
-			AllowedServiceAccounts:       []string{"kube-tests"},
-			ProtectedServiceAccount:      "agent",
-			AllowPrivilegedContainers:    true,
-			AllowHostPathVolumes:         true,
 			AllowStepServiceAccountToken: true,
-			APIServerAudiences:           []string{"https://kubernetes.default.svc"},
 		},
 	}
 
 	workerCfg := buildKubernetesWorkerConfig(cfg, true)
 
-	// The pods of parallel workers and services pass the same gate, and the toolkit has no rights on Secrets.
-	assert.Equal(t, []string{"kube-tests"}, workerCfg.Cluster.Namespaces["namespace"].AllowedServiceAccountNames)
-	assert.Equal(t, "agent", workerCfg.AgentServiceAccountName)
-	assert.True(t, workerCfg.AllowPrivilegedContainers)
-	assert.True(t, workerCfg.AllowHostPathVolumes)
+	// The pods of parallel workers and services follow the same token rule, and the toolkit has no rights on Secrets.
 	assert.True(t, workerCfg.AllowStepServiceAccountToken)
-	assert.Equal(t, []string{"https://kubernetes.default.svc"}, workerCfg.APIServerAudiences)
 	assert.True(t, workerCfg.SkipSecretsCleanup)
 
 	assert.Equal(t, "cluster-id", workerCfg.Cluster.Id)

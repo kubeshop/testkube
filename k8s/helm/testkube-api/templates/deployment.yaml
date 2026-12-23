@@ -110,10 +110,6 @@ spec:
               value: "{{ .Release.Namespace }}"
             - name: JOB_SERVICE_ACCOUNT_NAME
               value: {{ if .Values.jobServiceAccountName }}"{{ .Values.jobServiceAccountName }}"{{ else if .Values.testServiceAccount.create }}{{ include "testkube-api.testServiceAccountName" . }}{{ else }}""{{ end }}
-            {{- if .Values.jobAllowedServiceAccounts }}
-            - name: JOB_ALLOWED_SERVICE_ACCOUNTS
-              value: {{ join "," .Values.jobAllowedServiceAccounts | quote }}
-            {{- end }}
             - name: APISERVER_FULLNAME
               value: "{{ include "testkube-api.fullname" . }}"
             - name: APISERVER_CONFIG
@@ -177,16 +173,6 @@ spec:
             {{- end }}
             - name: TESTKUBE_EXECUTION_NAMESPACES
               value: "{{ $value }}"
-            {{- $allowedSAs := "" }}
-            {{- range $rangeItem := .Values.executionNamespaces }}
-            {{- if $rangeItem.allowedServiceAccounts }}
-            {{- $allowedSAs = printf "%s%s%s=%s" $allowedSAs (ternary "" "," (eq $allowedSAs "")) $rangeItem.namespace (join "|" $rangeItem.allowedServiceAccounts) }}
-            {{- end }}
-            {{- end }}
-            {{- if $allowedSAs }}
-            - name: TESTKUBE_EXECUTION_ALLOWED_SERVICE_ACCOUNTS
-              value: {{ $allowedSAs | quote }}
-            {{- end }}
             {{- end }}
             {{- if .Values.global.tls.caCertPath }}
             - name: SSL_CERT_DIR
@@ -287,21 +273,10 @@ spec:
             {{- end }}
             - name: ALLOW_LOW_SECURITY_FIELDS
               value: "{{ .Values.allowLowSecurityFields }}"
-            - name: ALLOW_PRIVILEGED_CONTAINERS
-              value: "{{ .Values.allowPrivilegedContainers | default false }}"
-            - name: ALLOW_HOST_PATH_VOLUMES
-              value: "{{ .Values.allowHostPathVolumes | default false }}"
             - name: ALLOW_STEP_SERVICE_ACCOUNT_TOKEN
               value: "{{ .Values.allowStepServiceAccountToken | default false }}"
-            - name: EXECUTION_ADMISSION_POLICY
-              value: "{{ include "testkube-api.executionAdmissionPolicy.status" . }}"
             - name: LEGACY_JOB_SECRETS_ACCESS
               value: "{{ .Values.legacyJobSecretsAccess | default false }}"
-            # The agent's own service account: "*" in an allow list never covers it
-            - name: TESTKUBE_AGENT_SERVICE_ACCOUNT
-              valueFrom:
-                fieldRef:
-                  fieldPath: spec.serviceAccountName
             {{- if .Values.emptyDirSizeLimit }}
             - name: TESTKUBE_EMPTYDIR_SIZE_LIMIT
               value: "{{ .Values.emptyDirSizeLimit }}"

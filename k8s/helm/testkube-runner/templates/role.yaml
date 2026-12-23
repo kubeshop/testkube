@@ -193,8 +193,6 @@ rules:
 
 ---
 
----
-
 # Allow Agent or Execution to run executions in a default namespace
 {{- if or (or .Values.pod.serviceAccount.autoCreate .Values.execution.default.serviceAccount.autoCreate) $anyAdditionalNamespaceWithAutoCreate }}
 apiVersion: {{ include "global.capabilities.rbac.apiVersion" . }}

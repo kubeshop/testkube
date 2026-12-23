@@ -161,86 +161,6 @@ func TestWorker_BuildInternalConfig_SourceNamespace(t *testing.T) {
 	}
 }
 
-// The allow list is the one of the execution namespace, and the agent service account is protected only in its own.
-func TestWorker_BuildInternalConfig_SecurityGate(t *testing.T) {
-	tests := map[string]struct {
-		namespace     string
-		wantAllowed   []string
-		wantProtected string
-	}{
-		"agent namespace": {namespace: "ns", wantAllowed: []string{"kube-tests"}, wantProtected: "agent"},
-		"other namespace": {namespace: "src", wantAllowed: []string{"*"}},
-	}
-	for name, tt := range tests {
-		t.Run(name, func(t *testing.T) {
-			w := NewWorker(fake.NewSimpleClientset(), nil, Config{
-				Cluster: ClusterConfig{DefaultNamespace: "ns", Namespaces: map[string]NamespaceConfig{
-					"ns":  {DefaultServiceAccountName: "sa", AllowedServiceAccountNames: []string{"kube-tests"}},
-					"src": {DefaultServiceAccountName: "sa", AllowedServiceAccountNames: []string{"*"}},
-				}},
-				AgentNamespace:               "ns",
-				AgentServiceAccountName:      "agent",
-				AllowPrivilegedContainers:    true,
-				AllowHostPathVolumes:         true,
-				AllowStepServiceAccountToken: true,
-				APIServerAudiences:           []string{"https://kubernetes.default.svc"},
-			})
-			workflow := testworkflowsv1.TestWorkflow{Spec: testworkflowsv1.TestWorkflowSpec{
-				TestWorkflowSpecBase: testworkflowsv1.TestWorkflowSpecBase{Job: &testworkflowsv1.JobConfig{Namespace: tt.namespace}},
-			}}
-
-			cfg := w.buildInternalConfig("exec-1", "", testworkflowconfig.ExecutionConfig{Id: "exec-1"}, testworkflowconfig.ControlPlaneConfig{}, workflow, "")
-
-			assert.Equal(t, tt.wantAllowed, cfg.Worker.AllowedServiceAccounts)
-			assert.Equal(t, tt.wantProtected, cfg.Worker.ProtectedServiceAccount)
-			assert.True(t, cfg.Worker.AllowPrivilegedContainers)
-			assert.True(t, cfg.Worker.AllowHostPathVolumes)
-			assert.True(t, cfg.Worker.AllowStepServiceAccountToken)
-			assert.Equal(t, []string{"https://kubernetes.default.svc"}, cfg.Worker.APIServerAudiences)
-		})
-	}
-}
-
-// The execution admission policy allows the same two accounts in a namespace without a job service account.
-func TestWorker_BuildInternalConfig_NamespaceWithoutServiceAccount(t *testing.T) {
-	tests := map[string]struct {
-		namespace    string
-		named        string
-		agentAccount string
-		want         string
-	}{
-		"named default":                          {namespace: "bare", named: "default", want: "default"},
-		"no account named":                       {namespace: "bare", want: "sa"},
-		"another account named":                  {namespace: "bare", named: "other", want: "sa"},
-		"named default, namespace has its own":   {namespace: "src", named: "default", want: "sa-src"},
-		"named default, which is the agent's":    {namespace: "bare", named: "default", agentAccount: "default", want: "sa"},
-		"named default, namespace not supported": {namespace: "unknown", named: "default", want: "sa"},
-	}
-	for name, tt := range tests {
-		t.Run(name, func(t *testing.T) {
-			w := NewWorker(fake.NewSimpleClientset(), nil, Config{
-				Cluster: ClusterConfig{DefaultNamespace: "ns", Namespaces: map[string]NamespaceConfig{
-					"ns":   {DefaultServiceAccountName: "sa"},
-					"src":  {DefaultServiceAccountName: "sa-src"},
-					"bare": {},
-				}},
-				AgentNamespace:          "bare",
-				AgentServiceAccountName: tt.agentAccount,
-			})
-			workflow := testworkflowsv1.TestWorkflow{Spec: testworkflowsv1.TestWorkflowSpec{
-				TestWorkflowSpecBase: testworkflowsv1.TestWorkflowSpecBase{
-					Job: &testworkflowsv1.JobConfig{Namespace: tt.namespace},
-					Pod: &testworkflowsv1.PodConfig{ServiceAccountName: tt.named},
-				},
-			}}
-
-			cfg := w.buildInternalConfig("exec-1", "", testworkflowconfig.ExecutionConfig{Id: "exec-1"}, testworkflowconfig.ControlPlaneConfig{}, workflow, "")
-
-			assert.Equal(t, tt.want, cfg.Worker.DefaultServiceAccount)
-		})
-	}
-}
-
 type fakeInspector struct{}
 
 func (fakeInspector) Inspect(context.Context, string, string, corev1.PullPolicy, []string) (*imageinspector.Info, error) {
@@ -249,30 +169,32 @@ func (fakeInspector) Inspect(context.Context, string, string, corev1.PullPolicy,
 
 func (fakeInspector) ResolveName(_, image string) string { return image }
 
-// In a namespace without a job service account, a workflow may name "default" without an allow list, but its pod gets the
-// token only when the allow list covers that account.
-func TestWorker_DefaultServiceAccountToken(t *testing.T) {
+// A workflow that names a service account gets its token, also when that is "default" in a namespace without a job
+// service account.
+func TestWorker_NamedServiceAccountToken(t *testing.T) {
 	tests := map[string]struct {
-		allowed   []string
-		wantToken bool
+		namespace, named string
+		wantToken        bool
 	}{
-		"no allow list":       {},
-		"another one allowed": {allowed: []string{"kube-tests"}},
-		"default allowed":     {allowed: []string{"default"}, wantToken: true},
-		"any allowed":         {allowed: []string{AnyServiceAccount}, wantToken: true},
+		"none named":                         {namespace: "ns"},
+		"job service account named":          {namespace: "ns", named: "sa"},
+		"other account named":                {namespace: "ns", named: "kube-tests", wantToken: true},
+		"none named, bare namespace":         {namespace: "bare"},
+		"default named, bare namespace":      {namespace: "bare", named: "default", wantToken: true},
+		"default named, has another account": {namespace: "ns", named: "default", wantToken: true},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
 			w := NewWorker(fake.NewSimpleClientset(), nil, Config{
 				Cluster: ClusterConfig{DefaultNamespace: "ns", Namespaces: map[string]NamespaceConfig{
 					"ns":   {DefaultServiceAccountName: "sa"},
-					"bare": {AllowedServiceAccountNames: tt.allowed},
+					"bare": {},
 				}},
 			})
 			workflow := testworkflowsv1.TestWorkflow{Spec: testworkflowsv1.TestWorkflowSpec{
 				TestWorkflowSpecBase: testworkflowsv1.TestWorkflowSpecBase{
-					Job: &testworkflowsv1.JobConfig{Namespace: "bare"},
-					Pod: &testworkflowsv1.PodConfig{ServiceAccountName: "default"},
+					Job: &testworkflowsv1.JobConfig{Namespace: tt.namespace},
+					Pod: &testworkflowsv1.PodConfig{ServiceAccountName: tt.named},
 				},
 				Steps: []testworkflowsv1.Step{{StepOperations: testworkflowsv1.StepOperations{Shell: "echo hello"}}},
 			}}
@@ -281,10 +203,8 @@ func TestWorker_DefaultServiceAccountToken(t *testing.T) {
 			bundle, err := presets.NewPro(fakeInspector{}).Bundle(context.Background(), &workflow, testworkflowprocessor.BundleOptions{Config: cfg, ScheduledAt: time.Now()})
 
 			require.NoError(t, err)
-			spec := bundle.Job.Spec.Template.Spec
-			assert.Equal(t, "default", spec.ServiceAccountName)
-			noToken := spec.AutomountServiceAccountToken != nil && !*spec.AutomountServiceAccountToken
-			assert.Equal(t, tt.wantToken, !noToken)
+			automount := bundle.Job.Spec.Template.Spec.AutomountServiceAccountToken
+			assert.Equal(t, tt.wantToken, automount == nil || *automount)
 		})
 	}
 }

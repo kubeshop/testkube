@@ -11,22 +11,18 @@ import (
 	"github.com/kubeshop/testkube/internal/config"
 )
 
-func TestWarnAboutExecutionSecurity(t *testing.T) {
+func TestWarnAboutLegacyJobSecretsAccess(t *testing.T) {
 	tests := map[string]struct {
 		cfg  config.Config
 		want int
 	}{
-		"installed":           {cfg: config.Config{ExecutionAdmissionPolicy: "installed"}},
-		"turned off":          {cfg: config.Config{ExecutionAdmissionPolicy: "disabled"}},
-		"not rendered":        {cfg: config.Config{ExecutionAdmissionPolicy: "missing"}, want: 1},
-		"shared account":      {cfg: config.Config{ExecutionAdmissionPolicy: "shared-account"}, want: 1},
-		"unknown":             {want: 1},
-		"legacy Secrets role": {cfg: config.Config{ExecutionAdmissionPolicy: "installed", LegacyJobSecretsAccess: true}, want: 1},
+		"off": {},
+		"on":  {cfg: config.Config{LegacyJobSecretsAccess: true}, want: 1},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
 			core, logs := observer.New(zapcore.WarnLevel)
-			WarnAboutExecutionSecurity(&tt.cfg, zap.New(core).Sugar())
+			WarnAboutLegacyJobSecretsAccess(&tt.cfg, zap.New(core).Sugar())
 			assert.Equal(t, tt.want, logs.Len())
 		})
 	}

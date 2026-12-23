@@ -311,27 +311,11 @@ type Config struct {
 	TestkubeDockerImageVersion      string   `envconfig:"TESTKUBE_DOCKER_IMAGE_VERSION" default:""`
 	DisableDeprecatedTests          bool     `envconfig:"DISABLE_DEPRECATED_TESTS" default:"false"`
 	AllowLowSecurityFields          bool     `envconfig:"ALLOW_LOW_SECURITY_FIELDS" default:"false"`
-	// AllowPrivilegedContainers lets a workflow set securityContext.privileged on a container.
-	AllowPrivilegedContainers bool `envconfig:"ALLOW_PRIVILEGED_CONTAINERS" default:"false"`
-	// AllowHostPathVolumes lets a workflow mount a hostPath volume.
-	AllowHostPathVolumes bool `envconfig:"ALLOW_HOST_PATH_VOLUMES" default:"false"`
 	// AllowStepServiceAccountToken mounts the service account token in every workflow pod, also when no step of the
 	// workflow needs the Kubernetes API.
 	AllowStepServiceAccountToken bool `envconfig:"ALLOW_STEP_SERVICE_ACCOUNT_TOKEN" default:"false"`
-	// ExecutionAdmissionPolicy says whether the Helm chart rendered the admission policy for the Jobs of the job service
-	// accounts: "installed", "disabled" or "missing". The agent only logs a warning when it is not there.
-	ExecutionAdmissionPolicy string `envconfig:"EXECUTION_ADMISSION_POLICY" default:""`
 	// LegacyJobSecretsAccess says whether the job service account may still read Secrets, for a warning in the log.
-	LegacyJobSecretsAccess bool `envconfig:"LEGACY_JOB_SECRETS_ACCESS" default:"false"`
-	// JobAllowedServiceAccounts lists the service accounts, besides the default one, that a workflow may set in
-	// spec.pod.serviceAccountName in the default execution namespace. "*" allows any.
-	JobAllowedServiceAccounts string `envconfig:"JOB_ALLOWED_SERVICE_ACCOUNTS" default:""`
-	// TestkubeExecutionAllowedServiceAccounts is the same list for the other execution namespaces,
-	// in the form <namespace>=<sa1>|<sa2>,<namespace2>=<sa3>.
-	TestkubeExecutionAllowedServiceAccounts string `envconfig:"TESTKUBE_EXECUTION_ALLOWED_SERVICE_ACCOUNTS" default:""`
-	// AgentServiceAccountName is the service account of the agent itself (downward API spec.serviceAccountName).
-	// "*" in an allow list never covers it: a workflow gets it only when an administrator names it.
-	AgentServiceAccountName         string `envconfig:"TESTKUBE_AGENT_SERVICE_ACCOUNT" default:""`
+	LegacyJobSecretsAccess          bool   `envconfig:"LEGACY_JOB_SECRETS_ACCESS" default:"false"`
 	EnableK8sControllers            bool   `envconfig:"ENABLE_K8S_CONTROLLERS" default:"false"`
 	DisableOfficialTemplates        bool   `envconfig:"DISABLE_OFFICIAL_TEMPLATES" default:"false"`
 	TerminationLogPath              string `envconfig:"TERMINATION_LOG_PATH" default:"/dev/termination-log"`

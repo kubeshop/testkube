@@ -115,17 +115,9 @@ type WorkerConfig struct {
 	DisableResourceMetrics bool                   `json:"m,omitempty"`
 	EmptyDirSizeLimit      string                 `json:"z,omitempty"`
 
-	// The security gate of the processor. The toolkit runs the processor again for parallel steps and
-	// services, so the gate travels with the worker config.
-	AllowPrivilegedContainers    bool     `json:"ap,omitempty"`
-	AllowHostPathVolumes         bool     `json:"ah,omitempty"`
-	AllowStepServiceAccountToken bool     `json:"at,omitempty"`
-	AllowedServiceAccounts       []string `json:"as,omitempty"`
-	// APIServerAudiences are the token audiences that the Kubernetes API server accepts. Empty means unknown.
-	APIServerAudiences []string `json:"au,omitempty"`
-	// ProtectedServiceAccount is the agent service account when it lives in the execution namespace: "*" does not
-	// cover it.
-	ProtectedServiceAccount string `json:"ag,omitempty"`
+	// AllowStepServiceAccountToken mounts the service account token in every pod. The toolkit runs the processor again for
+	// parallel steps and services, so it travels with the worker config.
+	AllowStepServiceAccountToken bool `json:"at,omitempty"`
 
 	DefaultImagePullPolicy string                  `json:"Y,omitempty"`
 	DefaultRunnerResources ContainerResourceConfig `json:"D,omitempty"`

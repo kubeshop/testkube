@@ -126,12 +126,6 @@ execution:
       name: ""
       ## Extra annotations for the auto-created execution service account
       annotations: {}
-    ## Service accounts a workflow may set in spec.pod.serviceAccountName in the default execution namespace,
-    ## besides the default job service account. "*" allows any account but the agent's own. With several runners in one
-    ## namespace, "*" also covers the agents of the other runners, and the policy of this runner then checks their Jobs too.
-    ## An account that several runners of one namespace allow needs the job service accounts of the other runners
-    ## (exec-sa-<release>) in each list as well, otherwise their policies refuse each other's services.
-    allowedServiceAccounts: []
   ## Allow run in other namespaces
   additionalNamespaces:
   # another:
@@ -139,8 +133,6 @@ execution:
   #     autoCreate: true
   #     name: ""
   #     annotations: {}
-  #   ## Service accounts a workflow may set in this namespace besides the job one ("*" allows any)
-  #   allowedServiceAccounts: []
 
 cloud:
   ## URL of the Cloud Saas Control Plane
@@ -313,28 +305,9 @@ analyticsEnabled: true
 ## allow using low-security fields for test workflow pod and container configurations
 allowLowSecurityFields: false
 
-## allow privileged containers (securityContext.privileged) in test workflow containers
-allowPrivilegedContainers: false
-
-## allow hostPath volumes in test workflow pods
-allowHostPathVolumes: false
-
 ## Mount the service account token in every workflow pod. By default only a pod with a parallel step or services gets it,
-## or one whose workflow names an allowed service account.
+## or one whose workflow names a service account other than the default one.
 allowStepServiceAccountToken: false
-
-## ValidatingAdmissionPolicy (Kubernetes 1.30+) for the Jobs that the job service accounts create, such as the pods of
-## parallel steps and services. It applies the same rules as the runner (allowed service accounts, privileged containers,
-## hostPath, host namespaces) and refuses the Secrets with the credentials of this release. It needs permission to create
-## cluster-scoped resources; set it to false when the installer cannot.
-executionAdmissionPolicy:
-  enabled: true
-  ## More Secrets of the release namespace that those Jobs may not use. The Secrets that the values of this chart name
-  ## are always refused.
-  protectedSecrets: []
-  ## Secrets that those Jobs may use although the values of this chart name them, such as a CA bundle that workflows
-  ## mount too.
-  sharedSecrets: []
 
 ## Temporary: give the job service account back the rights on Secrets that images from before the narrowed role need (get
 ## and deletecollection). Without them, their toolkit fails every workflow with services. Turn it on when the images are

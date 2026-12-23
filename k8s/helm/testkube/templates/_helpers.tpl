@@ -154,8 +154,7 @@ app.kubernetes.io/name: testkube-convert
 {{- end }}
 
 {{/*
-Secret with the DSNs of the convert Job that are given as plain values. The execution admission policy of testkube-api
-protects it by this name.
+Secret with the DSNs of the convert Job that are given as plain values
 */}}
 {{- define "testkube.convert.credentialsName" -}}
 {{- printf "%s-convert-credentials" .Release.Name -}}

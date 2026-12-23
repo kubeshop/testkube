@@ -88,11 +88,7 @@ func NewWorker(clientSet kubernetes.Interface, processor testworkflowprocessor.P
 			FeatureFlags:                      config.FeatureFlags,
 			CommonEnvVariables:                config.CommonEnvVariables,
 			AllowLowSecurityFields:            config.AllowLowSecurityFields,
-			AllowPrivilegedContainers:         config.AllowPrivilegedContainers,
-			AllowHostPathVolumes:              config.AllowHostPathVolumes,
 			AllowStepServiceAccountToken:      config.AllowStepServiceAccountToken,
-			APIServerAudiences:                config.APIServerAudiences,
-			AllowedServiceAccounts:            config.Cluster.Namespaces[config.Cluster.DefaultNamespace].AllowedServiceAccountNames,
 			DisableResourceMetrics:            config.DisableResourceMetrics,
 			EmptyDirSizeLimit:                 config.EmptyDirSizeLimit,
 			DefaultImagePullPolicy:            config.DefaultImagePullPolicy,
@@ -133,22 +129,6 @@ func (w *worker) buildInternalConfig(resourceId, fsPrefix string, execution test
 	}
 	if ns, ok := w.config.Cluster.Namespaces[cfg.Worker.Namespace]; ok && ns.DefaultServiceAccountName != "" {
 		cfg.Worker.DefaultServiceAccount = ns.DefaultServiceAccountName
-	}
-	// The allow list belongs to the namespace the execution runs in.
-	cfg.Worker.AllowedServiceAccounts = w.config.Cluster.Namespaces[cfg.Worker.Namespace].AllowedServiceAccountNames
-	cfg.Worker.ProtectedServiceAccount = ""
-	if w.config.AgentServiceAccountName != "" && cfg.Worker.Namespace == w.config.AgentNamespace {
-		cfg.Worker.ProtectedServiceAccount = w.config.AgentServiceAccountName
-	}
-	// In a namespace without a job service account, a workflow may name the one Kubernetes would use there, unless it is
-	// the agent's. A workflow that names none keeps the default job service account. When the allow list covers that account
-	// too, it is a named one like any other, so its pod gets the token.
-	if ns, ok := w.config.Cluster.Namespaces[cfg.Worker.Namespace]; ok && ns.DefaultServiceAccountName == "" &&
-		workflow.Spec.Pod != nil && workflow.Spec.Pod.ServiceAccountName == testworkflowprocessor.KubernetesDefaultServiceAccount &&
-		cfg.Worker.ProtectedServiceAccount != testworkflowprocessor.KubernetesDefaultServiceAccount &&
-		!slices.Contains(ns.AllowedServiceAccountNames, testworkflowprocessor.KubernetesDefaultServiceAccount) &&
-		!slices.Contains(ns.AllowedServiceAccountNames, AnyServiceAccount) {
-		cfg.Worker.DefaultServiceAccount = testworkflowprocessor.KubernetesDefaultServiceAccount
 	}
 	return cfg
 }

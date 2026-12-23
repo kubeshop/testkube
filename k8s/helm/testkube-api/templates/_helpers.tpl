@@ -500,24 +500,6 @@ Define containerSecurityContext for MinIo
 {{- end }}
 
 {{/*
-The default service account of the workflow pods. Same as JOB_SERVICE_ACCOUNT_NAME in deployment.yaml, empty means "default".
-*/}}
-{{- define "testkube-api.jobServiceAccountName" -}}
-{{- if .Values.jobServiceAccountName -}}
-{{ .Values.jobServiceAccountName }}
-{{- else if .Values.testServiceAccount.create -}}
-{{ include "testkube-api.testServiceAccountName" . }}
-{{- end -}}
-{{- end }}
-
-{{/*
-The default namespace of the workflow pods
-*/}}
-{{- define "testkube-api.jobNamespace" -}}
-{{- .Release.Namespace -}}
-{{- end }}
-
-{{/*
 Name of the Secret that holds the credentials given as plain values
 */}}
 {{- define "testkube-api.credentials.name" -}}

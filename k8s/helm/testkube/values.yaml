@@ -53,11 +53,8 @@ global:
   containerSecurityContext: {}
   # -- Test Workflows configuration
   testWorkflows:
-    # -- Create TestWorkflowTemplates to easily use the service account.
-    # The serviceaccount--fullaccess template runs a workflow as the AGENT service account (full access),
-    # so it is disabled by default. To use it, also add the agent service account name to
-    # testkube-api.jobAllowedServiceAccounts, otherwise the runner rejects the workflow.
-    createServiceAccountTemplates: false
+    # -- Create TestWorkflowTemplates to easily use the service account
+    createServiceAccountTemplates: true
     # -- Create TestWorkflowTemplates with automatically configured execution
     createOfficialTemplates: true
     # -- Image used by the built-in TestWorkflowTemplate installer hook Job
@@ -1183,8 +1180,6 @@ testkube-api:
   podStartTimeout: "30m"
   # -- SA that is used by a job. Can be annotated with the IAM Role Arn to access S3 service in AWS Cloud.
   jobServiceAccountName: ""
-  # -- Service accounts a test workflow may set in spec.pod.serviceAccountName besides the job service account. Use "*" to allow any.
-  jobAllowedServiceAccounts: []
   # -- target for cdevents emission via http(s)
   cdeventsTarget: ""
   # -- dashboard uri to be used in notification events
@@ -1223,28 +1218,9 @@ testkube-api:
   # -- allow to use low security fields for test workflow pod and container configurations
   allowLowSecurityFields: false
 
-  # -- allow privileged containers (securityContext.privileged) in test workflow containers
-  allowPrivilegedContainers: false
-
-  # -- allow hostPath volumes in test workflow pods
-  allowHostPathVolumes: false
-
   # -- Mount the service account token in every workflow pod. By default only a pod with a parallel step or services gets it,
-  # or one whose workflow names an allowed service account.
+  # or one whose workflow names a service account other than the default one.
   allowStepServiceAccountToken: false
-
-  # -- ValidatingAdmissionPolicy (Kubernetes 1.30+) for the Jobs that the job service accounts create, such as the pods of
-  # parallel steps and services. It applies the same rules as the runner (allowed service accounts, privileged containers,
-  # hostPath, host namespaces) and refuses the Secrets with the credentials of this release. It needs permission to create
-  # cluster-scoped resources; set it to false when the installer cannot.
-  executionAdmissionPolicy:
-    enabled: true
-    # -- More Secrets of the release namespace that those Jobs may not use. The Secrets that the values of this chart name
-    # and those of the bundled databases are always refused.
-    protectedSecrets: []
-    # -- Secrets that those Jobs may use although the values of this chart name them, such as a CA bundle that workflows
-    # mount too.
-    sharedSecrets: []
 
   # -- Temporary: give the job service account back the rights on Secrets that images from before the narrowed role need (get
   # and deletecollection). Without them, their toolkit fails every workflow with services. Turn it on when the images are
