@@ -67,7 +67,6 @@ const (
 	maxVerificationWaitSeconds      = 300
 )
 
-// A2A task states; a task in any of the first four will not change again.
 const (
 	verificationCompleted = "TASK_STATE_COMPLETED"
 	verificationFailed    = "TASK_STATE_FAILED"
@@ -83,8 +82,6 @@ func verificationFinished(state string) bool {
 	return false
 }
 
-// verificationError words a client error. A 404 also hides a refusal (A2A off for the
-// organization), so the server's detail is appended; a refusal is already worded by the server.
 func verificationError(action string, err error) *mcp.CallToolResult {
 	if errors.Is(err, ErrVerificationUnavailable) {
 		detail := strings.TrimPrefix(err.Error(), ErrVerificationUnavailable.Error())
@@ -98,7 +95,7 @@ func verificationError(action string, err error) *mcp.CallToolResult {
 
 func VerifyChange(client VerificationStarter) (tool mcp.Tool, handler server.ToolHandlerFunc) {
 	tool = mcp.NewTool("verify_change",
-		toolHints(false, true, false, true), // runs the repository's required workflows
+		toolHints(false, true, false, true),
 		mcp.WithDescription(VerifyChangeDescription),
 		mcp.WithString("repository", mcp.Required(), mcp.Description(VerifyRepositoryDescription)),
 		mcp.WithString("branch", mcp.Required(), mcp.Description(VerifyBranchDescription)),
@@ -154,7 +151,6 @@ func getVerification(client VerificationGetter, interval, waitUnit time.Duration
 				`waitSeconds "%v" isn't valid. Use a whole number from 0 to %d, or leave it out to wait up to %d seconds.`,
 				request.GetArguments()["waitSeconds"], maxVerificationWaitSeconds, defaultVerificationWaitSeconds)), nil
 		}
-		// The first read runs on the caller's context: the wait limits polling, not that read.
 		v, err := client.GetVerification(ctx, taskID)
 		if err != nil {
 			return verificationError("read the verification", err), nil
@@ -165,7 +161,6 @@ func getVerification(client VerificationGetter, interval, waitUnit time.Duration
 		for !verificationFinished(v.State) && v.State == first && wait > 0 {
 			select {
 			case <-ctx.Done():
-				// The wait ended: report the last state read, not a timeout error.
 				return mcp.NewToolResultText(formatVerification(v)), nil
 			case <-time.After(interval):
 			}
@@ -183,7 +178,6 @@ func getVerification(client VerificationGetter, interval, waitUnit time.Duration
 	return tool, handler
 }
 
-// verificationWait reads waitSeconds, which clients send as a string or as a JSON number. 0 reads once.
 func verificationWait(value any, unit time.Duration) (wait time.Duration, valid bool) {
 	if value == nil || value == "" {
 		return defaultVerificationWaitSeconds * unit, true
@@ -195,7 +189,6 @@ func verificationWait(value any, unit time.Duration) (wait time.Duration, valid 
 	return time.Duration(seconds) * unit, true
 }
 
-// formatVerification is here and not in formatters because it reads this package's types.
 func formatVerification(v Verification) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Verification %s\n", v.TaskID)
@@ -206,7 +199,6 @@ func formatVerification(v Verification) string {
 			fmt.Fprintf(&b, "Reason: %s\n", v.Reason)
 		}
 	case v.State == verificationCompleted:
-		// A result part that fails to decode is skipped, so this is not "still running".
 		b.WriteString("The verification finished, but its result could not be read.\n")
 	case v.State == verificationFailed, v.State == verificationCanceled, v.State == verificationRejected:
 		fmt.Fprintf(&b, "The verification ended without a verdict (%s).\n", strings.ToLower(strings.TrimPrefix(v.State, "TASK_STATE_")))
