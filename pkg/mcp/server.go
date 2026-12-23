@@ -17,7 +17,6 @@ import (
 	"github.com/mark3labs/mcp-go/server"
 
 	tkhttp "github.com/kubeshop/testkube/pkg/http"
-	"github.com/kubeshop/testkube/pkg/mcp/tools"
 	"github.com/kubeshop/testkube/pkg/ui"
 )
 
@@ -44,108 +43,19 @@ func NewMCPServer(cfg MCPServerConfig, client Client) (*server.MCPServer, error)
 		client = NewAPIClient(&cfg, httpClient)
 	}
 
-	// Dashboard tools
-	mcpServer.AddTool(tools.BuildDashboardUrl(cfg.DashboardUrl, cfg.OrgId, cfg.EnvId))
-
-	// Workflow tools
-	mcpServer.AddTool(tools.ListWorkflows(client))
-	mcpServer.AddTool(tools.GetWorkflow(client))
-	mcpServer.AddTool(tools.GetWorkflowDefinition(client))
-	mcpServer.AddTool(tools.GetWorkflowMetrics(client))
-	mcpServer.AddTool(tools.CreateWorkflow(client))
-	mcpServer.AddTool(tools.UpdateWorkflow(client))
-	mcpServer.AddTool(tools.RunWorkflow(client))
-
-	// Workflow template tools
-	mcpServer.AddTool(tools.ListWorkflowTemplates(client))
-	mcpServer.AddTool(tools.GetWorkflowTemplateDefinition(client))
-	mcpServer.AddTool(tools.CreateWorkflowTemplate(client))
-	mcpServer.AddTool(tools.UpdateWorkflowTemplate(client))
-
-	// Query tools (JSONPath-based bulk queries)
-	// Only check backwards compatibility when using APIClient without SkipEndpointChecks
+	// Query tools exist only on Control Planes that answer their endpoints.
+	// Only check backwards compatibility when using APIClient without SkipEndpointChecks.
+	skip := map[string]bool{}
 	if apiClient, ok := client.(*APIClient); ok && !cfg.SkipEndpointChecks {
 		ctx := context.Background()
-		if apiClient.SupportsEndpoint(ctx, "/agent/test-workflows/definitions") {
-			mcpServer.AddTool(tools.QueryWorkflows(client))
-		}
-		if apiClient.SupportsEndpoint(ctx, "/agent/test-workflow-executions/summaries") {
-			mcpServer.AddTool(tools.QueryExecutions(client))
-		}
-	} else {
-		mcpServer.AddTool(tools.QueryWorkflows(client))
-		mcpServer.AddTool(tools.QueryExecutions(client))
+		skip["query_workflows"] = !apiClient.SupportsEndpoint(ctx, "/agent/test-workflows/definitions")
+		skip["query_executions"] = !apiClient.SupportsEndpoint(ctx, "/agent/test-workflow-executions/summaries")
 	}
-
-	// Schema tools (static content, no client needed)
-	mcpServer.AddTool(tools.GetWorkflowSchema())
-	mcpServer.AddTool(tools.GetExecutionSchema())
-
-	// Labels tools
-	mcpServer.AddTool(tools.ListLabels(client))
-
-	// Resource groups tools
-	mcpServer.AddTool(tools.ListResourceGroups(client))
-
-	// Credential tools
-	mcpServer.AddTool(tools.ListCredentials(client))
-
-	// Agent tools
-	mcpServer.AddTool(tools.ListAgents(client))
-
-	// Execution tools
-	mcpServer.AddTool(tools.FetchExecutionLogs(client))
-	mcpServer.AddTool(tools.ListExecutions(client))
-	mcpServer.AddTool(tools.LookupExecutionId(client))
-	mcpServer.AddTool(tools.GetExecutionInfo(client))
-	mcpServer.AddTool(tools.GetExecutionWorkflow(client))
-	mcpServer.AddTool(tools.CompareExecutionWorkflows(client))
-	mcpServer.AddTool(tools.GetWorkflowExecutionMetrics(client))
-	mcpServer.AddTool(tools.GetWorkflowResourceHistory(client))
-	mcpServer.AddTool(tools.WaitForExecutions(client))
-	mcpServer.AddTool(tools.AbortWorkflowExecution(client))
-	// Registered unconditionally — endpoint is parameterized and cannot be probed with SupportsEndpoint.
-	mcpServer.AddTool(tools.UpdateExecutionTags(client))
-
-	// Artifact tools
-	mcpServer.AddTool(tools.ListArtifacts(client))
-	mcpServer.AddTool(tools.ReadArtifact(client))
-	mcpServer.AddTool(tools.GetArtifactURL(client))
-
-	// Insight (ingested metrics) tools
-	mcpServer.AddTool(tools.ListInsightSeries(client))
-	mcpServer.AddTool(tools.ListInsightMetricKeys(client))
-	mcpServer.AddTool(tools.GetInsightMetricSeries(client))
-	mcpServer.AddTool(tools.ListInsightExecutions(client))
-
-	// Insights board tools. Registered unconditionally, like the insight tools:
-	// the board routes do not answer HEAD, so SupportsEndpoint cannot probe them.
-	mcpServer.AddTool(tools.ListBoards(client))
-	mcpServer.AddTool(tools.GetBoard(client))
-	mcpServer.AddTool(tools.CreateBoard(client))
-	mcpServer.AddTool(tools.UpdateBoard(client))
-	mcpServer.AddTool(tools.AddBoardReport(client))
-	mcpServer.AddTool(tools.UpdateBoardReport(client))
-	mcpServer.AddTool(tools.RemoveBoardReport(client))
-	mcpServer.AddTool(tools.DeleteBoard(client))
-	mcpServer.AddTool(tools.RenderBoard(client))
-
-	// Quality Gate tools. Registered unconditionally: the Control Plane answers
-	// every Quality Gate route with 404 while the feature is off, so the tools
-	// pass that message on instead of being probed (see tools/doc.go).
-	mcpServer.AddTool(tools.ListQualityGates(client))
-	mcpServer.AddTool(tools.GetQualityGate(client))
-	mcpServer.AddTool(tools.CreateQualityGate(client))
-	mcpServer.AddTool(tools.UpdateQualityGate(client))
-	mcpServer.AddTool(tools.DeleteQualityGate(client))
-	mcpServer.AddTool(tools.ListQualityGateEvaluations(client))
-	mcpServer.AddTool(tools.CreateQualityGateEvaluation(client))
-	mcpServer.AddTool(tools.GetQualityGateEvaluation(client))
-	mcpServer.AddTool(tools.RecomputeQualityGateEvaluation(client))
-	mcpServer.AddTool(tools.ListQualityGateEvaluationHistory(client))
-	mcpServer.AddTool(tools.DeleteQualityGateEvaluation(client))
-	mcpServer.AddTool(tools.ListQualityGateAttestations(client))
-	mcpServer.AddTool(tools.CreateQualityGateAttestation(client))
+	for _, tool := range Tools(client, cfg.DashboardUrl, cfg.OrgId, cfg.EnvId) {
+		if !skip[tool.Tool.Name] {
+			mcpServer.AddTools(tool)
+		}
+	}
 
 	return mcpServer, nil
 }
