@@ -252,8 +252,6 @@ func TestSHTTPLifecycle(t *testing.T) {
 	require.Error(t, serveSHTTP(t.Context(), cfg, nil))
 }
 
-// The CLI server must keep offering exactly today's tools, and drop the two query tools only
-// when the Control Plane does not answer their HEAD probe.
 func TestNewMCPServerToolNamesFollowEndpointProbes(t *testing.T) {
 	queryTools := []string{"query_workflows", "query_executions"}
 

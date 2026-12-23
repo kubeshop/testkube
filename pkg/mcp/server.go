@@ -43,8 +43,6 @@ func NewMCPServer(cfg MCPServerConfig, client Client) (*server.MCPServer, error)
 		client = NewAPIClient(&cfg, httpClient)
 	}
 
-	// Query tools exist only on Control Planes that answer their endpoints.
-	// Only check backwards compatibility when using APIClient without SkipEndpointChecks.
 	skip := map[string]bool{}
 	if apiClient, ok := client.(*APIClient); ok && !cfg.SkipEndpointChecks {
 		ctx := context.Background()
