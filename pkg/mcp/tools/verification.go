@@ -132,10 +132,10 @@ func VerifyChange(client VerificationStarter) (tool mcp.Tool, handler server.Too
 }
 
 func GetVerification(client VerificationGetter) (tool mcp.Tool, handler server.ToolHandlerFunc) {
-	return getVerification(client, defaultVerificationPollInterval)
+	return getVerification(client, defaultVerificationPollInterval, time.Second)
 }
 
-func getVerification(client VerificationGetter, interval time.Duration) (tool mcp.Tool, handler server.ToolHandlerFunc) {
+func getVerification(client VerificationGetter, interval, waitUnit time.Duration) (tool mcp.Tool, handler server.ToolHandlerFunc) {
 	tool = mcp.NewTool("get_verification",
 		readOnlyTool(),
 		mcp.WithDescription(GetVerificationDescription),
@@ -148,7 +148,7 @@ func getVerification(client VerificationGetter, interval time.Duration) (tool mc
 		if err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
 		}
-		wait, valid := verificationWait(request.GetArguments()["waitSeconds"])
+		wait, valid := verificationWait(request.GetArguments()["waitSeconds"], waitUnit)
 		if !valid {
 			return mcp.NewToolResultError(fmt.Sprintf(
 				`waitSeconds "%v" isn't valid. Use a whole number from 0 to %d, or leave it out to wait up to %d seconds.`,
@@ -184,15 +184,15 @@ func getVerification(client VerificationGetter, interval time.Duration) (tool mc
 }
 
 // verificationWait reads waitSeconds, which clients send as a string or as a JSON number. 0 reads once.
-func verificationWait(value any) (wait time.Duration, valid bool) {
+func verificationWait(value any, unit time.Duration) (wait time.Duration, valid bool) {
 	if value == nil || value == "" {
-		return defaultVerificationWaitSeconds * time.Second, true
+		return defaultVerificationWaitSeconds * unit, true
 	}
 	seconds, err := strconv.Atoi(fmt.Sprint(value))
 	if err != nil || seconds < 0 || seconds > maxVerificationWaitSeconds {
 		return 0, false
 	}
-	return time.Duration(seconds) * time.Second, true
+	return time.Duration(seconds) * unit, true
 }
 
 // formatVerification is here and not in formatters because it reads this package's types.
