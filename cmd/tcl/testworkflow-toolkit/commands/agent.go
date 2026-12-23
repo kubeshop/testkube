@@ -308,11 +308,11 @@ func (s *agentStep) printEvents(events []*cloud.AgentTurnEvent) {
 		text := event.GetText()
 		switch event.GetKind() {
 		case cloud.AgentTurnEventKind_AGENT_TURN_EVENT_KIND_TOOL_CALL:
-			line := "Tool call: " + event.GetTool()
-			if text != "" {
-				line += " " + text
+			if text == "" {
+				s.printf("Tool call: %s", event.GetTool())
+			} else {
+				s.printf("Tool call: %s %s", event.GetTool(), text)
 			}
-			s.printf("%s", line)
 		default:
 			s.printText(text)
 		}
