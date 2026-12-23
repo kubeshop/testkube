@@ -48,7 +48,6 @@ type a2aTask struct {
 	} `json:"artifacts"`
 }
 
-// verificationResult is the data part the quality-loop target attaches to its answer.
 type verificationResult struct {
 	Kind            string                  `json:"kind"`
 	Verdict         string                  `json:"verdict"`

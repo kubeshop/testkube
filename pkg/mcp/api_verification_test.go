@@ -39,8 +39,6 @@ const completedTask = `{"id":"t1","contextId":"c1","status":{"state":"TASK_STATE
 	"runs":[{"workflow":"ql-api","executionId":"e1","status":"failed","executionUrl":"https://x/e1"}],
 	"findings":[{"title":"f"}],"executionStatus":"failed","executionUrl":"https://x/e1"}}]}]}`
 
-// The message goes to the quality-loop target as a 1.0 SendMessage that returns at once, with the
-// commit in a data part and the prompt in a text part.
 func TestAPIClient_StartVerificationSendsTheCommitAndDecodesTheTask(t *testing.T) {
 	client, got := verificationServer(t, http.StatusOK, `{"jsonrpc":"2.0","id":1,"result":{"task":{"id":"t1","contextId":"c1","status":{"state":"TASK_STATE_WORKING"}}}}`)
 
@@ -64,7 +62,6 @@ func TestAPIClient_StartVerificationSendsTheCommitAndDecodesTheTask(t *testing.T
 	assert.Equal(t, tools.Verification{TaskID: "t1", State: "TASK_STATE_WORKING"}, v)
 }
 
-// Without a prompt there is no text part.
 func TestAPIClient_StartVerificationOmitsAnEmptyPrompt(t *testing.T) {
 	client, got := verificationServer(t, http.StatusOK, `{"result":{"task":{"id":"t1","status":{"state":"TASK_STATE_WORKING"}}}}`)
 
@@ -75,7 +72,6 @@ func TestAPIClient_StartVerificationOmitsAnEmptyPrompt(t *testing.T) {
 	assert.Len(t, msg["parts"], 1)
 }
 
-// A finished task carries the verdict, the runs and the findings in the data part of its answer.
 func TestAPIClient_GetVerificationDecodesTheResultOfACompletedTask(t *testing.T) {
 	client, got := verificationServer(t, http.StatusOK, `{"jsonrpc":"2.0","id":1,"result":`+completedTask+`}`)
 
@@ -96,7 +92,6 @@ func TestAPIClient_GetVerificationDecodesTheResultOfACompletedTask(t *testing.T)
 	assert.Equal(t, "https://x/e1", v.ExecutionURL)
 }
 
-// A task still running has no artifacts yet; only its state is known.
 func TestAPIClient_GetVerificationOfAWorkingTaskHasNoResult(t *testing.T) {
 	client, _ := verificationServer(t, http.StatusOK, `{"result":{"id":"t1","status":{"state":"TASK_STATE_WORKING"}}}`)
 
@@ -106,7 +101,6 @@ func TestAPIClient_GetVerificationOfAWorkingTaskHasNoResult(t *testing.T) {
 	assert.Equal(t, tools.Verification{TaskID: "t1", State: "TASK_STATE_WORKING"}, v)
 }
 
-// A JSON-RPC error arrives in a 2xx body; it is a refusal and keeps the server's text.
 func TestAPIClient_VerificationJSONRPCErrorIsARefusal(t *testing.T) {
 	client, _ := verificationServer(t, http.StatusOK, `{"jsonrpc":"2.0","id":1,"error":{"code":-32001,"message":"the branch head is not abc123"}}`)
 
@@ -118,7 +112,6 @@ func TestAPIClient_VerificationJSONRPCErrorIsARefusal(t *testing.T) {
 	assert.ErrorIs(t, err, tools.ErrVerificationRefused)
 }
 
-// A 404 means no verification target here, such as A2A being off; the problem text is kept.
 func TestAPIClient_VerificationNotFoundIsUnavailable(t *testing.T) {
 	client, _ := verificationServer(t, http.StatusNotFound, `{"title":"Not Found","detail":"A2A is not enabled for this organization"}`)
 
@@ -130,7 +123,6 @@ func TestAPIClient_VerificationNotFoundIsUnavailable(t *testing.T) {
 	assert.ErrorIs(t, err, tools.ErrVerificationUnavailable)
 }
 
-// Other statuses are not recoded, so a 403 is not mistaken for a missing target.
 func TestAPIClient_VerificationOtherStatusIsNotUnavailable(t *testing.T) {
 	client, _ := verificationServer(t, http.StatusForbidden, `{"detail":"no"}`)
 
