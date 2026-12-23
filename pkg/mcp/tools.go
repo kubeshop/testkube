@@ -7,8 +7,7 @@ import (
 	"github.com/kubeshop/testkube/pkg/mcp/tools"
 )
 
-// Tools returns every tool the Testkube MCP server offers, in registration order. It is the one
-// list shared by the CLI server and the Control Plane's hosted server, so a new tool is added here.
+// Tools returns every tool the CLI MCP server offers, in registration order; a new tool is added here.
 func Tools(client Client, dashboardURL, orgID, envID string) []server.ServerTool {
 	var list []server.ServerTool
 	add := func(tool mcp.Tool, handler server.ToolHandlerFunc) {
