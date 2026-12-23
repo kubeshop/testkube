@@ -67,4 +67,7 @@ type Client interface {
 	QualityGateEvaluationHistoryLister
 	QualityGateAttestationLister
 	QualityGateAttestationCreator
+
+	VerificationStarter
+	VerificationGetter
 }

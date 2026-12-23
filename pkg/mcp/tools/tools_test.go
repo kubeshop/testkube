@@ -76,6 +76,8 @@ func TestNewToolsRegistrationOrder(t *testing.T) {
 		"delete_quality_gate_evaluation",
 		"list_quality_gate_attestations",
 		"create_quality_gate_attestation",
+		"verify_change",
+		"get_verification",
 	}
 
 	assert.Equal(t, want, toolNames())
