@@ -14,7 +14,6 @@ func toolNames(opts ...Option) []string {
 	return got
 }
 
-// The CLI server's tool order is part of what clients see in tools/list; a reorder must be deliberate.
 func TestNewToolsRegistrationOrder(t *testing.T) {
 	want := []string{
 		"build_dashboard_url",
@@ -82,7 +81,6 @@ func TestNewToolsRegistrationOrder(t *testing.T) {
 	assert.Equal(t, want, toolNames())
 }
 
-// WithSkipTools must drop exactly the named tools, ignore unknown names, accumulate across calls and keep the rest in order.
 func TestNewToolsSkip(t *testing.T) {
 	all := toolNames()
 	skipped := map[string]bool{"query_workflows": true, "list_agents": true, "build_dashboard_url": true}

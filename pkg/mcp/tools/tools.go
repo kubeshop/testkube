@@ -12,8 +12,7 @@ type options struct {
 // Option customises NewTools.
 type Option func(*options)
 
-// WithSkipTools leaves the named tools out; unknown names are ignored and repeated calls add up. The
-// caller decides why a tool is dropped, so this package makes no request to find out.
+// WithSkipTools leaves the named tools out; unknown names are ignored and repeated calls add up.
 func WithSkipTools(names ...string) Option {
 	return func(o *options) {
 		for _, name := range names {
