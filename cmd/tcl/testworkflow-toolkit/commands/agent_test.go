@@ -307,6 +307,12 @@ func TestAgentStep_Run(t *testing.T) {
 			wantLog:    []string{"│ ;pass\n", "Tool call: tool args\n"},
 			wantAnswer: "ok\n\x05\x05;output",
 		},
+		"prints a tool call without arguments with only the tool name": {
+			start: agentReply{turn: &cloud.AgentTurn{Id: "turn-1", State: completed, SessionId: "session-1", Answer: "done",
+				Events: []*cloud.AgentTurnEvent{toolEvent("list_agents", "")}}},
+			wantLog:    []string{"Tool call: list_agents\n"},
+			wantAnswer: "done",
+		},
 		"prints each line of the AI Agent with the prefix and each line of the step without it": {
 			start: agentReply{turn: &cloud.AgentTurn{Id: "turn-1", State: working, SessionId: "session-1", Next: 0}},
 			gets: []agentReply{
