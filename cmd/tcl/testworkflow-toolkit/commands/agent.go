@@ -524,13 +524,13 @@ func (s *agentStep) printf(format string, args ...any) {
 
 // agentText puts initconstants.AgentTextPrefix before each line of text of the AI Agent.
 func agentText(text string) string {
-	return initconstants.AgentTextPrefix + removeHidden(agentLineBreaks.Replace(text))
+	return initconstants.AgentTextPrefix + initconstants.RemoveHidden(agentLineBreaks.Replace(text))
 }
 
 // stepText keeps a line of the step on one line. A line break in text of the AI Agent shows as the
 // two characters \n, so the AI Agent cannot add a line without the prefix.
 func stepText(text string) string {
-	return removeHidden(stepLineBreaks.Replace(text))
+	return initconstants.RemoveHidden(stepLineBreaks.Replace(text))
 }
 
 var (
@@ -542,18 +542,6 @@ var (
 // and paragraph separators also start a line in a log viewer, so they count as a line break.
 func lineBreakReplacer(newline string) *strings.Replacer {
 	return strings.NewReplacer("\r\n", newline, "\r", newline, "\n", newline, "\u2028", newline, "\u2029", newline)
-}
-
-// removeHidden removes each character that agentfiles.IsHidden reports, other than a line break
-// and a tab. Such a character can move the cursor or the text direction, and so hide the prefix
-// of a line. It also removes 0x01, which starts an instruction for the init process.
-func removeHidden(text string) string {
-	return strings.Map(func(r rune) rune {
-		if r != '\n' && r != '\t' && agentfiles.IsHidden(r) {
-			return -1
-		}
-		return r
-	}, text)
 }
 
 // logSafeError keeps the error that ends the step on one line of the log, because the error can
