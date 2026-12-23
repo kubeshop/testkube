@@ -12,12 +12,11 @@ import (
 )
 
 type fakeVerificationClient struct {
-	started  []VerificationRequest
-	startErr error
-	reads    []Verification
-	readErr  error
-	calls    int
-	// blockAfter makes reads after this many wait for ctx to end, like a slow server.
+	started    []VerificationRequest
+	startErr   error
+	reads      []Verification
+	readErr    error
+	calls      int
 	blockAfter int
 }
 
@@ -75,7 +74,6 @@ func TestVerifyChange_StartsAndSaysItIsRunning(t *testing.T) {
 	assert.Contains(t, resultText(t, result), "Still running")
 }
 
-// A refusal carries the fix (push the branch, ask for the Run role), so it is shown as the server worded it.
 func TestVerifyChange_PassesRefusalOn(t *testing.T) {
 	f := &fakeVerificationClient{startErr: fmt.Errorf("%w: push the branch first", ErrVerificationRefused)}
 	_, handler := VerifyChange(f)
@@ -84,7 +82,6 @@ func TestVerifyChange_PassesRefusalOn(t *testing.T) {
 	assert.Equal(t, "push the branch first", resultText(t, result))
 }
 
-// The 404 also hides refusals when A2A is off, so the server's detail follows the wording.
 func TestVerifyChange_UnavailableKeepsServerDetail(t *testing.T) {
 	f := &fakeVerificationClient{startErr: fmt.Errorf("%w: 404 not found", ErrVerificationUnavailable)}
 	_, handler := VerifyChange(f)
@@ -108,7 +105,6 @@ func TestGetVerification_FormatsFinalVerdict(t *testing.T) {
 	assert.NotContains(t, text, "Still running")
 }
 
-// The client skips a result part it cannot decode, so a completed task can arrive with no verdict.
 func TestGetVerification_CompletedWithoutVerdictIsNotRunning(t *testing.T) {
 	f := &fakeVerificationClient{reads: []Verification{{TaskID: "t1", State: "TASK_STATE_COMPLETED"}}}
 	_, handler := getVerification(f, time.Nanosecond, time.Second)
@@ -129,7 +125,6 @@ func TestGetVerification_PollsUntilStateChanges(t *testing.T) {
 	assert.Contains(t, text, "Verdict: passed")
 }
 
-// A state change that is not final, such as a request for input, ends the wait too.
 func TestGetVerification_StopsOnNonFinalStateChange(t *testing.T) {
 	f := &fakeVerificationClient{reads: []Verification{
 		{TaskID: "t1", State: "TASK_STATE_WORKING"},
@@ -141,7 +136,6 @@ func TestGetVerification_StopsOnNonFinalStateChange(t *testing.T) {
 	assert.Equal(t, 2, f.calls)
 }
 
-// waitSeconds 0 reads once, whatever the state.
 func TestGetVerification_ZeroWaitReadsOnce(t *testing.T) {
 	f := &fakeVerificationClient{reads: []Verification{{TaskID: "t1", State: "TASK_STATE_WORKING"}}}
 	_, handler := getVerification(f, time.Nanosecond, time.Second)
@@ -169,7 +163,6 @@ func TestGetVerification_PassesRefusalOn(t *testing.T) {
 	assert.Equal(t, "task not found", resultText(t, result))
 }
 
-// The wait running out while the state is unchanged is a result, not an error.
 func TestGetVerification_WaitEndingReportsLastState(t *testing.T) {
 	working := []Verification{{TaskID: "t1", State: "TASK_STATE_WORKING"}}
 	tests := map[string]struct {

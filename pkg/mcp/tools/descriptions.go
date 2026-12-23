@@ -280,7 +280,6 @@ The outcome is updated when an execution in the subject finishes and when an att
 - decisions: {"waive": [collaborators], "hold": [collaborators]}: who may waive or hold an evaluation, as {"kind": "user", "email": "..."}. Empty means nobody.
 - description: free text.`
 
-	// Verification tool descriptions
 	VerifyChangeDescription = `Verify a pushed commit by running the workflows its repository requires. Returns a taskId at once while the runs continue: call get_verification with it for the verdict.
 Needs a person's sign-in; an API token is refused. The branch must be pushed and the commit must be its tip.`
 
