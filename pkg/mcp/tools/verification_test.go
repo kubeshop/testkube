@@ -27,7 +27,10 @@ func (f *fakeVerificationClient) StartVerification(_ context.Context, req Verifi
 	return Verification{TaskID: "t1", State: "TASK_STATE_WORKING"}, nil
 }
 
-func (f *fakeVerificationClient) GetVerification(context.Context, string) (Verification, error) {
+func (f *fakeVerificationClient) GetVerification(ctx context.Context, _ string) (Verification, error) {
+	if err := ctx.Err(); err != nil {
+		return Verification{}, err
+	}
 	if f.readErr != nil {
 		return Verification{}, f.readErr
 	}

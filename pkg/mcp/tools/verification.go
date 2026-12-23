@@ -154,13 +154,13 @@ func getVerification(client VerificationGetter, interval time.Duration) (tool mc
 				`waitSeconds "%v" isn't valid. Use a whole number from 0 to %d, or leave it out to wait up to %d seconds.`,
 				request.GetArguments()["waitSeconds"], maxVerificationWaitSeconds, defaultVerificationWaitSeconds)), nil
 		}
-		ctx, cancel := context.WithTimeout(ctx, wait)
-		defer cancel()
-
+		// The first read runs on the caller's context: the wait limits polling, not that read.
 		v, err := client.GetVerification(ctx, taskID)
 		if err != nil {
 			return verificationError("read the verification", err), nil
 		}
+		ctx, cancel := context.WithTimeout(ctx, wait)
+		defer cancel()
 		first := v.State
 		for !verificationFinished(v.State) && v.State == first && wait > 0 {
 			select {
