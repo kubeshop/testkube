@@ -161,9 +161,8 @@ Manage the Quality Gates of the current environment and read their verdicts. A g
 **Note for maintainers:** When adding new tools to `pkg/mcp/tools/`, ensure that:
 
 1. The tool follows the interface-based design pattern (see existing tools for examples)
-2. The tool is registered in both:
-   - `pkg/mcp/server.go` (`NewMCPServer` function) for CLI mode
-   - Control plane's `mcp_handler.go` (`createMCPServer` function) for embedded mode
+2. The tool is added to `Tools` in `pkg/mcp/tools.go`, which `NewMCPServer` registers for CLI mode; the
+   control plane's `mcp_handler.go` (`createMCPServer` function) still registers its own list for embedded mode
 3. If the tool requires a new client method, implement it in both:
    - `pkg/mcp/api.go` (`APIClient`) for HTTP-based CLI access
    - Control plane's `mcp_client.go` (`HandlerClient`) for direct handler invocation
