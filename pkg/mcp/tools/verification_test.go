@@ -17,6 +17,8 @@ type fakeVerificationClient struct {
 	reads    []Verification
 	readErr  error
 	calls    int
+	// blockAfter makes reads after this many wait for ctx to end, like a slow server.
+	blockAfter int
 }
 
 func (f *fakeVerificationClient) StartVerification(_ context.Context, req VerificationRequest) (Verification, error) {
@@ -33,6 +35,10 @@ func (f *fakeVerificationClient) GetVerification(ctx context.Context, _ string) 
 	}
 	if f.readErr != nil {
 		return Verification{}, f.readErr
+	}
+	if f.blockAfter > 0 && f.calls >= f.blockAfter {
+		<-ctx.Done()
+		return Verification{}, ctx.Err()
 	}
 	v := f.reads[min(f.calls, len(f.reads)-1)]
 	f.calls++
@@ -93,7 +99,7 @@ func TestGetVerification_FormatsFinalVerdict(t *testing.T) {
 		Runs:     []VerificationRun{{Workflow: "e2e", ExecutionID: "e1", Status: "failed", ExecutionURL: "https://x/e1"}},
 		Findings: []json.RawMessage{json.RawMessage(`{"kind":"test","evidence":"timeout in login"}`)},
 	}}}
-	_, handler := getVerification(f, time.Nanosecond)
+	_, handler := getVerification(f, time.Nanosecond, time.Second)
 	text := resultText(t, callTool(t, handler, map[string]any{"taskId": "t1"}))
 	assert.Contains(t, text, "Verdict: failed")
 	assert.Contains(t, text, "Commit: abc")
@@ -105,7 +111,7 @@ func TestGetVerification_FormatsFinalVerdict(t *testing.T) {
 // The client skips a result part it cannot decode, so a completed task can arrive with no verdict.
 func TestGetVerification_CompletedWithoutVerdictIsNotRunning(t *testing.T) {
 	f := &fakeVerificationClient{reads: []Verification{{TaskID: "t1", State: "TASK_STATE_COMPLETED"}}}
-	_, handler := getVerification(f, time.Nanosecond)
+	_, handler := getVerification(f, time.Nanosecond, time.Second)
 	text := resultText(t, callTool(t, handler, map[string]any{"taskId": "t1"}))
 	assert.Contains(t, text, "could not be read")
 	assert.NotContains(t, text, "Still running")
@@ -117,7 +123,7 @@ func TestGetVerification_PollsUntilStateChanges(t *testing.T) {
 		{TaskID: "t1", State: "TASK_STATE_WORKING"},
 		{TaskID: "t1", State: "TASK_STATE_COMPLETED", Verdict: "passed"},
 	}}
-	_, handler := getVerification(f, time.Nanosecond)
+	_, handler := getVerification(f, time.Nanosecond, time.Second)
 	text := resultText(t, callTool(t, handler, map[string]any{"taskId": "t1"}))
 	assert.Equal(t, 3, f.calls)
 	assert.Contains(t, text, "Verdict: passed")
@@ -130,7 +136,7 @@ func TestGetVerification_StopsOnNonFinalStateChange(t *testing.T) {
 		{TaskID: "t1", State: "TASK_STATE_INPUT_REQUIRED"},
 		{TaskID: "t1", State: "TASK_STATE_COMPLETED", Verdict: "passed"},
 	}}
-	_, handler := getVerification(f, time.Nanosecond)
+	_, handler := getVerification(f, time.Nanosecond, time.Second)
 	callTool(t, handler, map[string]any{"taskId": "t1"})
 	assert.Equal(t, 2, f.calls)
 }
@@ -138,7 +144,7 @@ func TestGetVerification_StopsOnNonFinalStateChange(t *testing.T) {
 // waitSeconds 0 reads once, whatever the state.
 func TestGetVerification_ZeroWaitReadsOnce(t *testing.T) {
 	f := &fakeVerificationClient{reads: []Verification{{TaskID: "t1", State: "TASK_STATE_WORKING"}}}
-	_, handler := getVerification(f, time.Nanosecond)
+	_, handler := getVerification(f, time.Nanosecond, time.Second)
 	text := resultText(t, callTool(t, handler, map[string]any{"taskId": "t1", "waitSeconds": "0"}))
 	assert.Equal(t, 1, f.calls)
 	assert.Contains(t, text, "Still running")
@@ -146,7 +152,7 @@ func TestGetVerification_ZeroWaitReadsOnce(t *testing.T) {
 
 func TestGetVerification_RejectsBadWaitAndMissingTask(t *testing.T) {
 	f := &fakeVerificationClient{reads: []Verification{{State: "TASK_STATE_WORKING"}}}
-	_, handler := getVerification(f, time.Nanosecond)
+	_, handler := getVerification(f, time.Nanosecond, time.Second)
 	for _, wait := range []any{"-1", "301", "soon"} {
 		result := callTool(t, handler, map[string]any{"taskId": "t1", "waitSeconds": wait})
 		assert.True(t, result.IsError, wait)
@@ -157,8 +163,28 @@ func TestGetVerification_RejectsBadWaitAndMissingTask(t *testing.T) {
 
 func TestGetVerification_PassesRefusalOn(t *testing.T) {
 	f := &fakeVerificationClient{readErr: fmt.Errorf("%w: task not found", ErrVerificationRefused)}
-	_, handler := getVerification(f, time.Nanosecond)
+	_, handler := getVerification(f, time.Nanosecond, time.Second)
 	result := callTool(t, handler, map[string]any{"taskId": "t1"})
 	assert.True(t, result.IsError)
 	assert.Equal(t, "task not found", resultText(t, result))
+}
+
+// The wait running out while the state is unchanged is a result, not an error.
+func TestGetVerification_WaitEndingReportsLastState(t *testing.T) {
+	working := []Verification{{TaskID: "t1", State: "TASK_STATE_WORKING"}}
+	tests := map[string]struct {
+		f        *fakeVerificationClient
+		interval time.Duration
+	}{
+		"deadline fires between polls": {&fakeVerificationClient{reads: working}, time.Hour},
+		"deadline cuts off a poll":     {&fakeVerificationClient{reads: working, blockAfter: 1}, time.Nanosecond},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			_, handler := getVerification(tt.f, tt.interval, time.Millisecond)
+			res := callTool(t, handler, map[string]any{"taskId": "t1", "waitSeconds": "5"})
+			assert.False(t, res.IsError, resultText(t, res))
+			assert.Contains(t, resultText(t, res), "Still running")
+		})
+	}
 }
