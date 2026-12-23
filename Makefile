@@ -364,7 +364,7 @@ devbox: $(CLI_BIN) ## Build the CLI and start a devbox agent in DEVBOX_NAMESPACE
 	@$(CLI_BIN) devbox --namespace $${DEVBOX_NAMESPACE}
 
 .PHONY: dev
-dev: run-mongo run-nats run-api ## Start MongoDB and NATS containers, then run the API server (needs Docker)
+dev: run-nats run-api ## Start a NATS container, then run the API server (needs Docker; set API_POSTGRES_DSN, the API runs on PostgreSQL only)
 
 # ==================== Testing ====================
 ##@ Testing

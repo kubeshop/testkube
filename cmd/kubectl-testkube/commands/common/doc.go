@@ -44,7 +44,7 @@
 // `testkube upgrade --reuse-values` passes Helm's --reuse-values. Helm applies --set over reused
 // values, so in that mode prepareCommonHelmArgs sends only the settings of flags the user passed
 // (HelmOptions.ExplicitFlags, sendsFlag and sendsAnyFlag in helper.go): a flag default such as
-// --no-postgres=true would otherwise silently turn off what the release had enabled. A new
+// --no-postgres=false would otherwise silently override what the release had set. A new
 // flag-derived Helm setting must go through sendsFlag.
 //
 // Never gate on a value being non-empty: ProcessMasterFlags composes a runner's control plane
@@ -53,4 +53,16 @@
 // must name every flag ProcessMasterFlags reads for an address, the --*-uri-override flags
 // included, or that flag is silently ignored. A runner's disabled MinIO, MongoDB and PostgreSQL
 // are always sent.
+//
+// # Database defaults
+//
+// The API server stores its data in PostgreSQL only: MongoDB is no longer supported, and an
+// installation still on it moves its data with the testkube chart's convert Job. The CLI
+// installs PostgreSQL unless --no-postgres is passed (for an external database configured in
+// the values). --no-mongo is deprecated: MongoDB is never installed, and when the flag is sent
+// it only turns the bundled MongoDB off (mongodb.enabled=false). Neither flag sends
+// testkube-api.mongodb or testkube-api.postgresql, so a database configured in the values is
+// kept. An upgrade of a release whose API still runs on MongoDB is stopped by the chart's
+// preflight guard (k8s/helm/testkube/templates/database-preflight.yaml), whose message gives
+// the migration steps.
 package common

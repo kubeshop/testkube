@@ -229,3 +229,143 @@ the Job is always built from the same Testkube release as the API.
 {{- end }}
 {{- printf "%s/%s%s%s" $registryName $image.repository $separator $tag -}}
 {{- end }}
+
+{{/*
+The MongoDB notice and the steps that move an installation's data to PostgreSQL.
+Shared by NOTES.txt and the preflight guard so both give the same instructions.
+
+The API runs on PostgreSQL only. The copy runs with the API stopped
+(testkube-api.replicaCount=0) for its whole duration: a standalone installation
+has no maintenance mode, and with no API no execution is submitted, no cron,
+trigger or webhook fires and no record is edited, so nothing written to MongoDB
+during the copy is lost. Stopping the API and the copy are two upgrades: scaling
+to zero is asynchronous, so a Job created in the same upgrade could start while
+API pods still write to MongoDB.
+*/}}
+{{- define "testkube.mongodbMigrationSteps" -}}
+{{- $apiName := (index .Values "testkube-api" | default dict).nameOverride | default "testkube-api" -}}
+{{- $upgrade := printf "helm upgrade %s kubeshop/testkube -n %s -f <your values>" .Release.Name .Release.Namespace -}}
+MongoDB is no longer supported: the Testkube API stores its data in PostgreSQL only.
+Move this installation's data from MongoDB to PostgreSQL with the convert Job.
+Testkube is unavailable from step 1 until step 3 completes:
+
+  1. Wait until no executions are running, then stop the API and deploy
+     PostgreSQL next to MongoDB; --wait holds until PostgreSQL is ready, so the
+     convert Job can connect. Then wait for the API pods to go. With the API
+     stopped, nothing is written to MongoDB (with testkube-api.autoscaling.enabled,
+     also set it to false for steps 1 and 2):
+       {{ $upgrade }} \
+         --set testkube-api.replicaCount=0 --set mongodb.enabled=true \
+         --set postgresql.enabled=true --set testkube-api.postgresql.enabled=true \
+         --wait --timeout=10m
+       kubectl wait --for=delete pod -n {{ .Release.Namespace }} --timeout=10m \
+         -l app.kubernetes.io/name={{ $apiName }},app.kubernetes.io/instance={{ .Release.Name }}
+  2. Copy the data, with the API still stopped:
+       {{ $upgrade }} \
+         --set testkube-api.replicaCount=0 --set mongodb.enabled=true \
+         --set postgresql.enabled=true --set testkube-api.postgresql.enabled=true \
+         --set convert.enabled=true
+       kubectl wait --for=condition=complete job -n {{ .Release.Namespace }} --timeout=1h \
+         -l app.kubernetes.io/name=testkube-convert,app.kubernetes.io/instance={{ .Release.Name }}
+  3. Start the API on PostgreSQL, keeping MongoDB until you have checked the data (and
+     turn testkube-api.autoscaling.enabled back on if you turned it off):
+       {{ $upgrade }} \
+         --set mongodb.enabled=true \
+         --set postgresql.enabled=true --set testkube-api.postgresql.enabled=true
+  4. Remove MongoDB:
+       {{ $upgrade }} \
+         --set mongodb.enabled=false \
+         --set postgresql.enabled=true --set testkube-api.postgresql.enabled=true
+
+With an external MongoDB, leave mongodb.enabled off and set testkube-api.mongodb.dsn
+(or secretName/secretKey): the convert Job reads it there. With an external
+PostgreSQL, leave postgresql.enabled off and set testkube-api.postgresql.dsn (or
+secretName/secretKey).
+
+The --set flags apply to these upgrades only. Before any later upgrade, put
+postgresql.enabled=true, testkube-api.postgresql.enabled=true and the
+PostgreSQL connection in the values files you upgrade with, and remove any
+enabled: false they set for them: an ordinary upgrade from an older values file
+can otherwise remove PostgreSQL or the API's database connection.
+{{- end }}
+
+{{/*
+"true" when the API Deployment of this release still runs on MongoDB, else empty:
+a container sets API_MONGO_DSN and no API_POSTGRES_DSN (a DSN counts with a
+non-empty value or a valueFrom reference). The API is found by its DSN env,
+whatever its name, among the Deployments of this release (Helm's
+meta.helm.sh/release-name annotation). `lookup` reads the cluster as the
+previous release left it, and is empty under helm template, Argo CD and dry
+runs, where this is always empty.
+Usage: {{ if include "testkube.apiOnMongo" . }}
+*/}}
+{{- define "testkube.apiOnMongo" -}}
+{{- $release := .Release.Name -}}
+{{- $onMongo := false -}}
+{{- $deployments := lookup "apps/v1" "Deployment" .Release.Namespace "" | default dict -}}
+{{- range $dep := $deployments.items | default list -}}
+{{- $annotations := $dep.metadata.annotations | default dict -}}
+{{- if eq (get $annotations "meta.helm.sh/release-name") $release -}}
+{{- $hasPg := false -}}
+{{- $hasMongo := false -}}
+{{- range $c := $dep.spec.template.spec.containers | default list -}}
+{{- range $e := $c.env | default list -}}
+{{- $set := or (ne (toString ($e.value | default "")) "") (not (empty $e.valueFrom)) -}}
+{{- if and $set (eq $e.name "API_POSTGRES_DSN") -}}{{- $hasPg = true -}}{{- end -}}
+{{- if and $set (eq $e.name "API_MONGO_DSN") -}}{{- $hasMongo = true -}}{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- if and $hasMongo (not $hasPg) -}}{{- $onMongo = true -}}{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- if $onMongo -}}true{{- end -}}
+{{- end }}
+
+{{/*
+"true" when the bundled MongoDB of this release is in the cluster, else empty.
+It is found among the StatefulSets and Deployments of this release (Helm's
+meta.helm.sh/release-name annotation), not by one fixed name, so a
+mongodb.fullnameOverride or nameOverride, today's or the one it was deployed
+with, does not hide it. A workload counts when the mongodb chart made it (its
+helm.sh/chart label is mongodb-<version>, whatever the overrides) or it carries
+the chart's app.kubernetes.io/component=mongodb label, or, for a workload whose
+labels were changed, when it has one of the names the chart gives it: the
+current mongodb.fullnameOverride, testkube-mongodb or <release>-mongodb. Like
+testkube.apiOnMongo it reads the cluster through `lookup`, and is empty where
+lookup is.
+Usage: {{ if include "testkube.bundledMongo" . }}
+*/}}
+{{- define "testkube.bundledMongo" -}}
+{{- $release := .Release.Name -}}
+{{- $mongo := .Values.mongodb | default dict -}}
+{{- $names := list "testkube-mongodb" (printf "%s-mongodb" $release) -}}
+{{- with $mongo.fullnameOverride }}{{- $names = append $names (toString .) -}}{{- end -}}
+{{- $found := false -}}
+{{- range $kind := list "StatefulSet" "Deployment" -}}
+{{- $workloads := lookup "apps/v1" $kind $.Release.Namespace "" | default dict -}}
+{{- range $w := $workloads.items | default list -}}
+{{- $annotations := $w.metadata.annotations | default dict -}}
+{{- $labels := $w.metadata.labels | default dict -}}
+{{- if eq (get $annotations "meta.helm.sh/release-name") $release -}}
+{{- if or (hasPrefix "mongodb-" (get $labels "helm.sh/chart")) (eq (get $labels "app.kubernetes.io/component") "mongodb") (has $w.metadata.name $names) -}}
+{{- $found = true -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- if $found -}}true{{- end -}}
+{{- end }}
+
+{{/*
+"true" when the API runs as a cloud agent, else empty: the same test the
+testkube-api Deployment makes (cloud.key or cloud.existingSecret.key). An agent
+stores nothing in a local database, so the database guard and notes skip it.
+Missing keys, as in a release upgraded with --reuse-values, count as unset.
+Usage: {{ if include "testkube.agentMode" . }}
+*/}}
+{{- define "testkube.agentMode" -}}
+{{- $api := index .Values "testkube-api" | default dict -}}
+{{- $cloud := $api.cloud | default dict -}}
+{{- $existing := $cloud.existingSecret | default dict -}}
+{{- if or $cloud.key $existing.key -}}true{{- end -}}
+{{- end }}

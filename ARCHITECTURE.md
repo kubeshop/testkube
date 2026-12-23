@@ -39,7 +39,7 @@ The API server is the main service that:
 
 - Exposes REST (HTTP) and gRPC APIs for managing tests, workflows, and executions
 - Handles TestWorkflow execution requests
-- Manages storage connections (PostgreSQL or the deprecated MongoDB, MinIO, NATS)
+- Manages storage connections (PostgreSQL, MinIO, NATS)
 - Runs Kubernetes controllers for watching CRDs
 - Processes events and webhooks
 
@@ -129,16 +129,16 @@ The same path exists in the connected-mode scheduler in `testkube-cloud-api`, wh
 **PostgreSQL** (Primary Database)
 
 - Stores TestWorkflow executions, results, and metadata. Use it for every new installation, and build new storage features against it first.
-- Selected by setting `API_POSTGRES_DSN`
+- Required: the API server stores its data only here (`API_POSTGRES_DSN`)
 - Repository layer: [`pkg/repository/testworkflow/postgres/`](pkg/repository/testworkflow/postgres/), [`pkg/repository/leasebackend/postgres/`](pkg/repository/leasebackend/postgres/), [`pkg/repository/sequence/postgres/`](pkg/repository/sequence/postgres/)
 - Factory: [`pkg/repository/postgres_factory.go`](pkg/repository/postgres_factory.go)
 - Queries: generated with sqlc into [`pkg/database/postgres/sqlc/`](pkg/database/postgres/sqlc/) (`make generate-sqlc`)
 - Migrations: SQL files in [`pkg/database/postgres/migrations/`](pkg/database/postgres/migrations/), applied with [goose](https://github.com/pressly/goose) at startup unless `DISABLE_POSTGRES_MIGRATIONS` is set
 
-**MongoDB** (Deprecated)
+**MongoDB** (No longer supported)
 
-- The original database, kept so existing installations keep working. Do not build new features on it; move installations to PostgreSQL with the conversion tool below.
-- Selected by setting `API_MONGO_DSN`
+- The original database. The API server no longer uses it: with only `API_MONGO_DSN` it refuses to start, and next to `API_POSTGRES_DSN` that DSN is ignored. The code below stays, unused by the server, until it is removed; move installations to PostgreSQL with the conversion tool below.
+- Read by the conversion tool through `API_MONGO_DSN`
 - Repository layer: [`pkg/repository/testworkflow/mongo/`](pkg/repository/testworkflow/mongo/)
 - Lease backend: [`pkg/repository/leasebackend/mongo/`](pkg/repository/leasebackend/mongo/)
 - Factory: [`pkg/repository/mongo_factory.go`](pkg/repository/mongo_factory.go)
@@ -384,7 +384,7 @@ Testkube extends Kubernetes with Custom Resource Definitions to enable declarati
 The Helm chart deploys:
 
 - API server deployment
-- PostgreSQL or MongoDB (via subchart). PostgreSQL is the primary database: enable it with `postgresql.enabled=true` and `testkube-api.postgresql.enabled=true`, and turn off `mongodb.enabled` and `testkube-api.mongodb.enabled`. MongoDB is deprecated, but the chart still enables it by default so that existing installations keep working on upgrade.
+- PostgreSQL (via subchart), the only database the API server uses: `postgresql.enabled` and `testkube-api.postgresql.enabled`, both on by default. MongoDB is no longer supported; the bundled MongoDB (`mongodb.enabled`, off by default) is kept only as the source of the `convert` Job that moves an existing installation's data to PostgreSQL. The preflight guard (`database-preflight.yaml`) stops an upgrade of a release whose API still runs on MongoDB, unless it stops the API (`testkube-api.replicaCount=0`) for the migration, and one that would uninstall the bundled MongoDB before its data is moved; NOTES give the migration steps. The bundled MongoDB is found by its release and the mongodb chart labels, so a name override does not hide it. A testkube-api release installed on its own has the same API guard (`testkube-api/templates/database-preflight.yaml`), with steps that run the convert tool as a pod; it is skipped when testkube-api is the testkube chart's subchart.
 - MinIO (via subchart)
 - NATS (via subchart)
 - Kubernetes RBAC and service accounts

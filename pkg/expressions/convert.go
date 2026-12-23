@@ -1,6 +1,7 @@
 package expressions
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -162,7 +163,12 @@ func toMap(s interface{}) (map[string]interface{}, error) {
 		if err != nil {
 			return nil, fmt.Errorf("error while marshaling value: %v: %v", s, err)
 		}
-		err = json.Unmarshal(v, &s)
+		// Use the same number types as literals so MapEntry values keep large integers exact.
+		decoder := json.NewDecoder(bytes.NewReader(v))
+		decoder.UseNumber()
+		if err = decoder.Decode(&s); err == nil {
+			s, err = decodeLiteralNumbers(s)
+		}
 		if err != nil {
 			return nil, fmt.Errorf("error while unmarshaling value: %v: %v", s, err)
 		}

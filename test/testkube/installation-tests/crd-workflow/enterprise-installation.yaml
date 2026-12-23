@@ -158,13 +158,9 @@ spec:
     pureByDefault: true
   concurrency:
     max: 1
+  pod:
+    serviceAccountName: enterprise-installation-test
   content:
-    files:
-    - path: /root/edge-cluster-sa-key.json
-      contentFrom:
-        secretKeyRef:
-          name: testkube-agent-secrets
-          key: ENTERPRISE_INSTALLATION_TEST_SA_KEY
     git:
       uri: https://github.com/kubeshop/testkube
       revision: main
@@ -192,18 +188,11 @@ spec:
       apt-get update && apt-get install -y testkube expect
       testkube disable telemetry
   - name: gcloud auth
-    run:
-      env:
-      - name: SA_NAME
-        valueFrom:
-          secretKeyRef:
-            name: testkube-agent-secrets
-            key: ENTERPRISE_INSTALLATION_TEST_SA_NAME
-      shell: |
-        gcloud auth activate-service-account {{ env.SA_NAME }} --key-file=/root/edge-cluster-sa-key.json
-        gcloud container clusters get-credentials testkube-cloud-edge --region us-east1 --project testkube-328312
+    shell: gcloud container clusters get-credentials testkube-cloud-edge --region us-east1 --project testkube-328312
   - name: Cleanup before installation
-    shell: kubectl delete namespace testkube-enterprise-installation-test --ignore-not-found
+    shell: |
+      helm list -n enterprise-installation-test -aq | xargs -r -n1 helm uninstall -n enterprise-installation-test --wait
+      kubectl delete jobs,pods,secrets,pvc --all -n enterprise-installation-test
   - name: Test
     run:
       env:
@@ -213,10 +202,10 @@ spec:
             name: testkube-agent-secrets
             key: ENTERPRISE_INSTALLATION_TEST_LICENSE_KEY
       - name: TESTKUBE_INIT_COMMAND
-        value: "testkube init demo --namespace testkube-enterprise-installation-test --no-confirm --license {{ env.LICENSE_KEY }} --helm-set testkube-agent.testkube-api.multinamespace.enabled=true --helm-set testkube-agent.testkube-operator.enabled=false --helm-set dex.rbac.createClusterScoped=false --helm-set testkube-agent.testkube-operator.installCRD=false"
+        value: "testkube init demo --namespace enterprise-installation-test --no-confirm --license {{ env.LICENSE_KEY }} --helm-set testkube-agent.testkube-api.multinamespace.enabled=true --helm-set testkube-agent.testkube-operator.enabled=false --helm-set dex.rbac.createClusterScoped=false --helm-set testkube-agent.testkube-operator.installCRD=false"
       shell: |
         helm version
-        helm list -n testkube-enterprise-installation-test
+        helm list -n enterprise-installation-test
         echo $TESTKUBE_INIT_COMMAND
         chmod +x enterprise-installation-expect-file.exp
         expect enterprise-installation-expect-file.exp

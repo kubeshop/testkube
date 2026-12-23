@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/stretchr/testify/assert"
@@ -778,4 +780,93 @@ func TestCompareExecutionWorkflows_DiffsBaseAgainstTheOther(t *testing.T) {
 	assert.Equal(t, []string{"e12", "e13"}, client.asked)
 	assert.Regexp(t, `(?m)^-.*echo one$`, text)
 	assert.Regexp(t, `(?m)^\+.*echo two$`, text)
+}
+
+// deadlineWaiter records how long the wait_for_executions tool lets it run.
+type deadlineWaiter struct {
+	calls   int
+	allowed time.Duration
+}
+
+func (w *deadlineWaiter) WaitForExecutions(ctx context.Context, _ []string) (string, error) {
+	w.calls++
+	if deadline, ok := ctx.Deadline(); ok {
+		w.allowed = time.Until(deadline)
+	}
+	return "[]", nil
+}
+
+func callWaitForExecutions(t *testing.T, waiter ExecutionWaiter, args map[string]any) *mcp.CallToolResult {
+	t.Helper()
+	_, handler := WaitForExecutions(waiter)
+	req := mcp.CallToolRequest{}
+	req.Params.Arguments = args
+	result, err := handler(t.Context(), req)
+	require.NoError(t, err)
+	return result
+}
+
+func TestWaitForExecutions_TimeoutMinutes(t *testing.T) {
+	tests := map[string]struct {
+		args map[string]any
+		want time.Duration
+	}{
+		"missing":      {args: map[string]any{}, want: 30 * time.Minute},
+		"null":         {args: map[string]any{"timeoutMinutes": nil}, want: 30 * time.Minute},
+		"empty string": {args: map[string]any{"timeoutMinutes": ""}, want: 30 * time.Minute},
+		"shortest":     {args: map[string]any{"timeoutMinutes": "1"}, want: time.Minute},
+		"longest":      {args: map[string]any{"timeoutMinutes": "60"}, want: time.Hour},
+		"JSON number":  {args: map[string]any{"timeoutMinutes": float64(45)}, want: 45 * time.Minute},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				waiter := &deadlineWaiter{}
+				tt.args["executionIds"] = "exec-1"
+
+				result := callWaitForExecutions(t, waiter, tt.args)
+
+				require.False(t, result.IsError, "tool error: %v", result.Content)
+				assert.Equal(t, tt.want, waiter.allowed)
+			})
+		})
+	}
+}
+
+func TestWaitForExecutions_InvalidTimeoutMinutes(t *testing.T) {
+	for _, value := range []any{"0", "-5", "61", "10000", "abc", "1.5", float64(0), 1.5, true} {
+		t.Run(fmt.Sprintf("%T %v", value, value), func(t *testing.T) {
+			waiter := &deadlineWaiter{}
+
+			result := callWaitForExecutions(t, waiter, map[string]any{"executionIds": "exec-1", "timeoutMinutes": value})
+
+			require.True(t, result.IsError)
+			assert.Equal(t,
+				fmt.Sprintf(`timeoutMinutes "%v" isn't valid. Use a whole number from 1 to 60, or leave it out to wait up to 30 minutes.`, value),
+				result.Content[0].(mcp.TextContent).Text)
+			assert.Zero(t, waiter.calls)
+		})
+	}
+}
+
+type waiterFunc func(ctx context.Context, executionIds []string) (string, error)
+
+func (f waiterFunc) WaitForExecutions(ctx context.Context, executionIds []string) (string, error) {
+	return f(ctx, executionIds)
+}
+
+func TestWaitForExecutions_TimeoutSaysToCallAgain(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		waiter := waiterFunc(func(ctx context.Context, _ []string) (string, error) {
+			<-ctx.Done()
+			return "", ctx.Err()
+		})
+
+		result := callWaitForExecutions(t, waiter, map[string]any{"executionIds": "exec-1", "timeoutMinutes": "1"})
+
+		require.True(t, result.IsError)
+		assert.Equal(t,
+			"The executions didn't all finish in time. They keep running. Call wait_for_executions again with the same executionIds to keep waiting.",
+			result.Content[0].(mcp.TextContent).Text)
+	})
 }

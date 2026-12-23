@@ -1,0 +1,30 @@
+{{- if not (include "testkube.agentMode" .) }}
+{{/*
+Guards that stop an upgrade from cutting a MongoDB installation off its data. The
+API runs on PostgreSQL only, so an upgrade of a release whose API still runs on
+MongoDB would start it on an empty PostgreSQL, and with the chart default
+mongodb.enabled=false it would also uninstall the bundled MongoDB that holds
+the data.
+
+Guard 1 — API still on MongoDB: fails unless the upgrade stops the API
+  (testkube-api.replicaCount=0, autoscaling off), which is step 1 of the
+  migration (testkube.mongodbMigrationSteps).
+Guard 2 — bundled MongoDB still needed: fails when the bundled MongoDB of this
+  release would be uninstalled while its data is not yet moved (the API still
+  on MongoDB) or is being moved (convert.enabled).
+
+Both read the cluster through `lookup`, which is empty under helm template,
+Argo CD and dry runs: there the guards never fire, and an installation still on
+MongoDB has to follow the migration steps itself.
+*/}}
+{{- $api := index .Values "testkube-api" | default dict -}}
+{{- $autoscaling := ($api.autoscaling | default dict).enabled -}}
+{{- $stopped := and (hasKey $api "replicaCount") (eq (int $api.replicaCount) 0) (not $autoscaling) -}}
+{{- $onMongo := include "testkube.apiOnMongo" . -}}
+{{- if and $onMongo (not $stopped) -}}
+{{- fail (printf "\n\nTestkube database guard:\n\nThe API of this release still stores its data in MongoDB. Upgrading it now would\nstart it on an empty PostgreSQL, and with the default mongodb.enabled=false it would\nuninstall the bundled MongoDB that holds the data.\n\n%s\n" (include "testkube.mongodbMigrationSteps" .)) -}}
+{{- end -}}
+{{- if and (include "testkube.bundledMongo" .) (not .Values.mongodb.enabled) (or $onMongo .Values.convert.enabled) -}}
+{{- fail (printf "\n\nTestkube database guard:\n\nThis upgrade would uninstall the bundled MongoDB (mongodb.enabled=false) while its data\nis %s. Keep --set mongodb.enabled=true until the convert Job has completed.\n\n%s\n" (ternary "still used by the API" "being copied by the convert Job" (ne $onMongo "")) (include "testkube.mongodbMigrationSteps" .)) -}}
+{{- end -}}
+{{- end }}

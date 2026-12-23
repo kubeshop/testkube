@@ -654,9 +654,12 @@ service:
   labels: {}
 
 ##MongoDB parameters
+## MongoDB is no longer supported: the API stores its data in PostgreSQL only and is never
+## given these settings. They are kept so the testkube chart's `convert` Job can read an
+## existing MongoDB and move its data to PostgreSQL.
 mongodb:
-  ## Deploy MongoDB server to the cluster
-  enabled: true
+  ## Ignored: the API no longer uses MongoDB
+  enabled: false
   dsn: "mongodb://testkube-mongodb:27017"
   ## or use dsn in secrets
   # secretName: testkube-secrets
@@ -694,8 +697,8 @@ mongodb:
 
 ##PostgreSQL parameters
 postgresql:
-  ## Deploy PostgreSQL server to the cluster
-  enabled: false
+  ## Give the API this PostgreSQL DSN; turn off only to set API_POSTGRES_DSN through extraEnvVars
+  enabled: true
   ## Define PostgreSQL DSN connection string
   dsn: "postgres://testkube:postgres5432@testkube-postgresql:5432/backend?sslmode=disable"
   ## Name of the Kubernetes secret containing the PostgreSQL DSN

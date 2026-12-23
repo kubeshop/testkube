@@ -3660,7 +3660,8 @@ SELECT
     e.name,
     e.scheduled_at as start_time,
     e.runner_id,
-    e.silent_mode
+    e.silent_mode,
+    COALESCE(r.status_details->>'type', '')::text as status_details_type
 FROM test_workflow_executions e
 LEFT JOIN test_workflow_results r ON e.id = r.execution_id
 WHERE e.workflow_name = $1::text AND (e.organization_id = $2 AND e.environment_id = $3)
@@ -3678,15 +3679,16 @@ type GetTestWorkflowMetricsParams struct {
 }
 
 type GetTestWorkflowMetricsRow struct {
-	ExecutionID string             `db:"execution_id" json:"execution_id"`
-	GroupID     pgtype.Text        `db:"group_id" json:"group_id"`
-	Duration    pgtype.Text        `db:"duration" json:"duration"`
-	DurationMs  pgtype.Int4        `db:"duration_ms" json:"duration_ms"`
-	Status      pgtype.Text        `db:"status" json:"status"`
-	Name        string             `db:"name" json:"name"`
-	StartTime   pgtype.Timestamptz `db:"start_time" json:"start_time"`
-	RunnerID    pgtype.Text        `db:"runner_id" json:"runner_id"`
-	SilentMode  []byte             `db:"silent_mode" json:"silent_mode"`
+	ExecutionID       string             `db:"execution_id" json:"execution_id"`
+	GroupID           pgtype.Text        `db:"group_id" json:"group_id"`
+	Duration          pgtype.Text        `db:"duration" json:"duration"`
+	DurationMs        pgtype.Int4        `db:"duration_ms" json:"duration_ms"`
+	Status            pgtype.Text        `db:"status" json:"status"`
+	Name              string             `db:"name" json:"name"`
+	StartTime         pgtype.Timestamptz `db:"start_time" json:"start_time"`
+	RunnerID          pgtype.Text        `db:"runner_id" json:"runner_id"`
+	SilentMode        []byte             `db:"silent_mode" json:"silent_mode"`
+	StatusDetailsType string             `db:"status_details_type" json:"status_details_type"`
 }
 
 func (q *Queries) GetTestWorkflowMetrics(ctx context.Context, arg GetTestWorkflowMetricsParams) ([]GetTestWorkflowMetricsRow, error) {
@@ -3714,6 +3716,7 @@ func (q *Queries) GetTestWorkflowMetrics(ctx context.Context, arg GetTestWorkflo
 			&i.StartTime,
 			&i.RunnerID,
 			&i.SilentMode,
+			&i.StatusDetailsType,
 		); err != nil {
 			return nil, err
 		}

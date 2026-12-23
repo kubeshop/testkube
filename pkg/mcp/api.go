@@ -15,7 +15,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kubeshop/testkube/pkg/api/v1/testkube"
 	"github.com/kubeshop/testkube/pkg/mcp/boards"
 	"github.com/kubeshop/testkube/pkg/mcp/tools"
 )
@@ -872,90 +871,16 @@ func (c *APIClient) GetWorkflowExecutionMetrics(ctx context.Context, workflowNam
 }
 
 func (c *APIClient) WaitForExecutions(ctx context.Context, executionIds []string) (string, error) {
-	// Track completed executions to avoid re-checking them
-	completedExecutions := make(map[string]bool)
-	allResults := make(map[string]json.RawMessage)
-
-	// Polling loop
-	ticker := time.Tick(c.waitPollInterval)
-
-	// TODO: improve inner loop / polling logic in line with suggestion at https://github.com/kubeshop/testkube/pull/6706#discussion_r2381356579
-	for {
-		select {
-		case <-ctx.Done():
-			return "", fmt.Errorf("timeout waiting for executions: %w", ctx.Err())
-		case <-ticker:
-			var allComplete = true
-
-			// Only check executions that haven't completed yet
-			var remainingExecutions []string
-			for _, executionId := range executionIds {
-				if !completedExecutions[executionId] {
-					remainingExecutions = append(remainingExecutions, executionId)
-				}
-			}
-
-			// Check status of remaining executions
-			for _, executionId := range remainingExecutions {
-				// Get execution status
-				response, err := c.makeRequest(ctx, APIRequest{
-					Method: "GET",
-					Path:   "/agent/test-workflow-executions/{executionId}",
-					Scope:  ApiScopeOrgEnv,
-					PathParams: map[string]string{
-						"executionId": executionId,
-					},
-				})
-				if err != nil {
-					return "", fmt.Errorf("failed to get execution %s: %w", executionId, err)
-				}
-
-				// Parse the response to extract status
-				var execInfo map[string]interface{}
-				if err := json.Unmarshal([]byte(response), &execInfo); err != nil {
-					return "", fmt.Errorf("failed to parse execution response for %s: %w", executionId, err)
-				}
-
-				// Extract status
-				var status string
-				if result, ok := execInfo["result"].(map[string]interface{}); ok {
-					if statusVal, ok := result["status"].(string); ok {
-						status = statusVal
-					}
-				}
-				if status == "" {
-					return "", fmt.Errorf("status not found in execution response for %s", executionId)
-				}
-
-				// Keep the whole execution: the wait_for_executions formatter reads
-				// id, name and result from TestWorkflowExecution records.
-				allResults[executionId] = json.RawMessage(response)
-
-				// Check if execution is in a final state
-				if slices.Contains(testkube.TestWorkflowTerminalStatus, testkube.TestWorkflowStatus(status)) {
-					completedExecutions[executionId] = true
-				} else {
-					allComplete = false
-				}
-			}
-
-			if allComplete {
-				// Build results array from all results (both completed and in-progress)
-				var results []json.RawMessage
-				for _, executionId := range executionIds {
-					if result, exists := allResults[executionId]; exists {
-						results = append(results, result)
-					}
-				}
-
-				resultJSON, err := json.Marshal(results)
-				if err != nil {
-					return "", fmt.Errorf("failed to encode execution results: %w", err)
-				}
-				return string(resultJSON), nil
-			}
-		}
-	}
+	return tools.PollExecutions(ctx, executionIds, c.waitPollInterval, func(ctx context.Context, executionId string) (string, error) {
+		return c.makeRequest(ctx, APIRequest{
+			Method: "GET",
+			Path:   "/agent/test-workflow-executions/{executionId}",
+			Scope:  ApiScopeOrgEnv,
+			PathParams: map[string]string{
+				"executionId": executionId,
+			},
+		})
+	})
 }
 
 func (c *APIClient) GetWorkflowResourceHistory(ctx context.Context, params tools.WorkflowResourceHistoryParams) (string, error) {

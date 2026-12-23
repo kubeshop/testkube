@@ -19,6 +19,12 @@
 // read the record through ExecutionInfoGetter, so they need no client method of their own. The
 // YAML leaves out the status and timestamps of the snapshot, which change on every run.
 //
+// # Waiting for executions
+//
+// wait_for_executions waits 1 to 60 minutes, 30 by default, and refuses any other timeoutMinutes
+// instead of replacing it. PollExecutions is its polling loop, exported so that the Control Plane
+// can use it too: a client supplies only the read of one execution.
+//
 // # Credential tool
 //
 // list_credentials returns the references a Test Workflow can put in credential("..."), and never
