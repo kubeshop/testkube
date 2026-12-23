@@ -42,11 +42,6 @@ import (
 // agentSubject names the agent step in an error of its definition.
 const agentSubject = "The agent step"
 
-// agentTextPrefix starts each log line with text of the AI Agent. A line of the step has no prefix,
-// so a reader sees which lines the AI Agent wrote, and the AI Agent cannot write a line that looks
-// like a line of the step.
-const agentTextPrefix = initconstants.AgentTextPrefix
-
 const (
 	agentPollInterval = 2 * time.Second
 	// agentCallTimeout limits one call, so a connection that hangs counts as a failed call.
@@ -324,8 +319,8 @@ func (s *agentStep) printEvents(events []*cloud.AgentTurnEvent) {
 	}
 }
 
-// printText prints a text of the AI Agent with agentTextPrefix on each line, and keeps it, so the
-// step does not print the answer a second time.
+// printText prints a text of the AI Agent with the prefix on each line, and keeps it, so the step
+// does not print the answer a second time.
 func (s *agentStep) printText(text string) {
 	if text = strings.TrimSpace(text); text != "" {
 		fmt.Fprintln(s.out, agentText(text))
@@ -527,9 +522,9 @@ func (s *agentStep) printf(format string, args ...any) {
 	fmt.Fprintln(s.out, stepText(fmt.Sprintf(format, args...)))
 }
 
-// agentText puts agentTextPrefix before each line of text of the AI Agent.
+// agentText puts initconstants.AgentTextPrefix before each line of text of the AI Agent.
 func agentText(text string) string {
-	return agentTextPrefix + removeHidden(agentLineBreaks.Replace(text))
+	return initconstants.AgentTextPrefix + removeHidden(agentLineBreaks.Replace(text))
 }
 
 // stepText keeps a line of the step on one line. A line break in text of the AI Agent shows as the
@@ -539,7 +534,7 @@ func stepText(text string) string {
 }
 
 var (
-	agentLineBreaks = lineBreakReplacer("\n" + agentTextPrefix)
+	agentLineBreaks = lineBreakReplacer("\n" + initconstants.AgentTextPrefix)
 	stepLineBreaks  = lineBreakReplacer(`\n`)
 )
 
