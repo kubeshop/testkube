@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -249,4 +250,48 @@ func TestSHTTPLifecycle(t *testing.T) {
 	cfg = shttpTestConfig()
 	cfg.SHTTPConfig.Port = listener.Addr().(*net.TCPAddr).Port
 	require.Error(t, serveSHTTP(t.Context(), cfg, nil))
+}
+
+// The CLI server must keep offering exactly today's tools, and drop the two query tools only
+// when the Control Plane does not answer their HEAD probe.
+func TestNewMCPServerToolNamesFollowEndpointProbes(t *testing.T) {
+	queryTools := []string{"query_workflows", "query_executions"}
+
+	tests := []struct {
+		name       string
+		skipProbes bool
+		probeCode  int
+		wantQuery  bool
+	}{
+		{name: "probes off", skipProbes: true, wantQuery: true},
+		{name: "probes on, endpoints answer", probeCode: http.StatusOK, wantQuery: true},
+		{name: "probes on, endpoints missing", probeCode: http.StatusNotFound},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			controlPlane := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(tt.probeCode)
+			}))
+			t.Cleanup(controlPlane.Close)
+
+			cfg := MCPServerConfig{Version: "test", ControlPlaneUrl: controlPlane.URL, AccessToken: "tok", OrgId: "org", EnvId: "env", SkipEndpointChecks: tt.skipProbes}
+			mcpServer, err := NewMCPServer(cfg, NewAPIClient(&cfg, controlPlane.Client()))
+			require.NoError(t, err)
+
+			got := make([]string, 0)
+			for name := range mcpServer.ListTools() {
+				got = append(got, name)
+			}
+			want := make([]string, 0, len(expectedToolHints))
+			for name := range expectedToolHints {
+				if !tt.wantQuery && slices.Contains(queryTools, name) {
+					continue
+				}
+				want = append(want, name)
+			}
+			slices.Sort(got)
+			slices.Sort(want)
+			assert.Equal(t, want, got)
+		})
+	}
 }
