@@ -37,8 +37,10 @@
 // sensitive value of the file, also a short value. It masks before it cuts the text, because a part
 // of a sensitive value does not match the masking.
 //
-// The agent step changes the line breaks of the text that it prints. So the log stream and the step
-// message also mask a multiline sensitive value in the forms of the agent step: with the prefix of
-// AI Agent text after each line break, and with each line break as the two characters \n. They
-// also mask each line with at least four characters, so a line still matches after another change.
+// The agent step removes the hidden characters of constants.RemoveHidden from the text that it
+// prints, and it changes the line breaks. So the log stream and the step message also mask a
+// sensitive value without its hidden characters. They mask a multiline sensitive value in the forms
+// of the agent step: with the prefix of AI Agent text after each line break, and with each line
+// break as the two characters \n. They also mask each line with at least four characters, so a
+// line still matches after another change.
 package orchestration

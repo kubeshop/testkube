@@ -69,13 +69,6 @@ func CheckName(name string) error {
 	return nil
 }
 
-// IsHidden reports whether r is a control character, a format character, a line separator or a
-// paragraph separator. In a log, such a character can start a new line, move the cursor or change
-// the text direction, so the text that a reader sees is not the text that the step got.
-func IsHidden(r rune) bool {
-	return unicode.IsControl(r) || unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp)
-}
-
 // Check returns an error when the files of one turn break a rule: a name that CheckName
 // refuses, a name that two files use, a name that is the folder of another file, content with the
 // first byte of an instruction for the init process, or a limit.

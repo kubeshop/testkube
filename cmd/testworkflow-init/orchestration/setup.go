@@ -207,7 +207,7 @@ func (c *setup) sensitiveValues(minLength int) []string {
 			appendIfSensitive(os.Getenv(k))
 		}
 	}
-	return appendSensitiveForms(words)
+	return appendSensitiveForms(words, minLength)
 }
 
 // minSensitiveLineLength is the shortest line of a multiline value that the masking adds on its
@@ -218,11 +218,18 @@ const minSensitiveLineLength = 4
 // carriage return and at the Unicode line and paragraph separators.
 var sensitiveLineBreaks = strings.NewReplacer("\r\n", "\n", "\r", "\n", "\u2028", "\n", "\u2029", "\n")
 
-// appendSensitiveForms adds more values for each multiline value. The masking matches exact bytes,
-// and the agent step changes the line breaks of the text that it prints. It adds the value
-// with the prefix of AI Agent text after each line break, and with each line break as the two
-// characters \n. It also adds each line, so a line still matches after another change.
-func appendSensitiveForms(words []string) []string {
+// appendSensitiveForms adds the forms of each value that the agent step prints. The masking matches
+// exact bytes, and the agent step removes the hidden characters and changes the line breaks of its
+// text. So it adds the value without the hidden characters, when that form has at least minLength
+// bytes. For a multiline value, it adds the value with the prefix of AI Agent text after each line
+// break, and with each line break as the two characters \n. It also adds each line, so a line
+// still matches after another change.
+func appendSensitiveForms(words []string, minLength int) []string {
+	for _, word := range words {
+		if visible := constants.RemoveHidden(word); visible != word && visible != "" && len(visible) >= minLength {
+			words = append(words, visible)
+		}
+	}
 	for _, word := range words {
 		if !strings.ContainsAny(word, "\r\n\u2028\u2029") {
 			continue

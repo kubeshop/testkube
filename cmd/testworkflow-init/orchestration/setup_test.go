@@ -362,8 +362,11 @@ func TestAppendSensitiveForms(t *testing.T) {
 		"masks the value in a step line, with each line break as \\n":       {log: "failed: " + strings.ReplaceAll(lines, "\n", `\n`) + `\n`, want: "failed: *"},
 		"masks each line of at least four characters after another change":  {log: strings.ReplaceAll(lines, "\n", "\n> "), want: "*\n> *\n>   abc\n> *"},
 		"masks a value with no line break only as it is":                    {log: "token-123 token-12", want: "* token-12"},
+		"masks a value on one line without its hidden characters":           {log: "token-456", want: "*"},
+		"masks a multiline value without its hidden characters":             {log: "│ line-one\n│ line-two\n", want: "│ *\n"},
+		"adds no form without hidden characters below the minimum length":   {log: "ab", want: "ab"},
 	}
-	words := appendSensitiveForms([]string{key, "token-123"})
+	words := appendSensitiveForms([]string{key, "token-123", "\ufefftoken-456", "line-one\u200b\nline-two", "\u200bab"}, 4)
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
 			var out bytes.Buffer
