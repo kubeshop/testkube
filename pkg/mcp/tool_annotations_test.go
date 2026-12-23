@@ -84,6 +84,8 @@ var expectedToolHints = map[string][4]bool{
 	"delete_quality_gate":                  destructiveHints,
 	"delete_quality_gate_evaluation":       destructiveHints,
 	"run_workflow":                         runHints,
+	"verify_change":                        runHints,
+	"get_verification":                     readHints,
 }
 
 type listedTool struct {

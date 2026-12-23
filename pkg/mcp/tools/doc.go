@@ -104,4 +104,14 @@
 // once its HandlerClient implements the Quality Gate interfaces and the handler registers them.
 // HandlerClient is not checked against Client, so adding a method to Client does not break that
 // build; it only leaves the hosted MCP without the tool.
+//
+// # Verification tools
+//
+// verify_change and get_verification (verification.go) talk to the Control Plane's quality-loop
+// A2A target. verify_change returns a task ID while the runs continue; get_verification reads the
+// task, and with waitSeconds polls with short requests until the state changes or the wait ends.
+// They register unconditionally and unprobed: a 404 (no target, or A2A off for the organization)
+// is worded as "not available here". The target accepts a person's sign-in only, so an API token
+// gets a refusal that the tools pass on as it is. A result part that fails to decode is skipped
+// by the client, so a completed task without a verdict is reported as unreadable, not as running.
 package tools
