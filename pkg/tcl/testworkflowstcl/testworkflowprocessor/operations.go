@@ -203,8 +203,8 @@ func checkAgentSettings(agent *testworkflowsv1.StepAgent) error {
 }
 
 // operationsBeforeAgent lists the operations of the step that make a stage before the agent
-// stage. The processor gives the ID of a step to its first stage only. The init process collects
-// the outputs of the stage with the ID, so with one of these operations it loses the declared outputs.
+// stage. An init process from before the step field of the Declare action collects the outputs of
+// a step from its first stage only, so with one of these operations it loses the declared outputs.
 func operationsBeforeAgent(step testworkflowsv1.Step) []string {
 	var before []string
 	if step.Delay != "" {

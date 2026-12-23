@@ -2,10 +2,12 @@ package action
 
 import (
 	"fmt"
+	"path"
 	"strings"
 
 	"github.com/pkg/errors"
 
+	initconstants "github.com/kubeshop/testkube/cmd/testworkflow-init/constants"
 	"github.com/kubeshop/testkube/internal/common"
 	"github.com/kubeshop/testkube/pkg/expressions"
 	"github.com/kubeshop/testkube/pkg/testworkflows/testworkflowprocessor/action/actiontypes"
@@ -13,7 +15,14 @@ import (
 	stage2 "github.com/kubeshop/testkube/pkg/testworkflows/testworkflowprocessor/stage"
 )
 
-func process(currentStatus string, parents []string, stage stage2.Stage, parentCondition string, inheritedPure *bool, machines ...expressions.Machine) (actions actiontypes.ActionList, err error) {
+// isPartOf tells if the stage is a part of the step of the group, for example its shell or the
+// upload of its artifacts. A nested step is a child of the group too, but it is a step itself.
+func isPartOf(group stage2.GroupStage, stage stage2.Stage) bool {
+	c, ok := stage.(stage2.ContainerStage)
+	return ok && group != nil && group.Id() != "" && c.StepRef() == group.Ref()
+}
+
+func process(currentStatus string, parents []string, stage stage2.Stage, parent stage2.GroupStage, inheritedPure *bool, machines ...expressions.Machine) (actions actiontypes.ActionList, err error) {
 	// Store the init status
 	actions = append(actions, actiontypes.Action{
 		CurrentStatus: common.Ptr(currentStatus),
@@ -22,16 +31,28 @@ func process(currentStatus string, parents []string, stage stage2.Stage, parentC
 	// Compute the skip condition
 	condition := stage.Condition()
 	if condition == "" {
-		if parentCondition == "" {
+		if parent == nil || parent.Condition() == "" {
 			condition = "passed"
 		} else {
-			condition = parentCondition
+			condition = parent.Condition()
 		}
 	}
 
-	actions = append(actions, actiontypes.Action{
-		Declare: &lite.ActionDeclare{Ref: stage.Ref(), Id: stage.Id(), Condition: condition, Parents: parents},
-	})
+	// An id names one stage. The id of a step names the step, and each part of the step names the
+	// step that it belongs to. The init process keeps the results directory, the outputs and the
+	// exit code of a part under the id of the step.
+	declare := &lite.ActionDeclare{Ref: stage.Ref(), Id: stage.Id(), Condition: condition, Parents: parents}
+	stepId := stage.Id()
+	if isPartOf(parent, stage) {
+		stepId = parent.Id()
+		declare.Step = stepId
+		// An init process from before the step field keys the outputs by the id of the stage, and
+		// the first stage of a step had the id of the step. It gets the same ids as before.
+		if parent.Children()[0] == stage {
+			declare.Id = stepId
+		}
+	}
+	actions = append(actions, actiontypes.Action{Declare: declare})
 
 	// Configure the container for action
 	var containerConfig stage2.Container
@@ -39,6 +60,12 @@ func process(currentStatus string, parents []string, stage stage2.Stage, parentC
 		containerConfig = group.ContainerDefaults()
 	} else {
 		containerConfig = stage.(stage2.ContainerStage).Container()
+		// The results directory of the step is known here, so step.results is a static path in the
+		// stage. It then also works in a working directory, which the init process does not resolve.
+		if stepId != "" {
+			results := expressions.NewMachine().Register("step.results", path.Join(initconstants.StepResultsPath, stepId))
+			machines = append([]expressions.Machine{results}, machines...)
+		}
 	}
 	if containerConfig != nil {
 		c := containerConfig.Detach()
@@ -112,7 +139,7 @@ func process(currentStatus string, parents []string, stage stage2.Stage, parentC
 		// Handle children
 		refs := make([]string, 0)
 		for _, ch := range group.Children() {
-			sub, err := process(currentStatus, parents, ch, group.Condition(), inheritedPure, machines...)
+			sub, err := process(currentStatus, parents, ch, group, inheritedPure, machines...)
 			if err != nil {
 				return nil, errors.Wrap(err, "processing group children")
 			}
@@ -149,7 +176,7 @@ func process(currentStatus string, parents []string, stage stage2.Stage, parentC
 }
 
 func Process(root stage2.Stage, inheritedPure *bool, machines ...expressions.Machine) (actiontypes.ActionList, error) {
-	actions, err := process("true", nil, root, "", inheritedPure, machines...)
+	actions, err := process("true", nil, root, nil, inheritedPure, machines...)
 	if err != nil {
 		return nil, err
 	}

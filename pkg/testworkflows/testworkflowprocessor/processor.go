@@ -91,15 +91,19 @@ func (p *processor) process(layer Intermediate, container stage.Container, step 
 
 	// Run operations
 	for _, op := range p.operations {
-		stage, err := op(p, layer, container, step)
+		part, err := op(p, layer, container, step)
 		if err != nil {
 			return nil, err
 		}
-		if stage != nil {
+		if part != nil {
 			if step.Condition != "" {
-				stage.AppendConditions(step.Condition)
+				part.AppendConditions(step.Condition)
 			}
-			self.Add(stage)
+			// A container stage is a part of this step. The nested steps come in a group.
+			if c, ok := part.(stage.ContainerStage); ok {
+				c.SetStepRef(ref)
+			}
+			self.Add(part)
 		}
 	}
 

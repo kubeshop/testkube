@@ -8,6 +8,9 @@ import (
 const (
 	defaultInternalPath       = "/.tktw"
 	defaultTerminationLogPath = "/dev/termination-log"
+	// StepResultsPath is the directory that holds the results directory of each step. The
+	// processor writes paths below it, and the init process creates the directories.
+	StepResultsPath = "/data/.steps"
 )
 
 var (

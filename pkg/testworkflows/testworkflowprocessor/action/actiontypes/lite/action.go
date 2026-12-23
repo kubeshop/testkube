@@ -11,10 +11,15 @@ type ActionResult struct {
 }
 
 type ActionDeclare struct {
-	Condition string   `json:"c"`
-	Ref       string   `json:"r"`
-	Id        string   `json:"i,omitempty"`
-	Parents   []string `json:"p,omitempty"`
+	Condition string `json:"c"`
+	Ref       string `json:"r"`
+	Id        string `json:"i,omitempty"`
+	// Step is the id of the step that the stage is a part of, for example the shell or the upload
+	// of the artifacts of a step. The init process keeps the results directory, the outputs and
+	// the exit code of a part under this id. A stage that is a step itself has none. An init
+	// process from before this field does not read it, and uses Id.
+	Step    string   `json:"s,omitempty"`
+	Parents []string `json:"p,omitempty"`
 }
 
 type ActionExecute struct {

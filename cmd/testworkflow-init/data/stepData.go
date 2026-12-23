@@ -16,8 +16,12 @@ type RetryPolicy struct {
 }
 
 type StepData struct {
-	Ref           string                `json:"_,omitempty"`
-	Id            string                `json:"I,omitempty"`
+	Ref string `json:"_,omitempty"`
+	// Id is the id of a step. Only one stage has it: a part of a step has none.
+	Id string `json:"I,omitempty"`
+	// Step is the id of the step that the stage is a part of, for example for the shell or the
+	// upload of the artifacts of a step.
+	Step          string                `json:"T,omitempty"`
 	ExitCode      uint8                 `json:"e,omitempty"`
 	Status        *constants.StepStatus `json:"s,omitempty"`
 	StartedAt     *time.Time            `json:"S,omitempty"`
@@ -81,6 +85,24 @@ func (s *StepData) SetExitCode(exitCode uint8) *StepData {
 func (s *StepData) SetId(id string) *StepData {
 	s.Id = id
 	return s
+}
+
+// SetStep makes the stage a part of the step with the id. The id of a step names one stage, so the
+// part gives up its own.
+func (s *StepData) SetStep(id string) *StepData {
+	if id != "" {
+		s.Id, s.Step = "", id
+	}
+	return s
+}
+
+// StepID returns the id of the step that the stage reads and writes: the step that it is a part
+// of, or the stage itself. The results directory, the outputs and the exit code belong to that step.
+func (s *StepData) StepID() string {
+	if s.Step != "" {
+		return s.Step
+	}
+	return s.Id
 }
 
 func (s *StepData) SetCondition(expression string) *StepData {

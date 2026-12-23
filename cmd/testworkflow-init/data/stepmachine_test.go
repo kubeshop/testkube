@@ -50,6 +50,13 @@ func TestStepMachine_Results(t *testing.T) {
 			wantVal:    "/data/.steps/build",
 			wantOk:     true,
 		},
+		"step.results in a part of a step is the directory of the step": {
+			steps:      map[string]*StepData{"group": {Id: "build"}, "upload": {Step: "build"}},
+			currentRef: "upload",
+			expr:       "step.results",
+			wantVal:    "/data/.steps/build",
+			wantOk:     true,
+		},
 		"step.results returns nothing without id": {
 			steps:      map[string]*StepData{"ref1": {}},
 			currentRef: "ref1",
@@ -188,6 +195,7 @@ func TestStepMachine_StatusAndExitCode(t *testing.T) {
 	failed := constants.StepStatusFailed
 	skipped := constants.StepStatusSkipped
 	startedAt := time.Now()
+	later, latest := startedAt.Add(time.Second), startedAt.Add(time.Minute)
 
 	tests := map[string]struct {
 		steps   map[string]*StepData
@@ -232,6 +240,44 @@ func TestStepMachine_StatusAndExitCode(t *testing.T) {
 		"returns nothing for the exit code of a step that a condition skipped": {
 			steps:  map[string]*StepData{"ref1": {Id: "build", Status: &skipped}},
 			expr:   "step.build.exitCode",
+			wantOk: false,
+		},
+		"resolves the status of the step, and not of one of its parts": {
+			steps: map[string]*StepData{
+				"group": {Id: "build", Status: &passed, StartedAt: &startedAt},
+				"shell": {Step: "build", Status: &failed, ExitCode: 3, StartedAt: &startedAt},
+			},
+			expr:    "step.build.status",
+			wantVal: "passed",
+			wantOk:  true,
+		},
+		"resolves the exit code of a step to the exit code of its first part that failed": {
+			steps: map[string]*StepData{
+				"group":  {Id: "build", Status: &failed, StartedAt: &startedAt},
+				"delay":  {Step: "build", Status: &passed, StartedAt: &startedAt},
+				"shell":  {Step: "build", Status: &failed, ExitCode: 3, StartedAt: &later},
+				"upload": {Step: "build", Status: &failed, ExitCode: 1, StartedAt: &latest},
+				"nested": {Id: "inner", Status: &failed, ExitCode: 4, StartedAt: &startedAt},
+			},
+			expr:    "step.build.exitCode",
+			wantVal: "3",
+			wantOk:  true,
+		},
+		"resolves the exit code of a step with parts that passed to 0": {
+			steps: map[string]*StepData{
+				"group": {Id: "build", Status: &passed, StartedAt: &startedAt},
+				"shell": {Step: "build", Status: &passed, StartedAt: &later},
+			},
+			expr:    "step.build.exitCode",
+			wantVal: "0",
+			wantOk:  true,
+		},
+		"returns nothing for the old id of a part": {
+			steps: map[string]*StepData{
+				"group": {Id: "build", Status: &failed, StartedAt: &startedAt},
+				"shell": {Step: "build", Status: &failed, ExitCode: 3, StartedAt: &later},
+			},
+			expr:   "step.build_run_shell_command.status",
 			wantOk: false,
 		},
 	}
