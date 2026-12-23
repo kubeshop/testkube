@@ -1,0 +1,24 @@
+{{- $agent := or .Values.cloud.key .Values.cloud.existingSecret.key -}}
+{{- $inTestkubeChart := hasPrefix "testkube/charts/" .Template.BasePath -}}
+{{- if not (or $agent $inTestkubeChart) }}
+{{/*
+Guard for a release installed from this chart directly: stops an upgrade that
+would switch an API still running on MongoDB to PostgreSQL before the data is
+moved. The API runs on PostgreSQL only, so the upgrade would start it on an
+empty PostgreSQL (or, with no PostgreSQL DSN, leave it unable to start).
+
+It fails unless the upgrade stops the API (replicaCount=0, autoscaling off),
+which is step 1 of the migration (testkube-api.mongodbMigrationSteps).
+
+It is skipped for a cloud agent, which stores nothing in a local database, and
+when this chart is the testkube chart's subchart: that chart has its own guard
+(testkube/templates/database-preflight.yaml) with steps that use its convert Job.
+Like that guard it reads the cluster through `lookup`, which is empty under helm
+template, Argo CD and dry runs: there it never fires.
+*/}}
+{{- $autoscaling := (.Values.autoscaling | default dict).enabled -}}
+{{- $stopped := and (hasKey .Values "replicaCount") (eq (int .Values.replicaCount) 0) (not $autoscaling) -}}
+{{- if and (include "testkube-api.onMongo" .) (not $stopped) -}}
+{{- fail (printf "\n\nTestkube database guard:\n\nThe API of this release still stores its data in MongoDB. Upgrading it now would\nremove its MongoDB DSN and start it on an empty PostgreSQL, or leave it unable to\nstart without one.\n\n%s\n" (include "testkube-api.mongodbMigrationSteps" .)) -}}
+{{- end -}}
+{{- end }}

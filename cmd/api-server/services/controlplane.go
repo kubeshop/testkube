@@ -8,7 +8,6 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"go.mongodb.org/mongo-driver/v2/mongo"
-	"k8s.io/client-go/kubernetes"
 
 	"github.com/kubeshop/testkube/cmd/api-server/commons"
 	"github.com/kubeshop/testkube/internal/config"
@@ -27,32 +26,27 @@ import (
 	miniorepo "github.com/kubeshop/testkube/pkg/repository/testworkflow/minio"
 	nonerepo "github.com/kubeshop/testkube/pkg/repository/testworkflow/none"
 	"github.com/kubeshop/testkube/pkg/retry"
-	"github.com/kubeshop/testkube/pkg/secret"
 	domainstorage "github.com/kubeshop/testkube/pkg/storage"
 	"github.com/kubeshop/testkube/pkg/storage/minio"
 )
 
 func CreateControlPlane(ctx context.Context, cfg *config.Config, eventsEmitter *event.Emitter, envID string) *controlplane.Server {
+	// PostgreSQL only: MongoDB is no longer supported
+	ignoresMongo, err := checkDatabaseConfig(cfg)
+	commons.ExitOnError("Checking the database configuration", err)
+	if ignoresMongo {
+		log.DefaultLogger.Warn(mongoIgnoredWarning)
+	}
+
 	// Connect to the cluster
 	kubeConfig, err := k8sclient.GetK8sClientConfig()
 	commons.ExitOnError("Getting kubernetes config", err)
-	clientset, err := kubernetes.NewForConfig(kubeConfig)
-	commons.ExitOnError("Creating k8s clientset", err)
 	kubeClient, err := kubeclient.GetClient()
 	commons.ExitOnError("Getting kubernetes client", err)
 
 	// Connect to storages
-	secretClient := secret.NewClientFor(clientset, cfg.TestkubeNamespace)
-
-	var factory repository.RepositoryFactory
-	if cfg.APIMongoDSN != "" {
-		mongoDb := commons.MustGetMongoDatabase(ctx, cfg, secretClient, !cfg.DisableMongoMigrations)
-		factory, err = CreateMongoFactory(ctx, cfg, mongoDb)
-	}
-	if cfg.APIPostgresDSN != "" {
-		postgresDb := commons.MustGetPostgresDatabase(ctx, cfg, !cfg.DisablePostgresMigrations)
-		factory, err = CreatePostgresFactory(postgresDb)
-	}
+	postgresDb := commons.MustGetPostgresDatabase(ctx, cfg, !cfg.DisablePostgresMigrations)
+	factory, err := CreatePostgresFactory(postgresDb)
 	commons.ExitOnError("Creating factory for database", err)
 
 	testWorkflowsClient, err := testworkflowclient.NewKubernetesTestWorkflowClient(kubeClient, kubeConfig, cfg.TestkubeNamespace)
@@ -108,6 +102,33 @@ func CreateControlPlane(ctx context.Context, cfg *config.Config, eventsEmitter *
 		ReaperInterval:                   cfg.ExecutionReaperInterval,
 	}, enqueuer, executionController, executionQuerier, eventsEmitter, storageClient, testWorkflowsClient, testWorkflowTemplatesClient,
 		testWorkflowResultsRepository, testWorkflowOutputRepository, repoManager, envID, commands...)
+}
+
+// errMongoUnsupported stops an API server that is given only a MongoDB DSN: it no longer stores
+// data in MongoDB, and the data there has to be moved to PostgreSQL first.
+var errMongoUnsupported = errors.New("the API server no longer supports MongoDB (API_MONGO_DSN): " +
+	"set API_POSTGRES_DSN and move the data from MongoDB to PostgreSQL with the convert tool, " +
+	"which the testkube Helm chart runs as the convert Job (convert.enabled=true)")
+
+// errNoDatabase stops an API server that is given no PostgreSQL DSN at all.
+var errNoDatabase = errors.New("API_POSTGRES_DSN is required: the API server stores its data in PostgreSQL")
+
+// mongoIgnoredWarning is logged when a MongoDB DSN is set next to the PostgreSQL one.
+const mongoIgnoredWarning = "API_MONGO_DSN is set but ignored: MongoDB is no longer supported and the API server uses PostgreSQL (API_POSTGRES_DSN). " +
+	"Remove API_MONGO_DSN once its data has been moved to PostgreSQL with the convert tool."
+
+// checkDatabaseConfig checks that the API server has the PostgreSQL DSN it stores its data in.
+// A MongoDB DSN on its own is an installation that still has to move its data, so it is an
+// error; next to a PostgreSQL DSN it is ignored, and ignoresMongo says so.
+func checkDatabaseConfig(cfg *config.Config) (ignoresMongo bool, err error) {
+	switch {
+	case cfg.APIPostgresDSN != "":
+		return cfg.APIMongoDSN != "", nil
+	case cfg.APIMongoDSN != "":
+		return false, errMongoUnsupported
+	default:
+		return false, errNoDatabase
+	}
 }
 
 type bucketSpec struct {

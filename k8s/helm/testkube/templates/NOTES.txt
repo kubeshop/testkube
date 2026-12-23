@@ -1,4 +1,10 @@
-{{- if index .Values "testkube-api" "cloud" "key" }}
+{{- $agent := include "testkube.agentMode" . }}
+{{- if $agent }}
 Testkube agent installed successfully. We're initialising your connection to Testkube Cloud. This can take up to 5 minutes.
+{{- end }}
+{{- if and (not $agent) (or (include "testkube.apiOnMongo" .) .Values.mongodb.enabled .Values.convert.enabled) }}
+
+WARNING: MONGODB IS NO LONGER SUPPORTED
+{{ include "testkube.mongodbMigrationSteps" . }}
 {{- end }}
 Enjoy testing with Testkube!

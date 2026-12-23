@@ -148,3 +148,37 @@ func TestEnsureBucketsWithRetry_ContextCancelled(t *testing.T) {
 
 	ensureBucketsWithRetry(ctx, mockClient, []bucketSpec{{name: "my-bucket", label: "storage"}})
 }
+
+func TestCheckDatabaseConfig(t *testing.T) {
+	const (
+		mongoDSN    = "mongodb://testkube-mongodb:27017"
+		postgresDSN = "postgres://testkube-postgresql:5432/backend"
+	)
+	tests := []struct {
+		name         string
+		mongo        string
+		postgres     string
+		ignoresMongo bool
+		err          error
+	}{
+		{name: "PostgreSQL only", postgres: postgresDSN},
+		{name: "both, MongoDB ignored", mongo: mongoDSN, postgres: postgresDSN, ignoresMongo: true},
+		{name: "MongoDB only is refused", mongo: mongoDSN, err: errMongoUnsupported},
+		{name: "neither", err: errNoDatabase},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := &config.Config{}
+			cfg.APIMongoDSN = tt.mongo
+			cfg.APIPostgresDSN = tt.postgres
+
+			ignoresMongo, err := checkDatabaseConfig(cfg)
+
+			assert.ErrorIs(t, err, tt.err)
+			if tt.err == nil {
+				assert.NoError(t, err)
+			}
+			assert.Equal(t, tt.ignoresMongo, ignoresMongo)
+		})
+	}
+}

@@ -85,9 +85,12 @@ global:
 
 # MongoDB parameters
 # For more configuration parameters of MongoDB chart please look here: https://github.com/bitnami/charts/tree/master/bitnami/mongodb#parameters
+# MongoDB is no longer supported: the API stores its data in PostgreSQL only. Enable the bundled
+# MongoDB only to keep an existing installation's data while the `convert` Job moves it to
+# PostgreSQL; the migration steps are in the chart NOTES.
 mongodb:
-  # -- Toggle whether to install MongoDB
-  enabled: true
+  # -- Toggle whether to install MongoDB. Only as the source of the convert Job: the API no longer uses it.
+  enabled: false
   # -- MongoDB fullname override
   fullnameOverride: "testkube-mongodb"
   # MongoDB Auth settings
@@ -223,7 +226,7 @@ mongodb:
 # For more configuration parameters of PostgreSQL chart please look here: https://github.com/bitnami/charts/tree/main/bitnami/postgresql#parameters
 postgresql:
   # -- Toggle whether to install PostgreSQL
-  enabled: false
+  enabled: true
   # -- PostgreSQL fullname override
   fullnameOverride: "testkube-postgresql"
   # -- PostgreSQL architecture
@@ -1111,8 +1114,8 @@ testkube-api:
 
   # MongoDB parameters
   mongodb:
-    # -- Enable MongoDB
-    enabled: true
+    # -- Ignored: the API no longer uses MongoDB. The DSN settings below are read by the convert Job.
+    enabled: false
     # -- MongoDB DSN
     dsn: "mongodb://testkube-mongodb:27017"
     # secretName: testkube-secrets
@@ -1146,7 +1149,8 @@ testkube-api:
     # sslCertSecretSecretKey: sslCertSecretSecretKey
 
   postgresql:
-    enabled: false
+    # -- Give the API the PostgreSQL DSN below; turn off only to set API_POSTGRES_DSN through extraEnvVars
+    enabled: true
     # -- PostgreSQL DSN
     dsn: "postgres://testkube:postgres5432@testkube-postgresql:5432/backend?sslmode=disable"
     # -- Secret name with PostgreSQL DSN

@@ -12,8 +12,7 @@
 #
 # Options:
 #   tilt up -- --debug            # Build with Delve debugger (attach on :56268)
-#   tilt up -- --db=mongo         # Use MongoDB instead of PostgreSQL
-#   tilt up -- --db=both          # Use both MongoDB and PostgreSQL
+#   tilt up -- --db=both          # Also deploy MongoDB, as a source for the convert Job
 #   tilt up -- --no-live-reload   # Force Docker-only builds (skip local Go compile)
 #
 # CI mode:
@@ -29,7 +28,7 @@ load('ext://uibutton', 'cmd_button', 'location', 'text_input')
 config.define_bool("live-reload", usage="Force live reload on/off (default: auto-detect Go toolchain)")
 config.define_bool("no-live-reload", usage="Force live reload off (full Docker rebuilds)")
 config.define_bool("debug", usage="Build with debug symbols and expose Delve debugger ports")
-config.define_string("db", usage="Database backend: mongo, postgres, both (default: postgres)")
+config.define_string("db", usage="Databases: postgres, or both to also deploy MongoDB as a source for the convert Job (default: postgres)")
 cfg = config.parse()
 
 NAMESPACE = "testkube-dev"
@@ -46,10 +45,15 @@ minio_pass = "minio123"
 MINIO_RESOURCE_NAME = HELM_RELEASE_NAME + "-minio-" + NAMESPACE
 MINIO_SERVICE_HOST = HELM_RELEASE_NAME + "-minio-service-" + NAMESPACE
 
-# Database backend
+# Databases. The API runs on PostgreSQL only: MongoDB is no longer supported.
+# --db=both also deploys the bundled MongoDB, only as the source of the convert
+# Job (convert.enabled=true in tilt-values.local.yaml) when working on the
+# MongoDB to PostgreSQL conversion.
 db_backend = cfg.get('db', 'postgres')
-if db_backend not in ['mongo', 'postgres', 'both']:
-    fail("Invalid --db value '%s'. Must be: mongo, postgres, both" % db_backend)
+if db_backend == 'mongo':
+    fail("--db=mongo is no longer supported: the API runs on PostgreSQL only. Use --db=both to also deploy MongoDB as a source for the convert Job.")
+if db_backend not in ['postgres', 'both']:
+    fail("Invalid --db value '%s'. Must be: postgres, both" % db_backend)
 
 # Detect Go toolchain for live reload
 has_go = str(local('which go >/dev/null 2>&1 && echo yes || echo no', quiet=True)).strip() == 'yes'
@@ -246,8 +250,7 @@ local_resource(
 local("helm dependency build ./k8s/helm/testkube-operator 2>/dev/null || helm dependency update ./k8s/helm/testkube-operator", quiet=True, echo_off=True)
 local("helm dependency build {} 2>/dev/null || helm dependency update {}".format(HELM_CHART_PATH, HELM_CHART_PATH), quiet=True, echo_off=True)
 
-use_mongo = db_backend in ['mongo', 'both']
-use_postgres = db_backend in ['postgres', 'both']
+use_mongo = db_backend == 'both'
 
 helm_sets = [
     "testkube-api.analyticsEnabled=false",
@@ -256,34 +259,14 @@ helm_sets = [
     # Standalone mode (no cloud connection)
     "testkube-api.cloud.key=",
     "testkube-api.testConnection.enabled=false",
+    "mongodb.enabled=" + ("true" if use_mongo else "false"),
+    "postgresql.enabled=true",
+    "postgresql.auth.username=testkube",
+    "postgresql.auth.password=postgres5432",
+    "postgresql.auth.database=backend",
+    "testkube-api.postgresql.enabled=true",
+    "testkube-api.postgresql.dsn=postgres://testkube:postgres5432@testkube-postgresql:5432/backend?sslmode=disable",
 ]
-
-
-if use_mongo:
-    helm_sets += [
-        "mongodb.enabled=true",
-        "testkube-api.mongodb.enabled=true",
-    ]
-else:
-    helm_sets += [
-        "mongodb.enabled=false",
-        "testkube-api.mongodb.enabled=false",
-    ]
-
-if use_postgres:
-    helm_sets += [
-        "postgresql.enabled=true",
-        "postgresql.auth.username=testkube",
-        "postgresql.auth.password=postgres5432",
-        "postgresql.auth.database=backend",
-        "testkube-api.postgresql.enabled=true",
-        "testkube-api.postgresql.dsn=postgres://testkube:postgres5432@testkube-postgresql:5432/backend?sslmode=disable",
-    ]
-else:
-    helm_sets += [
-        "postgresql.enabled=false",
-        "testkube-api.postgresql.enabled=false",
-    ]
 
 # Tell crane (image inspector) to use HTTP for the local registry.
 # Reserved: extraEnvVars[0] is used here; in tilt-values.yaml use indices 1+ for your own vars.
@@ -350,8 +333,7 @@ if debug:
     api_port_forwards.append(port_forward(56268, 56268, name="Delve Debugger"))
 
 api_deps = ["create-namespace"]
-if use_postgres:
-    api_deps.append("create-postgres-db")
+api_deps.append("create-postgres-db")
 if live_reload:
     api_deps.append("compile:agent-server")
 api_deps.append("create-minio-buckets")    
@@ -364,32 +346,31 @@ k8s_resource(
 )
 
 # Dependencies
-if use_postgres:
-    k8s_resource(
-        "testkube-postgresql",
-        port_forwards=[port_forward(5432, 5432, name="PostgreSQL")],
-        labels=["dependencies"],
-    )
+k8s_resource(
+    "testkube-postgresql",
+    port_forwards=[port_forward(5432, 5432, name="PostgreSQL")],
+    labels=["dependencies"],
+)
 
-    # The Bitnami image ignores POSTGRES_DATABASE in some versions, so the
-    # "backend" database may not be created during init.  Ensure it exists.
-    local_resource(
-        "create-postgres-db",
-        cmd="""
-            set -e
-            echo "Waiting for PostgreSQL to be ready..."
-            kubectl wait --for=condition=ready pod/testkube-postgresql-0 -n {} --timeout=120s
-            echo "Ensuring 'backend' database exists..."
-            kubectl exec -n {} testkube-postgresql-0 -- \
-                psql -U testkube -d postgres -tc "SELECT 1 FROM pg_database WHERE datname = 'backend'" \
-                | grep -q 1 \
-                || kubectl exec -n {} testkube-postgresql-0 -- \
-                    psql -U testkube -d postgres -c "CREATE DATABASE backend"
-            echo "PostgreSQL database 'backend' is ready."
-        """.format(NAMESPACE, NAMESPACE, NAMESPACE),
-        labels=["setup"],
-        resource_deps=["testkube-postgresql"],
-    )
+# The Bitnami image ignores POSTGRES_DATABASE in some versions, so the
+# "backend" database may not be created during init.  Ensure it exists.
+local_resource(
+    "create-postgres-db",
+    cmd="""
+        set -e
+        echo "Waiting for PostgreSQL to be ready..."
+        kubectl wait --for=condition=ready pod/testkube-postgresql-0 -n {} --timeout=120s
+        echo "Ensuring 'backend' database exists..."
+        kubectl exec -n {} testkube-postgresql-0 -- \
+            psql -U testkube -d postgres -tc "SELECT 1 FROM pg_database WHERE datname = 'backend'" \
+            | grep -q 1 \
+            || kubectl exec -n {} testkube-postgresql-0 -- \
+                psql -U testkube -d postgres -c "CREATE DATABASE backend"
+        echo "PostgreSQL database 'backend' is ready."
+    """.format(NAMESPACE, NAMESPACE, NAMESPACE),
+    labels=["setup"],
+    resource_deps=["testkube-postgresql"],
+)
 
 if use_mongo:
     k8s_resource(
@@ -398,21 +379,13 @@ if use_mongo:
         labels=["dependencies"],
     )
 
-# Database recreation utility (manual). Resets the "backend" database for the
-# currently enabled DB backend(s), then restarts the API server.
-recreate_db_deps = ["create-namespace"]
-if use_postgres:
-    recreate_db_deps.append("testkube-postgresql")
-if use_mongo:
-    recreate_db_deps.append("testkube-mongodb")
+# Database recreation utility (manual). Resets the PostgreSQL "backend" database,
+# then restarts the API server. With --db=both the MongoDB is left alone: it holds
+# the data the convert Job reads.
+recreate_db_deps = ["create-namespace", "testkube-postgresql"]
 
 recreate_db_cmd = """
 set -e
-echo "Recreating database backend(s)..."
-"""
-
-if use_postgres:
-    recreate_db_cmd += """
 echo "Waiting for PostgreSQL to be ready..."
 kubectl wait --for=condition=ready pod/testkube-postgresql-0 -n """ + NAMESPACE + """ --timeout=120s
 echo "Recreating PostgreSQL database 'backend'..."
@@ -422,14 +395,6 @@ kubectl exec -n """ + NAMESPACE + """ testkube-postgresql-0 -- \
   psql -U testkube -d postgres -c "DROP DATABASE IF EXISTS backend;"
 kubectl exec -n """ + NAMESPACE + """ testkube-postgresql-0 -- \
   psql -U testkube -d postgres -c "CREATE DATABASE backend;"
-"""
-
-if use_mongo:
-    recreate_db_cmd += """
-echo "Waiting for MongoDB to be ready..."
-kubectl wait --for=condition=ready pod/testkube-mongodb-0 -n """ + NAMESPACE + """ --timeout=120s
-echo "Recreating MongoDB database 'backend'..."
-kubectl exec -n """ + NAMESPACE + """ testkube-mongodb-0 -- sh -c 'if command -v mongosh >/dev/null 2>&1; then mongosh --quiet --eval "db.getSiblingDB(\\\"backend\\\").dropDatabase()"; else mongo --quiet --eval "db.getSiblingDB(\\\"backend\\\").dropDatabase()"; fi'
 """
 
 recreate_db_cmd += """
@@ -638,8 +603,7 @@ Ports:
   MinIO:       http://localhost:9000 (""" + minio_user + "/" + minio_pass + """)
   NATS:        localhost:4222"""
 
-if use_postgres:
-    services_text += "\n  PostgreSQL:  localhost:5432 (testkube/postgres5432)"
+services_text += "\n  PostgreSQL:  localhost:5432 (testkube/postgres5432)"
 if use_mongo:
     services_text += "\n  MongoDB:     localhost:27017"
 if debug:

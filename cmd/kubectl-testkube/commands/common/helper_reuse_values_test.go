@@ -13,7 +13,7 @@ import (
 
 func upgradeOptions() HelmOptions {
 	// the defaults of `testkube upgrade`
-	return HelmOptions{Name: "testkube", Namespace: "testkube", Chart: "kubeshop/testkube", NoPostgres: true}
+	return HelmOptions{Name: "testkube", Namespace: "testkube", Chart: "kubeshop/testkube", NoMongo: true}
 }
 
 func TestPrepareTestkubeHelmArgs_ReuseValues(t *testing.T) {
@@ -21,8 +21,9 @@ func TestPrepareTestkubeHelmArgs_ReuseValues(t *testing.T) {
 		args := prepareTestkubeHelmArgs(upgradeOptions())
 
 		assert.NotContains(t, args, "--reuse-values")
-		assert.Contains(t, args, "postgresql.enabled=false")
-		assert.Contains(t, args, "mongodb.enabled=true")
+		assert.Contains(t, args, "postgresql.enabled=true")
+		assert.Contains(t, args, "mongodb.enabled=false")
+		assertNoAPIDatabaseSetting(t, args)
 		assert.Contains(t, args, "testkube-api.logs.storage=minio")
 	})
 
@@ -40,12 +41,24 @@ func TestPrepareTestkubeHelmArgs_ReuseValues(t *testing.T) {
 		options := upgradeOptions()
 		options.ReuseValues = true
 		options.NoPostgres = false
-		options.ExplicitFlags = map[string]bool{"no-postgres": true}
+		options.ExplicitFlags = map[string]bool{flagNoPostgres: true}
 
 		args := prepareTestkubeHelmArgs(options)
 
 		assert.Contains(t, args, "--reuse-values")
 		assert.Contains(t, args, "postgresql.enabled=true")
+		assertNoAPIDatabaseSetting(t, args)
+		assert.NotContains(t, args, "mongodb.enabled=false", "the default of --no-mongo would remove the MongoDB of the release")
+	})
+
+	t.Run("never installs MongoDB, even with --no-mongo=false", func(t *testing.T) {
+		options := upgradeOptions()
+		options.NoMongo = false
+		options.ExplicitFlags = map[string]bool{flagNoMongo: true}
+
+		args := prepareTestkubeHelmArgs(options)
+
+		assert.Contains(t, args, "mongodb.enabled=false")
 		assert.NotContains(t, args, "mongodb.enabled=true")
 	})
 
@@ -180,5 +193,15 @@ func TestPrepareTestkubeProHelmArgs_ReuseValuesWithParsedFlags(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// The database flags provision the bundled databases only: a testkube-api setting would override
+// the database the values file configures for the API, such as an external MongoDB.
+func assertNoAPIDatabaseSetting(t *testing.T, args []string) {
+	t.Helper()
+	for _, arg := range args {
+		assert.NotContains(t, arg, "testkube-api.mongodb.", "a database flag must not choose the API's database")
+		assert.NotContains(t, arg, "testkube-api.postgresql.", "a database flag must not choose the API's database")
 	}
 }

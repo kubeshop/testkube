@@ -208,77 +208,13 @@ Define API environment in agent mode
 
 {{/*
 Define API environment in standalone mode
+
+The API stores its data in PostgreSQL only: MongoDB is no longer supported, so
+no MongoDB env is set (the testkube chart's convert Job reads mongodb.* to move
+the data). With postgresql.enabled off, no database env is set either, and the
+DSN comes from extraEnvVars.
 */}}
 {{- define "testkube-api.env-standalone-mode" -}}
-{{- if .Values.mongodb.enabled }}
-- name: API_MONGO_DSN
-  {{- if .Values.mongodb.secretName }}
-  valueFrom:
-    secretKeyRef:
-      name: {{ .Values.mongodb.secretName }}
-      key: {{ .Values.mongodb.secretKey }}
-  {{- else }}
-  value: "{{ .Values.mongodb.dsn }}"
-  {{- end }}
-{{- if .Values.mongodb.sslCertSecret }}
-- name: API_MONGO_SSL_CERT
-  value: {{ .Values.mongodb.sslCertSecret }}
-  {{- else }}
-  {{- if .Values.mongodb.sslCertSecretSecretName }}
-- name: API_MONGO_SSL_CERT
-  valueFrom:
-    secretKeyRef:
-      name: {{ .Values.mongodb.sslCertSecretSecretName }}
-      key: {{ .Values.mongodb.sslCertSecretSecretKey }}
-{{- end }}
-{{- end }}
-{{- if .Values.mongodb.sslCAFileKey }}
-- name: API_MONGO_SSL_CA_FILE_KEY
-  value: {{ .Values.mongodb.sslCAFileKey }}
-  {{- else }}
-  {{- if .Values.mongodb.sslCAFileKeySecretName }}
-- name: API_MONGO_SSL_CA_FILE_KEY
-  valueFrom:
-    secretKeyRef:
-      name: {{ .Values.mongodb.sslCAFileKeySecretName }}
-      key: {{ .Values.mongodb.sslCAFileKeySecretKey }}
-  {{- end }}
-{{- end }}
-{{- if .Values.mongodb.sslClientFileKey }}
-- name: API_MONGO_SSL_CLIENT_FILE_KEY
-  value: {{ .Values.mongodb.sslClientFileKey }}
-  {{- else }}
-{{- if .Values.mongodb.sslClientFileKeySecretName }}
-- name: API_MONGO_SSL_CLIENT_FILE_KEY
-  valueFrom:
-    secretKeyRef:
-      name: {{ .Values.mongodb.sslClientFileKeySecretName }}
-      key: {{ .Values.mongodb.sslClientFileKeySecretKey }}
-{{- end }}
-{{- end }}
-{{- if .Values.mongodb.sslClientFilePassKey }}
-- name: API_MONGO_SSL_CLIENT_FILE_PASS_KEY
-  value: {{ .Values.mongodb.sslClientFilePassKey }}
-  {{- else }}
-{{- if .Values.mongodb.sslClientFilePassKeySecretName }}
-- name: API_MONGO_SSL_CLIENT_FILE_PASS_KEY
-  valueFrom:
-    secretKeyRef:
-      name: {{ .Values.mongodb.sslClientFilePassKeySecretName }}
-      key: {{ .Values.mongodb.sslClientFilePassKeySecretKey }}
-  {{- end }}
-{{- end }}
-{{- if .Values.mongodb.dbType }}
-- name: API_MONGO_DB_TYPE
-  value: {{ .Values.mongodb.dbType }}
-{{- end }}
-{{- if .Values.mongodb.allowTLS }}
-- name: API_MONGO_ALLOW_TLS
-  value: "{{ .Values.mongodb.allowTLS }}"
-{{- end }}
-- name: API_MONGO_ALLOW_DISK_USE
-  value: "{{ .Values.mongodb.allowDiskUse }}"
-{{- end }}
 {{- if .Values.postgresql.enabled }}
 - name: API_POSTGRES_DSN
   {{- if .Values.postgresql.secretName }}
@@ -383,7 +319,7 @@ Define API environment in standalone mode
   {{- if .Values.logs.storage }}
   value:  "{{ .Values.logs.storage }}"
   {{- else }}
-  value:  "mongo"
+  value:  "minio"
   {{- end }}
 {{- end }}
 
@@ -495,4 +431,79 @@ Define containerSecurityContext for MinIo
 {{- else }}
 {{- toYaml .Values.minio.securityContext }}
 {{- end }}
+{{- end }}
+
+{{/*
+"true" when the API Deployment of this release still runs on MongoDB, else empty:
+a container sets API_MONGO_DSN and no API_POSTGRES_DSN (a DSN counts with a
+non-empty value or a valueFrom reference). The API is found by its DSN env among
+the Deployments of this release (Helm's meta.helm.sh/release-name annotation),
+so a changed fullnameOverride does not hide it. `lookup` reads the cluster as the
+previous release left it, and is empty under helm template, Argo CD and dry
+runs, where this is always empty. The testkube chart has the same check
+(testkube.apiOnMongo).
+Usage: {{ if include "testkube-api.onMongo" . }}
+*/}}
+{{- define "testkube-api.onMongo" -}}
+{{- $release := .Release.Name -}}
+{{- $onMongo := false -}}
+{{- $deployments := lookup "apps/v1" "Deployment" .Release.Namespace "" | default dict -}}
+{{- range $dep := $deployments.items | default list -}}
+{{- $annotations := $dep.metadata.annotations | default dict -}}
+{{- if eq (get $annotations "meta.helm.sh/release-name") $release -}}
+{{- $hasPg := false -}}
+{{- $hasMongo := false -}}
+{{- range $c := $dep.spec.template.spec.containers | default list -}}
+{{- range $e := $c.env | default list -}}
+{{- $set := or (ne (toString ($e.value | default "")) "") (not (empty $e.valueFrom)) -}}
+{{- if and $set (eq $e.name "API_POSTGRES_DSN") -}}{{- $hasPg = true -}}{{- end -}}
+{{- if and $set (eq $e.name "API_MONGO_DSN") -}}{{- $hasMongo = true -}}{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- if and $hasMongo (not $hasPg) -}}{{- $onMongo = true -}}{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- if $onMongo -}}true{{- end -}}
+{{- end }}
+
+{{/*
+The steps that move the data of a testkube-api release installed on its own (not
+through the testkube chart) from MongoDB to PostgreSQL, for the database guard
+(database-preflight.yaml). This chart has no convert Job, so step 2 runs the
+convert tool (cmd/convert) once as a pod. The copy runs with the API stopped, so
+nothing written to MongoDB during it is lost.
+*/}}
+{{- define "testkube-api.mongodbMigrationSteps" -}}
+{{- $upgrade := printf "helm upgrade %s kubeshop/testkube-api -n %s -f <your values>" .Release.Name .Release.Namespace -}}
+{{- $tag := (.Values.global | default dict).testkubeVersion | default .Chart.AppVersion -}}
+MongoDB is no longer supported: the Testkube API stores its data in PostgreSQL only.
+Move this release's data from MongoDB to PostgreSQL with the convert tool before
+the API runs on PostgreSQL. Testkube is unavailable from step 1 until step 3
+completes:
+
+  1. Wait until no executions are running, then stop the API and wait for its
+     pods to go. With the API stopped, nothing is written to MongoDB. Autoscaling
+     stays off until step 3: with it on, replicaCount=0 does not stop the API:
+       {{ $upgrade }} \
+         --set replicaCount=0 --set autoscaling.enabled=false \
+         --set postgresql.enabled=true --set postgresql.dsn=<PostgreSQL DSN> \
+         --wait --timeout=10m
+       kubectl wait --for=delete pod -n {{ .Release.Namespace }} --timeout=10m \
+         -l app.kubernetes.io/name={{ include "testkube-api.name" . }},app.kubernetes.io/instance={{ .Release.Name }}
+  2. Copy the data with the convert tool, with the API still stopped. It exits 0
+     once every record is copied and verified, and can be run again to resume:
+       kubectl run testkube-convert -n {{ .Release.Namespace }} --rm -i --restart=Never \
+         --image=docker.io/kubeshop/testkube-convert:{{ $tag }} \
+         --env=API_MONGO_DSN=<MongoDB DSN> --env=API_POSTGRES_DSN=<PostgreSQL DSN>
+     (the DSNs are visible in the pod spec while it runs; pkg/convert/doc.go lists
+     the tool's other settings, such as MongoDB TLS)
+  3. Start the API on PostgreSQL (set autoscaling.enabled=true again if it was on):
+       {{ $upgrade }} \
+         --set postgresql.enabled=true --set postgresql.dsn=<PostgreSQL DSN>
+
+With the DSN in a Secret, set postgresql.secretName and postgresql.secretKey
+instead of postgresql.dsn. The --set flags apply to these upgrades only: before
+any later upgrade, put postgresql.enabled=true and the PostgreSQL connection in
+the values files you upgrade with, and remove any postgresql.enabled: false they
+set, so the API keeps its database connection.
 {{- end }}
