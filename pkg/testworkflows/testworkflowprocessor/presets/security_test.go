@@ -9,9 +9,11 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	corev1 "k8s.io/api/core/v1"
 	"sigs.k8s.io/yaml"
 
 	testworkflowsv1 "github.com/kubeshop/testkube/api/testworkflows/v1"
+	"github.com/kubeshop/testkube/internal/common"
 	"github.com/kubeshop/testkube/pkg/testworkflows/testworkflowconfig"
 	"github.com/kubeshop/testkube/pkg/testworkflows/testworkflowprocessor"
 	"github.com/kubeshop/testkube/pkg/testworkflows/testworkflowresolver"
@@ -209,24 +211,31 @@ func containerRuns(bundle *testworkflowprocessor.Bundle) []containerRun {
 	runs := make([]containerRun, len(containers))
 	for i, group := range bundle.LiteActions() {
 		for _, a := range group {
-			if a.Container == nil || a.Container.Config.Command == nil {
-				continue
-			}
-			cmd := *a.Container.Config.Command
-			if len(cmd) > 1 && (cmd[1] == "parallel" || cmd[1] == "services") {
-				runs[i].startsWorkers = true
-			}
-			if a.Container.Config.Args != nil && strings.Contains(strings.Join(*a.Container.Config.Args, " "), "echo user") {
-				runs[i].user = true
+			if a.Container != nil && a.Container.Config.Command != nil {
+				runs[i].addCommand(*a.Container.Config.Command, common.ResolvePtr(a.Container.Config.Args, nil))
 			}
 		}
-		for _, m := range containers[i].VolumeMounts {
-			if strings.HasPrefix(m.Name, testworkflowprocessor.PullSecretVolumePrefix) {
-				runs[i].pullSecrets = append(runs[i].pullSecrets, m.MountPath)
-			}
-		}
+		runs[i].pullSecrets = pullSecretMounts(containers[i])
 	}
 	return runs
+}
+
+func (r *containerRun) addCommand(cmd, args []string) {
+	if len(cmd) > 1 && (cmd[1] == "parallel" || cmd[1] == "services") {
+		r.startsWorkers = true
+	}
+	if strings.Contains(strings.Join(args, " "), "echo user") {
+		r.user = true
+	}
+}
+
+func pullSecretMounts(container corev1.Container) (paths []string) {
+	for _, m := range container.VolumeMounts {
+		if strings.HasPrefix(m.Name, testworkflowprocessor.PullSecretVolumePrefix) {
+			paths = append(paths, m.MountPath)
+		}
+	}
+	return paths
 }
 
 const workersWorkflow = `

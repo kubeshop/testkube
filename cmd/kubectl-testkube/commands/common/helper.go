@@ -261,7 +261,7 @@ func readDemoRunnerSecretKey(namespace string) (string, *CLIError) {
 		return "", cliErr
 	}
 	return demoRunnerSecretKey(func(args ...string) (string, *CLIError) {
-		return runKubectlCommand(kubectlPath, append(args, "--namespace", namespace))
+		return runKubectlCommand(kubectlPath, append(args, "--namespace="+namespace))
 	})
 }
 

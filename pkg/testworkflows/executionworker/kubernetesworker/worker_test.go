@@ -10,15 +10,19 @@ import (
 	pkgerrors "github.com/pkg/errors"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/kubernetes/fake"
 
 	testworkflowsv1 "github.com/kubeshop/testkube/api/testworkflows/v1"
+	"github.com/kubeshop/testkube/pkg/imageinspector"
 	"github.com/kubeshop/testkube/pkg/testworkflows/executionworker/controller"
 	"github.com/kubeshop/testkube/pkg/testworkflows/executionworker/registry"
 	"github.com/kubeshop/testkube/pkg/testworkflows/testworkflowconfig"
+	"github.com/kubeshop/testkube/pkg/testworkflows/testworkflowprocessor"
+	"github.com/kubeshop/testkube/pkg/testworkflows/testworkflowprocessor/presets"
 )
 
 func TestWorker_AbortInBackground(t *testing.T) {
@@ -233,6 +237,54 @@ func TestWorker_BuildInternalConfig_NamespaceWithoutServiceAccount(t *testing.T)
 			cfg := w.buildInternalConfig("exec-1", "", testworkflowconfig.ExecutionConfig{Id: "exec-1"}, testworkflowconfig.ControlPlaneConfig{}, workflow, "")
 
 			assert.Equal(t, tt.want, cfg.Worker.DefaultServiceAccount)
+		})
+	}
+}
+
+type fakeInspector struct{}
+
+func (fakeInspector) Inspect(context.Context, string, string, corev1.PullPolicy, []string) (*imageinspector.Info, error) {
+	return &imageinspector.Info{}, nil
+}
+
+func (fakeInspector) ResolveName(_, image string) string { return image }
+
+// In a namespace without a job service account, a workflow may name "default" without an allow list, but its pod gets the
+// token only when the allow list covers that account.
+func TestWorker_DefaultServiceAccountToken(t *testing.T) {
+	tests := map[string]struct {
+		allowed   []string
+		wantToken bool
+	}{
+		"no allow list":       {},
+		"another one allowed": {allowed: []string{"kube-tests"}},
+		"default allowed":     {allowed: []string{"default"}, wantToken: true},
+		"any allowed":         {allowed: []string{AnyServiceAccount}, wantToken: true},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			w := NewWorker(fake.NewSimpleClientset(), nil, Config{
+				Cluster: ClusterConfig{DefaultNamespace: "ns", Namespaces: map[string]NamespaceConfig{
+					"ns":   {DefaultServiceAccountName: "sa"},
+					"bare": {AllowedServiceAccountNames: tt.allowed},
+				}},
+			})
+			workflow := testworkflowsv1.TestWorkflow{Spec: testworkflowsv1.TestWorkflowSpec{
+				TestWorkflowSpecBase: testworkflowsv1.TestWorkflowSpecBase{
+					Job: &testworkflowsv1.JobConfig{Namespace: "bare"},
+					Pod: &testworkflowsv1.PodConfig{ServiceAccountName: "default"},
+				},
+				Steps: []testworkflowsv1.Step{{StepOperations: testworkflowsv1.StepOperations{Shell: "echo hello"}}},
+			}}
+			cfg := w.buildInternalConfig("exec-1", "", testworkflowconfig.ExecutionConfig{Id: "exec-1"}, testworkflowconfig.ControlPlaneConfig{}, workflow, "")
+
+			bundle, err := presets.NewPro(fakeInspector{}).Bundle(context.Background(), &workflow, testworkflowprocessor.BundleOptions{Config: cfg, ScheduledAt: time.Now()})
+
+			require.NoError(t, err)
+			spec := bundle.Job.Spec.Template.Spec
+			assert.Equal(t, "default", spec.ServiceAccountName)
+			noToken := spec.AutomountServiceAccountToken != nil && !*spec.AutomountServiceAccountToken
+			assert.Equal(t, tt.wantToken, !noToken)
 		})
 	}
 }

@@ -92,19 +92,25 @@ func (g securityGate) checkTokenVolumes(volumes []corev1.Volume) error {
 			continue
 		}
 		for _, source := range v.Projected.Sources {
-			if source.ServiceAccountToken == nil {
-				continue
-			}
-			audience := source.ServiceAccountToken.Audience
-			if audience != "" && len(g.apiServerAudiences) == 0 {
-				return fmt.Errorf("pod.volumes[%s]: the runner does not know the audiences of the Kubernetes API server, so a service account "+
-					"token for %q needs pod.serviceAccountName with an allowed service account, or ALLOW_STEP_SERVICE_ACCOUNT_TOKEN on the runner", v.Name, audience)
-			}
-			if audience == "" || slices.Contains(g.apiServerAudiences, audience) {
-				return fmt.Errorf("pod.volumes[%s]: a service account token for the Kubernetes API needs pod.serviceAccountName "+
-					"with an allowed service account, or ALLOW_STEP_SERVICE_ACCOUNT_TOKEN on the runner", v.Name)
+			if err := g.checkTokenSource(v.Name, source.ServiceAccountToken); err != nil {
+				return err
 			}
 		}
+	}
+	return nil
+}
+
+func (g securityGate) checkTokenSource(volume string, token *corev1.ServiceAccountTokenProjection) error {
+	if token == nil {
+		return nil
+	}
+	if token.Audience != "" && len(g.apiServerAudiences) == 0 {
+		return fmt.Errorf("pod.volumes[%s]: the runner does not know the audiences of the Kubernetes API server, so a service account "+
+			"token for %q needs pod.serviceAccountName with an allowed service account, or ALLOW_STEP_SERVICE_ACCOUNT_TOKEN on the runner", volume, token.Audience)
+	}
+	if token.Audience == "" || slices.Contains(g.apiServerAudiences, token.Audience) {
+		return fmt.Errorf("pod.volumes[%s]: a service account token for the Kubernetes API needs pod.serviceAccountName "+
+			"with an allowed service account, or ALLOW_STEP_SERVICE_ACCOUNT_TOKEN on the runner", volume)
 	}
 	return nil
 }

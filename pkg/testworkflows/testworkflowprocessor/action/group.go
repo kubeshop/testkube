@@ -108,6 +108,15 @@ func mustStayApart(g1, g2 actiontypes.ActionList) bool {
 	return (r1 && o2) || (r2 && o1)
 }
 
+// mergeablePurity returns the purity of two groups for the merge. Groups that must stay apart count as not pure, so they
+// never share a container.
+func mergeablePurity(g1, g2 actiontypes.ActionList, p1, p2 bool) (bool, bool) {
+	if mustStayApart(g1, g2) {
+		return false, false
+	}
+	return p1, p2
+}
+
 func Group(actions actiontypes.ActionList, isolatedContainers bool) (groups actiontypes.ActionGroups) {
 	// Detect "start" and "execute" instructions
 	startIndexes := make([]int, 0)
@@ -172,14 +181,10 @@ merging:
 			continue
 		}
 
-		// A step that reads the pull secrets never shares a container with another step
-		if mustStayApart(groups[i], groups[i+1]) {
-			continue merging
-		}
-
 		// Analyze consecutive groups
 		g1, p1 := getContainerConfigs(groups[i])
 		g2, p2 := getContainerConfigs(groups[i+1])
+		p1, p2 = mergeablePurity(groups[i], groups[i+1], p1, p2)
 
 		// The groups are not pure
 		if !p1 && !p2 {
