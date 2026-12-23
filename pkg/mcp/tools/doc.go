@@ -1,8 +1,5 @@
 // Package tools holds the MCP tool definitions and the client interfaces they call.
 //
-// NewTools (tools.go) lists every tool the CLI server offers; a new tool is added there. WithSkipTools
-// drops tools by name for a caller that knows the server lacks them.
-//
 // # Artifact tools
 //
 // read_artifact returns text only. Both clients read the first 512 bytes of a download with
