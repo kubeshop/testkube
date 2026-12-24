@@ -2,6 +2,7 @@ package triggers
 
 import (
 	"context"
+	stderrors "errors"
 	"maps"
 	"net"
 	"net/http"
@@ -32,7 +33,12 @@ var (
 )
 
 func (s *Service) match(ctx context.Context, e *watcherEvent) error {
+	// The callers cannot retry the event, so a trigger that fails must not stop the other triggers.
+	var errs []error
 	for _, entry := range s.snapshotStatuses() {
+		if len(errs) > 0 && ctx.Err() != nil {
+			break
+		}
 		status := entry.status
 		t := entry.trigger
 		if t.Disabled {
@@ -68,7 +74,8 @@ func (s *Service) match(ctx context.Context, e *watcherEvent) error {
 		if t.Conditions != nil && len(t.Conditions.Items) > 0 && e.conditionsGetter != nil {
 			matched, err := s.matchInternalConditions(ctx, e, t, s.logger)
 			if err != nil {
-				return err
+				errs = append(errs, err)
+				continue
 			}
 			if !matched {
 				continue
@@ -79,7 +86,8 @@ func (s *Service) match(ctx context.Context, e *watcherEvent) error {
 		if t.Probes != nil && len(t.Probes.Items) > 0 {
 			matched, err := s.matchInternalProbes(ctx, e, t, s.logger)
 			if err != nil {
-				return err
+				errs = append(errs, err)
+				continue
 			}
 			if !matched {
 				continue
@@ -97,7 +105,7 @@ func (s *Service) match(ctx context.Context, e *watcherEvent) error {
 					"trigger service: matcher component: skipping trigger execution for trigger %s/%s by event %s on resource %s because it is currently running tests",
 					t.Namespace, t.Name, e.eventType, e.resource,
 				)
-				return nil
+				continue
 			}
 		}
 
@@ -120,10 +128,10 @@ func (s *Service) match(ctx context.Context, e *watcherEvent) error {
 
 		s.metrics.IncTestTriggerEventCount(t.Name, string(e.resource), string(e.eventType), causes)
 		if err := s.triggerExecutor(ctx, e, t); err != nil {
-			return err
+			errs = append(errs, err)
 		}
 	}
-	return nil
+	return stderrors.Join(errs...)
 }
 
 // matchInternalResource checks if the event's resource matches the trigger's resource criteria.
