@@ -4,8 +4,10 @@ metadata:
   name: special-cases-step-sharing
   labels:
     core-tests: special-cases
+    area: engine
   annotations:
     testkube.io/description: "Step output and file sharing test using /testkube/outputs and step.results"
+    testkube.io/cost: light
 description: "Step sharing - pass values via /testkube/outputs/ and files via step.results"
 spec:
   use:

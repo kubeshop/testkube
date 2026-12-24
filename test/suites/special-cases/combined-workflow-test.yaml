@@ -6,8 +6,10 @@ metadata:
     core-tests: workflows-suite
     type: suite
     tool: artillery
+    area: engine
   annotations:
     testkube.io/description: "Combined Artillery TestWorkflow and legacy Test execution suite"
+    testkube.io/cost: light
 spec:
   container:
     resources:
