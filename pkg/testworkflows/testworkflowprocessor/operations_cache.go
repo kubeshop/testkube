@@ -284,7 +284,7 @@ func ProcessCacheSave(_ InternalProcessor, layer Intermediate, container stage.C
 	// under a key that can never be rewritten, and every later run would restore it.
 	//
 	// AppendConditions joins with &&, so where the processor pushes the step's own
-	// condition down this becomes "<declared>&&passed" rather than replacing either.
+	// condition down this becomes "(<declared>)&&(passed)" rather than replacing either.
 	self.SetCondition("passed")
 
 	// The cached paths' volumes already exist: the restore stage added them to the
