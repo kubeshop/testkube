@@ -128,7 +128,7 @@ type SecretRef struct {
 	Key string `json:"key"`
 }
 
-// +kubebuilder:validation:Enum=start-test;end-test-success;end-test-failed;end-test-aborted;end-test-timeout;become-test-up;become-test-down;become-test-failed;become-test-aborted;become-test-timeout;start-testsuite;end-testsuite-success;end-testsuite-failed;end-testsuite-aborted;end-testsuite-timeout;become-testsuite-up;become-testsuite-down;become-testsuite-failed;become-testsuite-aborted;become-testsuite-timeout;start-testworkflow;queue-testworkflow;end-testworkflow-success;end-testworkflow-failed;end-testworkflow-aborted;end-testworkflow-canceled;end-testworkflow-not-passed;end-testworkflow-test-failure;end-testworkflow-infrastructure-failure;end-testworkflow-configuration-error;become-testworkflow-up;become-testworkflow-down;become-testworkflow-failed;become-testworkflow-aborted;become-testworkflow-canceled;become-testworkflow-not-passed
+// +kubebuilder:validation:Enum=start-test;end-test-success;end-test-failed;end-test-aborted;end-test-timeout;become-test-up;become-test-down;become-test-failed;become-test-aborted;become-test-timeout;start-testsuite;end-testsuite-success;end-testsuite-failed;end-testsuite-aborted;end-testsuite-timeout;become-testsuite-up;become-testsuite-down;become-testsuite-failed;become-testsuite-aborted;become-testsuite-timeout;start-testworkflow;queue-testworkflow;end-testworkflow-success;end-testworkflow-failed;end-testworkflow-aborted;end-testworkflow-canceled;end-testworkflow-not-passed;end-testworkflow-test-failure;end-testworkflow-infrastructure-failure;end-testworkflow-configuration-error;become-testworkflow-up;become-testworkflow-down;become-testworkflow-failed;become-testworkflow-aborted;become-testworkflow-canceled;become-testworkflow-not-passed;become-qualitygate-passed;become-qualitygate-blocked;become-qualitygate-pending;become-qualitygate-held
 type EventType string
 
 // List of EventType
@@ -166,6 +166,10 @@ const (
 	BECOME_TESTWORKFLOW_ABORTED_EventType    EventType = "become-testworkflow-aborted"
 	BECOME_TESTWORKFLOW_CANCELED_EventType   EventType = "become-testworkflow-canceled"
 	BECOME_TESTWORKFLOW_NOT_PASSED_EventType EventType = "become-testworkflow-not-passed"
+	BECOME_QUALITYGATE_PASSED_EventType      EventType = "become-qualitygate-passed"
+	BECOME_QUALITYGATE_BLOCKED_EventType     EventType = "become-qualitygate-blocked"
+	BECOME_QUALITYGATE_PENDING_EventType     EventType = "become-qualitygate-pending"
+	BECOME_QUALITYGATE_HELD_EventType        EventType = "become-qualitygate-held"
 )
 
 // WebhookStatus defines the observed state of Webhook

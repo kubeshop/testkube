@@ -245,10 +245,17 @@ func (ag *Agent) runEventsReaderLoop(ctx context.Context) (err error) {
 		}
 
 		// Unmarshal the execution/resource data based on resource type
-		if ev.Resource.Type == string(testkube.TESTWORKFLOWEXECUTION_EventResource) {
+		switch ev.Resource.Type {
+		case string(testkube.TESTWORKFLOWEXECUTION_EventResource):
 			var v testkube.TestWorkflowExecution
 			if err = json.Unmarshal(ev.Data, &v); err == nil {
 				tkEvent.TestWorkflowExecution = &v
+			}
+		case string(testkube.QUALITYGATEEVALUATION_EventResource):
+			// The Control Plane decides a Quality Gate verdict change; the agent only delivers it.
+			var v testkube.QualityGateVerdictChange
+			if err = json.Unmarshal(ev.Data, &v); err == nil {
+				tkEvent.QualityGateVerdictChange = &v
 			}
 		}
 

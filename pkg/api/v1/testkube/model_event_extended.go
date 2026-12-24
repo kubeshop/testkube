@@ -133,6 +133,8 @@ func (e Event) Log() []any {
 		id = e.TestExecution.Id
 		name = e.TestExecution.Name
 		labels = e.TestExecution.Labels
+	} else if e.QualityGateVerdictChange != nil {
+		labels = e.QualityGateVerdictChange.Labels()
 	}
 
 	if e.Type_ != nil {
@@ -148,7 +150,7 @@ func (e Event) Log() []any {
 		resource = string(*e.Resource)
 	}
 
-	return []any{
+	fields := []any{
 		"id", e.Id,
 		"type", eventType,
 		"resource", resource,
@@ -157,6 +159,14 @@ func (e Event) Log() []any {
 		"executionId", id,
 		"labels", labelsStr,
 	}
+	if change := e.QualityGateVerdictChange; change != nil {
+		fields = append(fields,
+			"qualityGateId", change.GateId,
+			"qualityGateName", change.GateName,
+			"evaluationId", change.EvaluationId,
+		)
+	}
+	return fields
 }
 
 func (e Event) Valid(groupId, selector string, types []EventType) (matchedTypes []EventType, valid bool) {
@@ -166,7 +176,8 @@ func (e Event) Valid(groupId, selector string, types []EventType) (matchedTypes 
 
 	var executionLabels map[string]string
 
-	// load labels from event test execution or test-suite execution or test workflow execution
+	// load labels from event test execution or test-suite execution or test workflow execution,
+	// or for a Quality Gate verdict change from the gate and its evaluation
 	if e.TestWorkflowExecution != nil {
 		if e.TestWorkflowExecution.Workflow != nil {
 			executionLabels = e.TestWorkflowExecution.Workflow.Labels
@@ -175,6 +186,8 @@ func (e Event) Valid(groupId, selector string, types []EventType) (matchedTypes 
 		executionLabels = e.TestSuiteExecution.Labels
 	} else if e.TestExecution != nil {
 		executionLabels = e.TestExecution.Labels
+	} else if e.QualityGateVerdictChange != nil {
+		executionLabels = e.QualityGateVerdictChange.Labels()
 	}
 
 	typesMatch := false

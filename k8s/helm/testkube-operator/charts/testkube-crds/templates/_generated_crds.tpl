@@ -1112,6 +1112,10 @@ spec:
                   - become-testworkflow-aborted
                   - become-testworkflow-canceled
                   - become-testworkflow-not-passed
+                  - become-qualitygate-passed
+                  - become-qualitygate-blocked
+                  - become-qualitygate-pending
+                  - become-qualitygate-held
                   type: string
                 type: array
               headers:
@@ -1328,6 +1332,10 @@ spec:
                   - become-testworkflow-aborted
                   - become-testworkflow-canceled
                   - become-testworkflow-not-passed
+                  - become-qualitygate-passed
+                  - become-qualitygate-blocked
+                  - become-qualitygate-pending
+                  - become-qualitygate-held
                   type: string
                 type: array
               headers:
