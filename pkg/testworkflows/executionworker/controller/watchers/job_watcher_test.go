@@ -6,6 +6,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -55,46 +56,48 @@ func (w *closedWatcher) Stop()                          {}
 func (w *closedWatcher) ResultChan() <-chan watch.Event { return w.ch }
 
 func TestJobWatcher_RecoversFromRejectedResourceVersion(t *testing.T) {
-	client := &closingJobClient{}
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	synctest.Test(t, func(t *testing.T) {
+		client := &closingJobClient{}
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
 
-	NewJobWatcher(ctx, client, metav1.ListOptions{ResourceVersion: "500"}, func(*batchv1.Job) {})
+		NewJobWatcher(ctx, limitWatches(t, client), metav1.ListOptions{ResourceVersion: "500"}, func(*batchv1.Job) {})
 
-	// Longer than the one second base delay, so the window covers a real recovery list rather
-	// than only the first failed watch.
-	const window = 1400 * time.Millisecond
-	time.Sleep(window)
-	cancel()
-	time.Sleep(20 * time.Millisecond)
+		// Longer than the one second base delay, so the window covers a real recovery list rather
+		// than only the first failed watch.
+		const window = 1400 * time.Millisecond
+		time.Sleep(window)
+		cancel()
+		synctest.Wait()
 
-	watches := atomic.LoadInt32(&client.watchCalls)
-	lists := atomic.LoadInt32(&client.listCalls)
-	rate := float64(watches) / window.Seconds()
+		watches := atomic.LoadInt32(&client.watchCalls)
+		lists := atomic.LoadInt32(&client.listCalls)
+		rate := float64(watches) / window.Seconds()
 
-	client.mu.Lock()
-	distinctWatchRV := map[string]int{}
-	for _, rv := range client.watchRVs {
-		distinctWatchRV[rv]++
-	}
-	listRVs := append([]string(nil), client.listRVs...)
-	client.mu.Unlock()
+		client.mu.Lock()
+		distinctWatchRV := map[string]int{}
+		for _, rv := range client.watchRVs {
+			distinctWatchRV[rv]++
+		}
+		listRVs := append([]string(nil), client.listRVs...)
+		client.mu.Unlock()
 
-	t.Logf("watch calls in %v: %d  (~%.0f/s)", window, watches, rate)
-	t.Logf("list calls (the relist that should recover): %d", lists)
-	t.Logf("resourceVersions sent on watch: %v", distinctWatchRV)
-	t.Logf("resourceVersions sent on list:  %v", listRVs)
+		t.Logf("watch calls in %v: %d  (~%.0f/s)", window, watches, rate)
+		t.Logf("list calls (the relist that should recover): %d", lists)
+		t.Logf("resourceVersions sent on watch: %v", distinctWatchRV)
+		t.Logf("resourceVersions sent on list:  %v", listRVs)
 
-	// A dead watch must be paced, not respun as fast as the loop runs.
-	assert.Less(t, watches, int32(10),
-		"watch was recreated %d times in %v (~%.0f/s) with no backoff", watches, window, rate)
+		// A dead watch must be paced, not respun as fast as the loop runs.
+		assert.Less(t, watches, int32(10),
+			"watch was recreated %d times in %v (~%.0f/s) with no backoff", watches, window, rate)
 
-	// Recovery must re-enter through the list with a fresh version, or the next watch is
-	// rejected on the same one.
-	assert.Greater(t, lists, int32(1), "the watcher never listed again after the watch died")
-	for _, rv := range listRVs[1:] {
-		assert.Empty(t, rv, "a recovery list reused resourceVersion %q instead of resetting it", rv)
-	}
+		// Recovery must re-enter through the list with a fresh version, or the next watch is
+		// rejected on the same one.
+		assert.Greater(t, lists, int32(1), "the watcher never listed again after the watch died")
+		for _, rv := range listRVs[1:] {
+			assert.Empty(t, rv, "a recovery list reused resourceVersion %q instead of resetting it", rv)
+		}
+	})
 }
 
 // A resourceVersion the API server has aged out does not close the stream: it arrives as a
@@ -129,33 +132,35 @@ func (c *expiredRVJobClient) Watch(_ context.Context, opts metav1.ListOptions) (
 }
 
 func TestJobWatcher_TreatsExpiredResourceVersionAsAFailure(t *testing.T) {
-	client := &expiredRVJobClient{}
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	synctest.Test(t, func(t *testing.T) {
+		client := &expiredRVJobClient{}
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
 
-	NewJobWatcher(ctx, client, metav1.ListOptions{ResourceVersion: "500"}, func(*batchv1.Job) {})
+		NewJobWatcher(ctx, limitWatches(t, client), metav1.ListOptions{ResourceVersion: "500"}, func(*batchv1.Job) {})
 
-	const window = 1400 * time.Millisecond
-	time.Sleep(window)
-	cancel()
-	time.Sleep(20 * time.Millisecond)
+		const window = 1400 * time.Millisecond
+		time.Sleep(window)
+		cancel()
+		synctest.Wait()
 
-	client.mu.Lock()
-	watchRVs := append([]string(nil), client.watchRVs...)
-	listRVs := append([]string(nil), client.listRVs...)
-	client.mu.Unlock()
+		client.mu.Lock()
+		watchRVs := append([]string(nil), client.watchRVs...)
+		listRVs := append([]string(nil), client.listRVs...)
+		client.mu.Unlock()
 
-	t.Logf("watch attempts: %d, list attempts: %d", len(watchRVs), len(listRVs))
+		t.Logf("watch attempts: %d, list attempts: %d", len(watchRVs), len(listRVs))
 
-	// The rejection must be paced like any other failure, not respun.
-	assert.Less(t, len(watchRVs), 10,
-		"a rejected resourceVersion was retried %d times in %v", len(watchRVs), window)
+		// The rejection must be paced like any other failure, not respun.
+		assert.Less(t, len(watchRVs), 10,
+			"a rejected resourceVersion was retried %d times in %v", len(watchRVs), window)
 
-	// And it must send the watcher back through the list for a fresh version.
-	assert.Greater(t, len(listRVs), 1, "the watcher never listed again after the version was rejected")
-	for _, rv := range listRVs[1:] {
-		assert.Empty(t, rv, "a recovery list reused resourceVersion %q", rv)
-	}
+		// And it must send the watcher back through the list for a fresh version.
+		assert.Greater(t, len(listRVs), 1, "the watcher never listed again after the version was rejected")
+		for _, rv := range listRVs[1:] {
+			assert.Empty(t, rv, "a recovery list reused resourceVersion %q", rv)
+		}
+	})
 }
 
 // An object that has not changed keeps its own version while the list moves on. The recovery
@@ -185,29 +190,31 @@ func (c *unchangedJobClient) Watch(_ context.Context, opts metav1.ListOptions) (
 }
 
 func TestJobWatcher_RecoveryDoesNotReuseTheRejectedVersion(t *testing.T) {
-	client := &unchangedJobClient{}
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	synctest.Test(t, func(t *testing.T) {
+		client := &unchangedJobClient{}
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
 
-	NewJobWatcher(ctx, client, metav1.ListOptions{ResourceVersion: "500"}, func(*batchv1.Job) {})
+		NewJobWatcher(ctx, limitWatches(t, client), metav1.ListOptions{ResourceVersion: "500"}, func(*batchv1.Job) {})
 
-	time.Sleep(1400 * time.Millisecond)
-	cancel()
-	time.Sleep(20 * time.Millisecond)
+		time.Sleep(1400 * time.Millisecond)
+		cancel()
+		synctest.Wait()
 
-	client.mu.Lock()
-	rvs := append([]string(nil), client.watchRVs...)
-	client.mu.Unlock()
+		client.mu.Lock()
+		rvs := append([]string(nil), client.watchRVs...)
+		client.mu.Unlock()
 
-	t.Logf("resourceVersions sent on watch: %v", rvs)
-	require.GreaterOrEqual(t, len(rvs), 2, "expected a retry after the rejection")
+		t.Logf("resourceVersions sent on watch: %v", rvs)
+		require.GreaterOrEqual(t, len(rvs), 2, "expected a retry after the rejection")
 
-	// The object still reports 500, the version the server rejected. Every watch after the
-	// first must use the version the list reported instead.
-	for i, rv := range rvs[1:] {
-		assert.NotEqual(t, "500", rv,
-			"watch %d returned to the rejected resourceVersion instead of the list version", i+2)
-	}
+		// The object still reports 500, the version the server rejected. Every watch after the
+		// first must use the version the list reported instead.
+		for i, rv := range rvs[1:] {
+			assert.NotEqual(t, "500", rv,
+				"watch %d returned to the rejected resourceVersion instead of the list version", i+2)
+		}
+	})
 }
 
 // An API server coming back from a restart can fail the recovery list for a moment. That must
@@ -234,21 +241,23 @@ func (c *flakyListJobClient) Watch(_ context.Context, _ metav1.ListOptions) (wat
 }
 
 func TestJobWatcher_SurvivesATemporaryListFailure(t *testing.T) {
-	client := &flakyListJobClient{}
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	synctest.Test(t, func(t *testing.T) {
+		client := &flakyListJobClient{}
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
 
-	w := NewJobWatcher(ctx, client, metav1.ListOptions{ResourceVersion: "500"}, func(*batchv1.Job) {})
+		w := NewJobWatcher(ctx, limitWatches(t, client), metav1.ListOptions{ResourceVersion: "500"}, func(*batchv1.Job) {})
 
-	// One second to the failing list, two more to the one that succeeds after it.
-	time.Sleep(4 * time.Second)
+		// One second to the failing list, two more to the one that succeeds after it.
+		time.Sleep(4 * time.Second)
 
-	select {
-	case <-w.Done():
-		t.Fatalf("the watcher ended on a temporary list failure: %v", w.Err())
-	default:
-	}
+		select {
+		case <-w.Done():
+			t.Fatalf("the watcher ended on a temporary list failure: %v", w.Err())
+		default:
+		}
 
-	assert.GreaterOrEqual(t, int(atomic.LoadInt32(&client.calls)), 3,
-		"the watcher stopped listing after the failure instead of recovering")
+		assert.GreaterOrEqual(t, int(atomic.LoadInt32(&client.calls)), 3,
+			"the watcher stopped listing after the failure instead of recovering")
+	})
 }

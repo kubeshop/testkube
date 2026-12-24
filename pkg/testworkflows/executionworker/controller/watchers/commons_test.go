@@ -1,6 +1,8 @@
 package watchers
 
 import (
+	"context"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -8,6 +10,7 @@ import (
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/watch"
 
 	"github.com/kubeshop/testkube/internal/common"
 	"github.com/kubeshop/testkube/pkg/api/v1/testkube"
@@ -24,6 +27,31 @@ func jobWithCondition(conditionType batchv1.JobConditionType, reason string) *ba
 			Reason: reason,
 		}}},
 	}
+}
+
+// limitedClient fails the test when a watcher watches too many times, and then blocks each new watch.
+// The clock of a synctest bubble moves only when all goroutines block, so a retry loop without a delay would never end.
+type limitedClient[T any] struct {
+	kubernetesClient[T, any]
+	t       *testing.T
+	watches atomic.Int32
+}
+
+func limitWatches[T any](t *testing.T, client kubernetesClient[T, any]) kubernetesClient[T, any] {
+	return &limitedClient[T]{kubernetesClient: client, t: t}
+}
+
+func (c *limitedClient[T]) Watch(ctx context.Context, opts metav1.ListOptions) (watch.Interface, error) {
+	const limit = 100
+	n := c.watches.Add(1)
+	if n < limit {
+		return c.kubernetesClient.Watch(ctx, opts)
+	}
+	if n == limit {
+		c.t.Errorf("the watcher watched %d times, so it retries without a delay", limit)
+	}
+	<-ctx.Done()
+	return nil, ctx.Err()
 }
 
 func TestGetJobError(t *testing.T) {
