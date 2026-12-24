@@ -94,6 +94,11 @@ func (s *stageLifecycle) AppendConditions(expr ...string) StageLifecycle {
 		}
 	}
 
+	if len(cond) > 1 {
+		for i := range cond {
+			cond[i] = "(" + cond[i] + ")" // "&&" binds tighter than "||" and "?:"
+		}
+	}
 	s.condition = strings.Join(cond, "&&")
 
 	return s

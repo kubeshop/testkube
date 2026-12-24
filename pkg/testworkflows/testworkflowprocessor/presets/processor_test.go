@@ -20,6 +20,7 @@ import (
 	testworkflowsv1 "github.com/kubeshop/testkube/api/testworkflows/v1"
 	constants2 "github.com/kubeshop/testkube/cmd/testworkflow-init/constants"
 	"github.com/kubeshop/testkube/internal/common"
+	"github.com/kubeshop/testkube/pkg/expressions"
 	"github.com/kubeshop/testkube/pkg/imageinspector"
 	"github.com/kubeshop/testkube/pkg/testworkflows/testworkflowconfig"
 	"github.com/kubeshop/testkube/pkg/testworkflows/testworkflowprocessor"
@@ -1914,4 +1915,78 @@ func stageIdProblems(sigs []stage.Signature) []string {
 	}
 	walk(sigs, "")
 	return problems
+}
+
+func TestProcess_ConditionWithOrIsJoinedAsWhole(t *testing.T) {
+	const branchOrForce = `env.BRANCH == "main" || env.FORCE == "1"`
+
+	conditionOf := func(t *testing.T, step testworkflowsv1.Step, name string) string {
+		wf := &testworkflowsv1.TestWorkflow{Spec: testworkflowsv1.TestWorkflowSpec{Steps: []testworkflowsv1.Step{step}}}
+		res, err := proc.Bundle(context.Background(), wf, testworkflowprocessor.BundleOptions{Config: testConfig, ScheduledAt: dummyTime})
+		require.NoError(t, err)
+
+		var ref string
+		for _, sig := range stage.MapSignatureToSequence(res.Signature) {
+			if sig.Name() == name {
+				ref = sig.Ref()
+			}
+		}
+		for _, group := range res.LiteActions() {
+			for _, action := range group {
+				if action.Declare != nil && action.Declare.Ref == ref {
+					return action.Declare.Condition
+				}
+			}
+		}
+		require.Failf(t, "no condition", "step %q", name)
+		return ""
+	}
+
+	t.Run("nested step with its own condition", func(t *testing.T) {
+		condition := conditionOf(t, testworkflowsv1.Step{
+			StepMeta: testworkflowsv1.StepMeta{Name: "deploy", Condition: branchOrForce},
+			Steps: []testworkflowsv1.Step{
+				{StepMeta: testworkflowsv1.StepMeta{Name: "migrate", Condition: `env.DRY_RUN == "false" || env.DRY_RUN == ""`}, StepOperations: testworkflowsv1.StepOperations{Shell: "migrate"}},
+				{StepMeta: testworkflowsv1.StepMeta{Name: "report"}, StepOperations: testworkflowsv1.StepOperations{Shell: "report"}},
+			},
+		}, "migrate")
+
+		for _, tt := range []struct {
+			branch, force, dryRun string
+			want                  bool
+		}{
+			{branch: "main", dryRun: "true", want: false},
+			{branch: "main", dryRun: "false", want: true},
+			{branch: "dev", force: "1", dryRun: "true", want: false},
+			{branch: "dev", force: "1", dryRun: "false", want: true},
+			{branch: "dev", dryRun: "false", want: false},
+			{branch: "dev", want: false},
+		} {
+			env := expressions.NewMachine().RegisterMap("env", map[string]any{"BRANCH": tt.branch, "FORCE": tt.force, "DRY_RUN": tt.dryRun})
+			got, resolved, err := expressions.EvalBoolean(condition, env)
+			require.NoError(t, err)
+			require.True(t, resolved, condition)
+			assert.Equal(t, tt.want, got, "%s with %+v", condition, tt)
+		}
+	})
+
+	t.Run("nested step after a failed one", func(t *testing.T) {
+		condition := conditionOf(t, testworkflowsv1.Step{
+			StepMeta: testworkflowsv1.StepMeta{Name: "deploy", Condition: branchOrForce},
+			Steps: []testworkflowsv1.Step{
+				{StepMeta: testworkflowsv1.StepMeta{Name: "migrate"}, StepOperations: testworkflowsv1.StepOperations{Shell: "migrate"}},
+				{StepMeta: testworkflowsv1.StepMeta{Name: "report"}, StepOperations: testworkflowsv1.StepOperations{Shell: "report"}},
+			},
+		}, "report")
+
+		for _, passed := range []bool{true, false} {
+			machine := expressions.NewMachine().
+				RegisterMap("env", map[string]any{"BRANCH": "main", "FORCE": ""}).
+				RegisterAccessor(func(name string) (any, bool) { return passed, name[0] == 'r' })
+			got, resolved, err := expressions.EvalBoolean(condition, machine)
+			require.NoError(t, err)
+			require.True(t, resolved, condition)
+			assert.Equal(t, passed, got, condition)
+		}
+	})
 }
