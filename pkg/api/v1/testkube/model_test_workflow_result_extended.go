@@ -174,8 +174,9 @@ func (r *TestWorkflowResult) IsAnyRequiredStepFailed(sigSequence []TestWorkflowS
 	if r.Initialization.Status.Failed() {
 		return true
 	}
+	excused := r.excusedSteps(sigSequence)
 	for ref := range r.Steps {
-		if r.Steps[ref].Status.Failed() && !isStepOptional(sigSequence, ref) {
+		if r.Steps[ref].Status.Failed() && !excused[ref] {
 			return true
 		}
 	}
@@ -206,8 +207,9 @@ func (r *TestWorkflowResult) AreAllKnownRequiredStepsPassedOrSkipped(sigSequence
 	if !r.Initialization.Status.Passed() {
 		return false
 	}
+	excused := r.excusedSteps(sigSequence)
 	for ref, step := range r.Steps {
-		if !step.Status.Passed() && !step.Status.Skipped() && !isStepOptional(sigSequence, ref) {
+		if !step.Status.Passed() && !step.Status.Skipped() && !excused[ref] {
 			return false
 		}
 	}
@@ -395,13 +397,23 @@ func (r *TestWorkflowResult) HealMissingPauseStatuses() {
 	}
 }
 
-func isStepOptional(sigSequence []TestWorkflowSignature, ref string) bool {
+// excusedSteps returns the steps that do not decide the result of the execution. These are the optional
+// steps, each step inside an optional group, and each step inside a negative group that passed, because
+// such a group passes when one of its steps fails.
+func (r *TestWorkflowResult) excusedSteps(sigSequence []TestWorkflowSignature) map[string]bool {
+	excused := make(map[string]bool)
 	for i := range sigSequence {
-		if sigSequence[i].Ref == ref {
-			return sigSequence[i].Optional
+		sig := &sigSequence[i]
+		if sig.Optional {
+			excused[sig.Ref] = true
+		}
+		if sig.Optional || (sig.Negative && r.Steps[sig.Ref].Status.Passed()) {
+			for _, child := range sig.Sequence()[1:] {
+				excused[child.Ref] = true
+			}
 		}
 	}
-	return false
+	return excused
 }
 
 func (r *TestWorkflowResult) healPredictedStatus(sigSequence []TestWorkflowSignature) {

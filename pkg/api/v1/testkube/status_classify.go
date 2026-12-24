@@ -193,9 +193,8 @@ func isStopped(status *TestWorkflowStepStatus) bool {
 }
 
 // recordedCauseStep returns the step that holds a reason code of its own. It reads the
-// initialization step first, then the steps in the order of the signature. A step that the user
-// marked optional counts only when no other step holds a code, because an optional step does not
-// decide the result of the execution.
+// initialization step first, then the steps in the order of the signature. An excused step counts
+// only when no other step holds a code, because it does not decide the result of the execution.
 func (r *TestWorkflowResult) recordedCauseStep(sigSequence []TestWorkflowSignature) (string, TestWorkflowStepResult, bool) {
 	if r.Initialization != nil && r.Initialization.ErrorReason != "" && !r.Initialization.Status.Passed() {
 		return "", *r.Initialization, true
@@ -203,6 +202,7 @@ func (r *TestWorkflowResult) recordedCauseStep(sigSequence []TestWorkflowSignatu
 	var optionalRef string
 	var optionalStep TestWorkflowStepResult
 	var hasOptional bool
+	excused := r.excusedSteps(sigSequence)
 	for _, sig := range sigSequence {
 		// A group holds the status of its children and no cause of its own, so only a leaf counts.
 		if len(sig.Children) > 0 {
@@ -212,7 +212,7 @@ func (r *TestWorkflowResult) recordedCauseStep(sigSequence []TestWorkflowSignatu
 		if !ok || step.ErrorReason == "" || step.Status.Passed() {
 			continue
 		}
-		if !sig.Optional {
+		if !excused[sig.Ref] {
 			return sig.Ref, step, true
 		}
 		if !hasOptional {
@@ -224,18 +224,19 @@ func (r *TestWorkflowResult) recordedCauseStep(sigSequence []TestWorkflowSignatu
 
 // failedStep returns the signature and the result of the failed step that names the result. It
 // prefers the first failed leaf in the order of the signature, and it falls back to a failed group.
-// A step that the user marked optional never counts, because an optional step does not fail the
-// execution. The initialization step has no signature, so the signature is nil for it.
+// An excused step never counts, because it does not fail the execution. The initialization step has
+// no signature, so the signature is nil for it.
 func (r *TestWorkflowResult) failedStep(sigSequence []TestWorkflowSignature) (*TestWorkflowSignature, TestWorkflowStepResult, bool) {
 	if r.Initialization != nil && r.Initialization.Status.Failed() {
 		return nil, *r.Initialization, true
 	}
 	var group *TestWorkflowSignature
 	var groupStep TestWorkflowStepResult
+	excused := r.excusedSteps(sigSequence)
 	for i := range sigSequence {
 		sig := &sigSequence[i]
 		step, ok := r.Steps[sig.Ref]
-		if !ok || !step.Status.Failed() || sig.Optional {
+		if !ok || !step.Status.Failed() || excused[sig.Ref] {
 			continue
 		}
 		// A leaf names the failure exactly, so it wins. A group can still fail on its own, because
