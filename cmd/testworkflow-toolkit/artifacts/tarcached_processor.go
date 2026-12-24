@@ -72,9 +72,10 @@ func (d *tarCachedProcessor) Add(uploader Uploader, path string, file fs.File, s
 func (d *tarCachedProcessor) End() (err error) {
 	defer d.clean()
 
-	if d.ts != nil {
-		<-d.ts.Done()
+	if d.ts == nil {
+		return d.file.Close()
 	}
+	<-d.ts.Done()
 	err = d.ts.Close()
 	if err != nil {
 		return fmt.Errorf("problem closing writer: %w", err)
