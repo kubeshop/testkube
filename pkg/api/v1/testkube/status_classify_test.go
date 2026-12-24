@@ -319,6 +319,39 @@ func TestTestWorkflowResult_ClassifyStatus(t *testing.T) {
 				`The step "Run shell command" failed.`, ""),
 		},
 		{
+			name:           "a failed step of an optional group does not decide the result",
+			status:         FAILED_TestWorkflowStatus,
+			initialization: step(PASSED_TestWorkflowStepStatus, "", ""),
+			steps: map[string]TestWorkflowStepResult{
+				"group":    step(FAILED_TestWorkflowStepStatus, "", ""),
+				"leaf":     step(FAILED_TestWorkflowStepStatus, "", ""),
+				"required": step(FAILED_TestWorkflowStepStatus, "", ""),
+			},
+			sigSequence: []TestWorkflowSignature{
+				{Ref: "group", Optional: true, Children: []TestWorkflowSignature{{Ref: "leaf"}}},
+				{Ref: "leaf"},
+				{Ref: "required", Category: "Run shell command"},
+			},
+			want: details(StatusDetailsTypeStepFailure, string(StopReasonExitCode), "required",
+				`The step "Run shell command" failed.`, ""),
+		},
+		{
+			name:           "a cause in an optional group gives way to the cause of a required step",
+			status:         FAILED_TestWorkflowStatus,
+			initialization: step(PASSED_TestWorkflowStepStatus, "", ""),
+			steps: map[string]TestWorkflowStepResult{
+				"group":    step(FAILED_TestWorkflowStepStatus, "", ""),
+				"leaf":     step(FAILED_TestWorkflowStepStatus, "lint", string(StopReasonExitCode)),
+				"required": step(FAILED_TestWorkflowStepStatus, "tests", string(StopReasonExitCode)),
+			},
+			sigSequence: []TestWorkflowSignature{
+				{Ref: "group", Optional: true, Children: []TestWorkflowSignature{{Ref: "leaf"}}},
+				{Ref: "leaf"},
+				{Ref: "required"},
+			},
+			want: details(StatusDetailsTypeStepFailure, string(StopReasonExitCode), "required", "tests", ""),
+		},
+		{
 			// The heal writes the code of the stop into the step it stops, so the classifier reads a
 			// step that already holds it. The actor of the stop must survive that.
 			name:           "an initialization timeout keeps the actor of the runner",
