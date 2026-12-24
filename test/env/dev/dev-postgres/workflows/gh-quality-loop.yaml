@@ -280,7 +280,7 @@ spec:
   - name: Build MCP bridge
     # The AI service exits at startup without this binary.
     container:
-      image: golang:1.26.10-bookworm
+      image: golang:1.26.12-bookworm
       workingDir: /data/repo
       env:
       - name: GOMODCACHE
@@ -292,7 +292,7 @@ spec:
     cache:
       # Keyed on the modules and the image's Go, never the sources: the bridge's code is tiny,
       # its dependencies are the cost. No restoreKeys, so the entry can't grow (see cloud-lint-go).
-      key: cloud-ai-service-v1-golang-1.26.10-{{hash_files("/data/repo/go.mod", "/data/repo/go.sum")}}
+      key: cloud-ai-service-v1-golang-1.26.12-{{hash_files("/data/repo/go.mod", "/data/repo/go.sum")}}
       paths:
       - /root/go/pkg/mod/cache/download
       - /root/.cache/go-build
@@ -654,7 +654,7 @@ spec:
       verbosity: quiet
   container:
     workingDir: /data/repo
-    image: golang:1.26.6-bookworm
+    image: golang:1.26.12-bookworm
     env:
     - name: GOMODCACHE
       value: /root/go/pkg/mod
@@ -678,9 +678,9 @@ spec:
       # ogen through `go tool`, each from source unless the build cache already holds
       # it. Keyed on the modules, which declare ogen, and the image's Go, whose outputs
       # only it can reuse.
-      key: cloud-gomod-codegen-v2-golang-1.26.6-{{hash_files("/data/repo/go.mod", "/data/repo/go.sum")}}
+      key: cloud-gomod-codegen-v2-golang-1.26.12-{{hash_files("/data/repo/go.mod", "/data/repo/go.sum")}}
       restoreKeys:
-      - cloud-gomod-codegen-v2-golang-1.26.6-
+      - cloud-gomod-codegen-v2-golang-1.26.12-
       paths:
       - /root/go/pkg/mod/cache/download
       - /root/.cache/go-build
@@ -734,7 +734,7 @@ spec:
       verbosity: quiet
   container:
     workingDir: /data/repo
-    image: golang:1.26.6-bookworm
+    image: golang:1.26.12-bookworm
     env:
     - name: GOMODCACHE
       value: /root/go/pkg/mod
@@ -860,13 +860,28 @@ spec:
       - synchronous_commit=off
       - -c
       - full_page_writes=off
+      # go test runs packages in parallel, and each database test opens its own connection pools.
+      - -c
+      - max_connections=300
+      # The data is disposable, so it stays in memory. The size limit is below the memory
+      # limit: a full volume gives an error in the Postgres log and not an OOM kill.
+      pod:
+        volumes:
+        - name: data
+          emptyDir:
+            medium: Memory
+            sizeLimit: 2Gi
+      volumeMounts:
+      # The image keeps PGDATA in a version directory under this path.
+      - name: data
+        mountPath: /var/lib/postgresql
       resources:
         requests:
           cpu: 1
-          memory: 512Mi
+          memory: 1536Mi
         limits:
           cpu: 4
-          memory: 2Gi
+          memory: 4Gi
       env:
       - name: POSTGRES_USER
         value: postgres
@@ -933,7 +948,7 @@ spec:
         # without bound. go.mod carries the toolchain directive, and the image tag covers
         # an image newer than it: build outputs only serve the toolchain that made them.
         # No restoreKeys. A fallback saves the old entry again with the new one, so the cache grows without limit.
-        key: cloud-test-app-v2-golang-1.26.6-{{hash_files("/data/repo/go.mod", "/data/repo/go.sum")}}
+        key: cloud-test-app-v2-golang-1.26.12-{{hash_files("/data/repo/go.mod", "/data/repo/go.sum")}}
         paths:
         - /root/.cache/go-build
         scope: workflow
