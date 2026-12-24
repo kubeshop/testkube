@@ -382,7 +382,7 @@ func (e *ServicesExecutor) buildServiceInstances(
 			TestWorkflowSpecBase: testworkflowsv1.TestWorkflowSpecBase{
 				Content:   svcSpec.Content,
 				Container: common.Ptr(svcSpec.ContainerConfig),
-				Pod:       svcSpec.Pod,
+				Pod:       testworkflowresolver.MergePodConfig(e.deps.Config.Execution.GlobalPod.DeepCopy(), svcSpec.Pod),
 			},
 			Steps: []testworkflowsv1.Step{
 				{StepOperations: testworkflowsv1.StepOperations{Run: common.Ptr(svcSpec.StepRun)}},

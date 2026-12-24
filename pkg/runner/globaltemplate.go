@@ -2,7 +2,10 @@ package runner
 
 import (
 	"context"
+
 	"strings"
+
+	corev1 "k8s.io/api/core/v1"
 
 	testworkflowsv1 "github.com/kubeshop/testkube/api/testworkflows/v1"
 	"github.com/kubeshop/testkube/internal/crdcommon"
@@ -37,4 +40,36 @@ func GlobalTemplateSourced(client testworkflowtemplateclient.TestWorkflowTemplat
 		}
 		return testworkflows.MapTemplateAPIToKube(tpl), nil
 	}
+}
+
+// spawnedPodConfig keeps the part of the global template pod config that services and
+// parallel workers inherit: where the pod may run and how it is tagged. Identity, security
+// and lifetime settings (service account, securityContext, deadlines, nodeName...) stay
+// with the main pod, because a service image may not run under them.
+// Of the affinity only nodeAffinity is kept: pod (anti-)affinity written for the main pod
+// would also constrain every service and worker (for example one execution pod per node).
+func spawnedPodConfig(pod *testworkflowsv1.PodConfig) *testworkflowsv1.PodConfig {
+	if pod == nil {
+		return nil
+	}
+	out := &testworkflowsv1.PodConfig{
+		Labels:           pod.Labels,
+		Annotations:      pod.Annotations,
+		NodeSelector:     pod.NodeSelector,
+		Tolerations:      pod.Tolerations,
+		Affinity:         nodeAffinityOnly(pod.Affinity),
+		ImagePullSecrets: pod.ImagePullSecrets,
+	}
+	if len(out.Labels) == 0 && len(out.Annotations) == 0 && len(out.NodeSelector) == 0 &&
+		len(out.Tolerations) == 0 && out.Affinity == nil && len(out.ImagePullSecrets) == 0 {
+		return nil
+	}
+	return out.DeepCopy()
+}
+
+func nodeAffinityOnly(affinity *corev1.Affinity) *corev1.Affinity {
+	if affinity == nil || affinity.NodeAffinity == nil {
+		return nil
+	}
+	return &corev1.Affinity{NodeAffinity: affinity.NodeAffinity}
 }
