@@ -19,6 +19,10 @@ spec:
     revision:
       type: string
       default: main
+    shards:
+      type: integer
+      description: Number of shards for the tests of a pull request. A run on main has one shard.
+      default: 3
   content:
     git:
       uri: https://github.com/kubeshop/testkube-cloud-api.git
@@ -32,8 +36,6 @@ spec:
     workingDir: /data/repo/js/packages/e2e-tests
     image: mcr.microsoft.com/playwright:v1.65.1-noble
     env:
-    - name: npm_config_cache
-      value: /root/.npm
     - name: CLOUD_API_URL
       value: https://api.testkube.dev
     - name: TEST_ORG_ID
@@ -55,21 +57,29 @@ spec:
   steps:
   - name: Install dependencies
     workingDir: /data/repo/js
-    shell: npm ci --prefer-offline
+    # npm writes this file at the end of a complete install.
+    shell: test -f node_modules/.package-lock.json || npm ci -w @testkube/web -w @testkube-cloud/e2e-tests
     cache:
-      key: cloud-ui-e2e-v1-npm-{{hash_files("/data/repo/js/package-lock.json")}}
-      restoreKeys:
-      - cloud-ui-e2e-v1-npm-
+      # No restoreKeys: the modules of another lock file would look like a complete install.
+      key: cloud-ui-e2e-v1-modules-{{hash_files("/data/repo/js/package-lock.json", "/data/repo/js/.npmrc")}}
       paths:
-      - /root/.npm/_cacache
+      - /data/repo/js/node_modules
+      - /data/repo/js/packages/web/node_modules
+      - /data/repo/js/packages/e2e-tests/node_modules
   - name: Build UI
     condition: 'passed && config.revision != "main"'
     timeout: 10m
     workingDir: /data/repo/js/packages/web
-    shell: |
+    shell: &build-ui |
       # Build performance optimisation: minification disabled; e2e mode skips production-only minifier settings
-      npx vite build --mode e2e --minify false
+      test -s dist/index.html || npx vite build --mode e2e --minify false
       test -s dist/index.html
+    cache: &ui-cache
+      # The key must contain each file that the build reads, or a run tests an old UI.
+      # Increase the version when the build command changes.
+      key: cloud-ui-e2e-v1-ui-{{hash_files("/data/repo/js/package.json", "/data/repo/js/package-lock.json", "/data/repo/js/.npmrc", "/data/repo/js/packages/shared-types/**/*", "/data/repo/js/packages/web/*", "/data/repo/js/packages/web/public/**/*", "/data/repo/js/packages/web/src/**/*")}}
+      paths:
+      - /data/repo/js/packages/web/dist
   - name: Prepare UI preview
     condition: 'passed && config.revision != "main"'
     workingDir: /data/repo/js/packages/web
@@ -105,16 +115,41 @@ spec:
     steps:
     - name: Run Playwright tests
       timeout: 18m
-      run:
-        env:
-        # Resolve the preview URL only after the UI service has started.
-        - name: CLOUD_BASE_URL
-          value: '{{ config.revision == "main" ? "https://app.testkube.dev" : "http://" + services.ui.0.ip + ":5173" }}'
-        shell: npx playwright test --retries=1 --workers=2
+      parallel:
+        description: 'Shard {{ index + 1 }}/{{ count }}'
+        count: 'config.revision == "main" ? 1 : config.shards'
+        transfer:
+        - from: /data/repo/js/packages/e2e-tests
+        # The full folder is slow to send, so this list names each module that the tests import.
+        - from: /data/repo/js/node_modules
+          files:
+          - .bin/playwright
+          - '@playwright/**/*'
+          - playwright/**/*
+          - playwright-core/**/*
+          - dotenv/**/*
+          - uuid/**/*
+        fetch:
+        - from: /data/repo/js/packages/e2e-tests/blob-report
+        # Only the folders of the tests: each shard also writes its own .last-run.json.
+        - from: /data/repo/js/packages/e2e-tests/test-results
+          files:
+          - '*/**/*'
+        run:
+          env:
+          # Resolve the preview URL only after the UI service has started.
+          - name: CLOUD_BASE_URL
+            value: '{{ config.revision == "main" ? "https://app.testkube.dev" : "http://" + services.ui.0.ip + ":5173" }}'
+          shell: npx playwright test --retries=1 --workers=2 --reporter=list,blob --shard={{ index + 1 }}/{{ count }}
+    - name: Merge reports
+      condition: always
+      shell: npx playwright merge-reports --config playwright.config.ts blob-report
       artifacts:
         paths:
         - playwright-report/**
         - test-results/**
+        # The merged JUnit report links to the attachments in this folder.
+        - blob-report/resources/**
   - name: E2E Test Coverage report
     optional: true
     shell: npm run scenario-coverage
@@ -123,6 +158,15 @@ spec:
     condition: always
     optional: true
     shell: npm run resources:cleanup
+  - name: Store UI
+    # Main tests the deployed dashboard. This build only fills the cache for the pull requests,
+    # so it runs last and its failure does not change the result.
+    condition: 'passed && config.revision == "main"'
+    optional: true
+    timeout: 4m
+    workingDir: /data/repo/js/packages/web
+    shell: *build-ui
+    cache: *ui-cache
 ---
 kind: TestWorkflow
 apiVersion: testworkflows.testkube.io/v1
