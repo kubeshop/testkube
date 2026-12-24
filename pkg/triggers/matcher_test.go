@@ -2,6 +2,7 @@ package triggers
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -1756,6 +1757,84 @@ func TestMatchEventOrCause(t *testing.T) {
 			t.Parallel()
 
 			assert.Equal(t, tc.want, matchEventOrCause(tc.targetEvents, tc.event))
+		})
+	}
+}
+
+func TestService_matchBlockedTriggerSkipsOnlyItself(t *testing.T) {
+	newStatus := func(name string) *triggerStatus {
+		return newTriggerStatusFromV1(&testtriggersv1.TestTrigger{
+			ObjectMeta: metav1.ObjectMeta{Namespace: "testkube", Name: name},
+			Spec: testtriggersv1.TestTriggerSpec{
+				Resource:          "deployment",
+				ResourceSelector:  testtriggersv1.TestTriggerSelector{Name: "test-deployment"},
+				Event:             "modified",
+				Action:            "run",
+				Execution:         "testworkflow",
+				ConcurrencyPolicy: testtriggersv1.TestTriggerConcurrencyPolicyForbid,
+				TestSelector:      testtriggersv1.TestTriggerSelector{Name: "some-test"},
+			},
+		})
+	}
+	errBlocked := errors.New("blocked")
+
+	tests := map[string]struct {
+		block       func(status *triggerStatus)
+		executorErr error
+		wantErr     error
+	}{
+		"forbid while its workflow runs": {
+			block: func(status *triggerStatus) { status.addTestWorkflowExecutionID("exec-1") },
+		},
+		"conditions that fail": {
+			block: func(status *triggerStatus) {
+				status.trigger.Conditions = &internalWaitConditions{Items: []internalCondition{{Type: "Available"}}}
+			},
+			wantErr: errBlocked,
+		},
+		"workflow that does not start": {
+			block:       func(*triggerStatus) {},
+			executorErr: errBlocked,
+			wantErr:     errBlocked,
+		},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			blocked := newStatus("blocked")
+			tt.block(blocked)
+
+			started := 0
+			s := &Service{
+				defaultConditionsCheckBackoff: defaultConditionsCheckBackoff,
+				defaultConditionsCheckTimeout: defaultConditionsCheckTimeout,
+				triggerExecutor: func(_ context.Context, _ *watcherEvent, trigger *internalTrigger) error {
+					if trigger.Name == "blocked" {
+						assert.Error(t, tt.executorErr, "the blocked trigger must not start")
+						return tt.executorErr
+					}
+					started++
+					return nil
+				},
+				triggerStatus: map[statusKey]*triggerStatus{
+					newStatusKey(triggerSourceV1, "testkube", "blocked"): blocked,
+					newStatusKey(triggerSourceV1, "testkube", "idle"):    newStatus("idle"),
+				},
+				logger:  log.DefaultLogger,
+				metrics: metrics.NewMetrics(),
+			}
+
+			// The order of the triggers is random, so one event does not always visit the blocked trigger first.
+			const events = 50
+			for range events {
+				err := s.match(context.Background(), &watcherEvent{
+					resource: "deployment", name: "test-deployment", Namespace: "testkube", eventType: "modified",
+					conditionsGetter: func() ([]testtriggersv1.TestTriggerCondition, error) { return nil, errBlocked },
+				})
+				require.ErrorIs(t, err, tt.wantErr)
+			}
+
+			assert.Equal(t, events, started)
 		})
 	}
 }
