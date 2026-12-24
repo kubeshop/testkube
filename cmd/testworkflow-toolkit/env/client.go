@@ -22,7 +22,6 @@ import (
 	"github.com/kubeshop/testkube/cmd/kubectl-testkube/config"
 	config2 "github.com/kubeshop/testkube/cmd/testworkflow-toolkit/env/config"
 	config3 "github.com/kubeshop/testkube/internal/config"
-	agentclient "github.com/kubeshop/testkube/pkg/agent/client"
 	"github.com/kubeshop/testkube/pkg/api/v1/client"
 	"github.com/kubeshop/testkube/pkg/api/v1/testkube"
 	"github.com/kubeshop/testkube/pkg/cache"
@@ -194,7 +193,6 @@ func CloudInternal() (cloud.TestKubeCloudAPIClient, error) {
 	cloudMu.Lock()
 	defer cloudMu.Unlock()
 
-	var err error
 	if cloudClient == nil {
 		cfg := config2.Config().Worker.Connection
 		if cfg.Url == "" {
@@ -203,10 +201,8 @@ func CloudInternal() (cloud.TestKubeCloudAPIClient, error) {
 			return nil, fmt.Errorf("failed to connect with Cloud: control plane URL is not configured")
 		}
 		logger := log.NewSilent()
-		// TODO(dejan): now metrics are scrapped on each workflow execution and we get an error when connecting to Control Plane even with publicly trusted certificates.
-		// Until a better solution is implemented, TLS verification will be skipped.
-		cfg.SkipVerify = true
-		cloudConn, err = agentclient.NewVeryInsecureGRPCClientDoNotUseThisClientUnlessYouAreReallySureYouKnowWhatYouAreDoing(context.Background(), cfg.TlsInsecure, cfg.Url, logger)
+		var err error
+		cloudConn, err = cfg.Dial(context.Background(), logger)
 		if err != nil {
 			return nil, fmt.Errorf("failed to connect with Cloud: %w", err)
 		}
