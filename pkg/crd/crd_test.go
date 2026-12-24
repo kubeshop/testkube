@@ -4,8 +4,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v3"
+	k8syaml "sigs.k8s.io/yaml"
 
+	executorv1 "github.com/kubeshop/testkube/api/executor/v1"
 	"github.com/kubeshop/testkube/pkg/api/v1/testkube"
 )
 
@@ -300,5 +304,52 @@ func TestExecuteTemplateRendersMatchAndListener(t *testing.T) {
 	ids := parsed.Spec.Listener.Match["id"]
 	if len(ids) != 2 || ids[0] != "tkcagnt_a" || ids[1] != "tkcagnt_b" {
 		t.Errorf("listener match.id mismatch: %v", ids)
+	}
+}
+
+func TestExecuteTemplateKeepsWebhookTextValues(t *testing.T) {
+	const (
+		uri      = "{{ .Config.url }}/events"
+		selector = "!legacy"
+	)
+	labels := map[string]string{"release": "1.10"}
+	annotations := map[string]string{"example.com/config": "{\"team\":\"qa\"}\n"}
+	headers := map[string]string{"X-Execution": "{{ .Id }}", "X-Version": "1.10"}
+
+	payloadTemplates := map[string]string{
+		"block":              "{\n  \"id\": \"{{ .Id }}\"\n\n}\n",
+		"trailing new lines": "{{ .Id }}\n\n",
+		"leading spaces":     "  {\n  \"id\": \"{{ .Id }}\"\n}\n",
+		"leading new line":   "\n{{ .Id }}\n",
+		"leading tab":        "\t{{ .Id }}\n",
+	}
+	for name, payloadTemplate := range payloadTemplates {
+		webhook := testkube.Webhook{
+			Name: "sample", Labels: labels, Annotations: annotations,
+			Uri: uri, Selector: selector, PayloadTemplate: payloadTemplate, Headers: headers,
+		}
+		webhook.QuoteTextFields()
+		webhookTemplate := testkube.WebhookTemplate{
+			Name: "sample", Labels: labels, Annotations: annotations,
+			Uri: uri, Selector: selector, PayloadTemplate: payloadTemplate, Headers: headers,
+		}
+		webhookTemplate.QuoteTextFields()
+
+		for tmpl, data := range map[Template]any{TemplateWebhook: webhook, TemplateWebhookTemplate: webhookTemplate} {
+			t.Run(string(tmpl)+" "+name, func(t *testing.T) {
+				output, err := ExecuteTemplate(tmpl, data)
+				require.NoError(t, err)
+
+				// Both kinds have these fields.
+				var parsed executorv1.Webhook
+				require.NoError(t, k8syaml.UnmarshalStrict([]byte(output), &parsed), output)
+				assert.Equal(t, labels, parsed.Labels)
+				assert.Equal(t, annotations, parsed.Annotations)
+				assert.Equal(t, uri, parsed.Spec.Uri)
+				assert.Equal(t, selector, parsed.Spec.Selector)
+				assert.Equal(t, payloadTemplate, parsed.Spec.PayloadTemplate)
+				assert.Equal(t, headers, parsed.Spec.Headers)
+			})
+		}
 	}
 }

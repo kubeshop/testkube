@@ -6,13 +6,13 @@ metadata:
   {{- if ne (len .Labels) 0 }}
   labels:
   {{- range $key, $value := .Labels }}
-    {{ $key }}: {{ $value }}
+    {{ $key }}: {{ printf "%q" $value }}
   {{- end }}
   {{- end }}
   {{- if ne (len .Annotations) 0 }}
   annotations:
   {{- range $key, $value := .Annotations }}
-    {{ $key }}: {{ $value }}
+    {{ $key }}: {{ printf "%q" $value }}
   {{- end }}
   {{- end }}  
 spec:
@@ -23,16 +23,16 @@ spec:
   {{- end }}
   {{- end }}
   {{- if .Uri }}
-  uri: {{ .Uri }}
+  uri: {{ printf "%q" .Uri }}
   {{- end }}
   {{- if .Selector }}
-  selector: {{ .Selector }}
+  selector: {{ printf "%q" .Selector }}
   {{- end }}
   {{- if .PayloadObjectField }}
   payloadObjectField: {{ .PayloadObjectField }}
   {{- end }}
   {{- if .PayloadTemplate }}
-  payloadTemplate: {{ .PayloadTemplate }}
+  {{ .PayloadTemplate }}
   {{- end }}
   {{- if .PayloadTemplateReference }}
   payloadTemplateReference: {{ .PayloadTemplateReference }}
@@ -40,7 +40,7 @@ spec:
   {{- if ne (len .Headers) 0 }}
   headers:
   {{- range $key, $value := .Headers }}
-    {{ $key }}: {{ $value }}
+    {{ $key }}: {{ printf "%q" $value }}
   {{- end }}
   {{- end }}
   {{- if .Disabled }}
