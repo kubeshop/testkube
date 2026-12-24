@@ -246,14 +246,18 @@ func TestStepParts_Integration(t *testing.T) {
 		return path
 	}
 	setupScript := script("setup.sh", "echo 1 > "+outputsDir+"/early")
-	shellScript := script("shell.sh", "echo report > $1/report.md\necho 42 > "+outputsDir+"/answer\nexit 3")
+	// The first attempt writes an output and fails, so init runs the part again.
+	firstAttempt := filepath.Join(testDir, "first-attempt")
+	shellScript := script("shell.sh", "if [ ! -f "+firstAttempt+" ]; then touch "+firstAttempt+"; echo 1 > "+outputsDir+"/stale; exit 1; fi\n"+
+		"echo report > $1/report.md\necho 42 > "+outputsDir+"/answer\nexit 3")
 	uploadScript := script("upload.sh", "ls $1 > "+filepath.Join(testDir, "uploaded.txt"))
 	resultPath := filepath.Join(testDir, "result.txt")
 	readScript := script("read.sh", "echo \"$@\" > "+resultPath)
 
-	part := func(ref, id, condition, command string) []map[string]any {
+	part := func(ref, id string, retries int, command string) []map[string]any {
 		return []map[string]any{
-			{"d": map[string]any{"c": condition, "r": ref, "i": id, "s": "build", "p": []string{"group"}}},
+			{"d": map[string]any{"c": "true", "r": ref, "i": id, "s": "build", "p": []string{"group"}}},
+			{"R": map[string]any{"r": ref, "c": retries}},
 			{"c": map[string]any{"r": ref, "c": map[string]any{"command": []string{command, "{{step.results}}"}}}},
 			{"S": ref},
 			{"e": map[string]any{"r": ref}},
@@ -266,9 +270,9 @@ func TestStepParts_Integration(t *testing.T) {
 		{"r": map[string]any{"r": "group", "v": "setup&&shell&&upload"}},
 		{"S": "group"},
 	}
-	build = append(build, part("setup", "build", "true", setupScript)...)
-	build = append(build, part("shell", "build_run_shell_command", "true", shellScript)...)
-	build = append(build, part("upload", "build_upload_artifacts", "true", uploadScript)...)
+	build = append(build, part("setup", "build", 0, setupScript)...)
+	build = append(build, part("shell", "build_run_shell_command", 1, shellScript)...)
+	build = append(build, part("upload", "build_upload_artifacts", 0, uploadScript)...)
 	build = append(build, map[string]any{"E": "group"})
 	actions := [][]map[string]any{
 		{
@@ -306,8 +310,11 @@ func TestStepParts_Integration(t *testing.T) {
 	require.NoError(t, err, "the last part did not run")
 	assert.Equal(t, "report.md", strings.TrimSpace(string(uploaded)), "the parts must share the results directory of the step")
 
+	state := loadStateFromPath(t, filepath.Join(testDir, ".tktw", "state"))
+	assert.Equal(t, map[string]string{"early": "1", "answer": "42"}, state.StepOutputs["build"], "a retry must drop the outputs of the earlier attempt")
+
 	ids := map[string]int{}
-	for _, step := range loadStateFromPath(t, filepath.Join(testDir, ".tktw", "state")).Steps {
+	for _, step := range state.Steps {
 		if id, _ := step.(map[string]any)["I"].(string); id != "" {
 			ids[id]++
 		}
