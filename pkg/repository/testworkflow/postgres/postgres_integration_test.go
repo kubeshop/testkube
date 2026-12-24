@@ -255,16 +255,12 @@ func TestPostgresRepositoryGetExecutionsTotals_Integration(t *testing.T) {
 	})
 }
 
-// TestPostgresRepositoryCountExecutions_Integration tests the CountTestWorkflowExecutions method
-// specifically verifying that label_keys and label_conditions work together with AND logic
-func TestPostgresRepositoryCountExecutions_Integration(t *testing.T) {
+func TestPostgresRepository_LabelSelector_Integration(t *testing.T) {
 	test.IntegrationTest(t)
-	testDB, cleanup := testpostgres.PreparePostgresTestDatabase(t, "repo_count_executions")
-	defer cleanup()
+	testDB, cleanup := testpostgres.PreparePostgresTestDatabase(t, "repo_label_selector")
+	t.Cleanup(cleanup)
 
 	ctx := context.Background()
-
-	// Create repository
 	orgID := "test-org"
 	envID := "test-env"
 	repo := NewPostgresRepository(
@@ -273,118 +269,112 @@ func TestPostgresRepositoryCountExecutions_Integration(t *testing.T) {
 		WithEnvironmentID(envID),
 	)
 
-	// Insert test executions with workflows having different labels
-	// Execution 1: has label "app=myapp" and "version=1.0"
-	_, err := testDB.Pool.Exec(ctx, `
-		INSERT INTO test_workflow_executions
-		(id, organization_id, environment_id, name, namespace, number, scheduled_at, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, NOW(), NOW(), NOW())
-	`, "exec-1", orgID, envID, "exec-1", "default", int32(1))
-	require.NoError(t, err)
-
-	_, err = testDB.Pool.Exec(ctx, `
-		INSERT INTO test_workflow_results (execution_id, status, created_at, updated_at)
-		VALUES ($1, $2, NOW(), NOW())
-	`, "exec-1", "passed")
-	require.NoError(t, err)
-
-	_, err = testDB.Pool.Exec(ctx, `
-		INSERT INTO test_workflows (execution_id, workflow_type, name, namespace, labels, created, updated)
-		VALUES ($1, $2, $3, $4, $5, NOW(), NOW())
-	`, "exec-1", "workflow", "wf-1", "default", `{"app": "myapp", "version": "1.0"}`)
-	require.NoError(t, err)
-
-	// Execution 2: has label "app=myapp" but NO "version" label
-	_, err = testDB.Pool.Exec(ctx, `
-		INSERT INTO test_workflow_executions
-		(id, organization_id, environment_id, name, namespace, number, scheduled_at, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, NOW(), NOW(), NOW())
-	`, "exec-2", orgID, envID, "exec-2", "default", int32(2))
-	require.NoError(t, err)
-
-	_, err = testDB.Pool.Exec(ctx, `
-		INSERT INTO test_workflow_results (execution_id, status, created_at, updated_at)
-		VALUES ($1, $2, NOW(), NOW())
-	`, "exec-2", "passed")
-	require.NoError(t, err)
-
-	_, err = testDB.Pool.Exec(ctx, `
-		INSERT INTO test_workflows (execution_id, workflow_type, name, namespace, labels, created, updated)
-		VALUES ($1, $2, $3, $4, $5, NOW(), NOW())
-	`, "exec-2", "workflow", "wf-2", "default", `{"app": "myapp"}`)
-	require.NoError(t, err)
-
-	// Execution 3: has label "version=2.0" but "app=otherapp"
-	_, err = testDB.Pool.Exec(ctx, `
-		INSERT INTO test_workflow_executions
-		(id, organization_id, environment_id, name, namespace, number, scheduled_at, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, NOW(), NOW(), NOW())
-	`, "exec-3", orgID, envID, "exec-3", "default", int32(3))
-	require.NoError(t, err)
-
-	_, err = testDB.Pool.Exec(ctx, `
-		INSERT INTO test_workflow_results (execution_id, status, created_at, updated_at)
-		VALUES ($1, $2, NOW(), NOW())
-	`, "exec-3", "passed")
-	require.NoError(t, err)
-
-	_, err = testDB.Pool.Exec(ctx, `
-		INSERT INTO test_workflows (execution_id, workflow_type, name, namespace, labels, created, updated)
-		VALUES ($1, $2, $3, $4, $5, NOW(), NOW())
-	`, "exec-3", "workflow", "wf-3", "default", `{"app": "otherapp", "version": "2.0"}`)
-	require.NoError(t, err)
-
-	t.Run("Count with label existence AND value condition - should use AND logic", func(t *testing.T) {
-		// This test verifies the bug fix: label_keys and label_conditions should use AND
-		// We want: workflows that have "version" label AND "app=myapp"
-		// Expected: Only exec-1 matches (has version label AND app=myapp)
-		// If OR was used, exec-2 would also match (has app=myapp but no version)
-		exists := true
-		labelSelector := &testworkflow.LabelSelector{
-			Or: []testworkflow.Label{
-				{Key: "version", Exists: &exists},       // label_keys
-				{Key: "app", Value: StringPtr("myapp")}, // label_conditions
-			},
-		}
-
-		filter := testworkflow.NewExecutionsFilter().
-			WithLabelSelector(labelSelector)
-
-		count, err := repo.Count(ctx, *filter)
+	workflowLabels := map[string]string{
+		"ungrouped": `{"app": "web"}`,
+		"group-a":   `{"group": "a"}`,
+		"group-b":   `{"group": "b"}`,
+	}
+	number := int32(0)
+	for id, labels := range workflowLabels {
+		number++
+		_, err := testDB.Pool.Exec(ctx, `
+			INSERT INTO test_workflow_executions
+			(id, organization_id, environment_id, name, namespace, number, scheduled_at, created_at, updated_at)
+			VALUES ($1, $2, $3, $4, $5, $6, NOW(), NOW(), NOW())
+		`, id, orgID, envID, id, "default", number)
 		require.NoError(t, err)
-		assert.Equal(t, int64(1), count, "Should count only 1 execution with both 'version' label AND 'app=myapp'")
-	})
 
-	t.Run("Count with only label existence filter", func(t *testing.T) {
-		exists := true
-		labelSelector := &testworkflow.LabelSelector{
-			Or: []testworkflow.Label{
-				{Key: "version", Exists: &exists},
-			},
-		}
-
-		filter := testworkflow.NewExecutionsFilter().
-			WithLabelSelector(labelSelector)
-
-		count, err := repo.Count(ctx, *filter)
+		_, err = testDB.Pool.Exec(ctx, `
+			INSERT INTO test_workflow_results (execution_id, status, created_at, updated_at)
+			VALUES ($1, $2, NOW(), NOW())
+		`, id, "passed")
 		require.NoError(t, err)
-		assert.Equal(t, int64(2), count, "Should count 2 executions with 'version' label")
-	})
 
-	t.Run("Count with only label value filter", func(t *testing.T) {
-		labelSelector := &testworkflow.LabelSelector{
-			Or: []testworkflow.Label{
-				{Key: "app", Value: StringPtr("myapp")},
-			},
-		}
-
-		filter := testworkflow.NewExecutionsFilter().
-			WithLabelSelector(labelSelector)
-
-		count, err := repo.Count(ctx, *filter)
+		_, err = testDB.Pool.Exec(ctx, `
+			INSERT INTO test_workflows (execution_id, workflow_type, name, namespace, labels, created, updated)
+			VALUES ($1, $2, $3, $4, $5, NOW(), NOW())
+		`, id, "workflow", "wf-"+id, "default", labels)
 		require.NoError(t, err)
-		assert.Equal(t, int64(2), count, "Should count 2 executions with app=myapp")
-	})
+	}
+
+	exists := true
+	notExists := false
+	tests := map[string]struct {
+		selector *testworkflow.LabelSelector
+		want     []string
+	}{
+		"only an exists entry": {
+			selector: &testworkflow.LabelSelector{Or: []testworkflow.Label{{Key: "group", Exists: &exists}}},
+			want:     []string{"group-a", "group-b"},
+		},
+		"only a not-exists entry": {
+			selector: &testworkflow.LabelSelector{Or: []testworkflow.Label{{Key: "group", Exists: &notExists}}},
+			want:     []string{"ungrouped"},
+		},
+		"only value entries": {
+			selector: &testworkflow.LabelSelector{Or: []testworkflow.Label{
+				{Key: "group", Value: StringPtr("a")},
+				{Key: "group", Value: StringPtr("b")},
+			}},
+			want: []string{"group-a", "group-b"},
+		},
+		"a not-exists entry and a value entry": {
+			selector: &testworkflow.LabelSelector{Or: []testworkflow.Label{
+				{Key: "group", Exists: &notExists},
+				{Key: "group", Value: StringPtr("a")},
+			}},
+			want: []string{"group-a", "ungrouped"},
+		},
+		"an exists entry and a value entry": {
+			selector: &testworkflow.LabelSelector{Or: []testworkflow.Label{
+				{Key: "group", Exists: &exists},
+				{Key: "app", Value: StringPtr("web")},
+			}},
+			want: []string{"group-a", "group-b", "ungrouped"},
+		},
+		"an empty selector": {
+			selector: &testworkflow.LabelSelector{},
+			want:     []string{"group-a", "group-b", "ungrouped"},
+		},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			filter := testworkflow.NewExecutionsFilter().WithLabelSelector(tt.selector)
+
+			executions, err := repo.GetExecutions(ctx, *filter)
+			require.NoError(t, err)
+			assert.ElementsMatch(t, tt.want, executionNames(executions), "GetExecutions")
+
+			finished, err := repo.GetFinished(ctx, *filter)
+			require.NoError(t, err)
+			assert.ElementsMatch(t, tt.want, executionNames(finished), "GetFinished")
+
+			summaries, err := repo.GetExecutionsSummary(ctx, *filter)
+			require.NoError(t, err)
+			summaryNames := make([]string, len(summaries))
+			for i, s := range summaries {
+				summaryNames[i] = s.Name
+			}
+			assert.ElementsMatch(t, tt.want, summaryNames, "GetExecutionsSummary")
+
+			count, err := repo.Count(ctx, *filter)
+			require.NoError(t, err)
+			assert.Equal(t, int64(len(tt.want)), count, "Count")
+
+			totals, err := repo.GetExecutionsTotals(ctx, *filter)
+			require.NoError(t, err)
+			assert.Equal(t, int32(len(tt.want)), totals.Results, "GetExecutionsTotals")
+		})
+	}
+}
+
+func executionNames(executions []testkube.TestWorkflowExecution) []string {
+	names := make([]string, len(executions))
+	for i, e := range executions {
+		names[i] = e.Name
+	}
+	return names
 }
 
 // StringPtr is a helper function to create string pointers
