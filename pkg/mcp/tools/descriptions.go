@@ -279,4 +279,17 @@ The outcome is updated when an execution in the subject finishes and when an att
 - where: {"tags": {"branch": "main"}} counts only executions with these tags.
 - decisions: {"waive": [collaborators], "hold": [collaborators]}: who may waive or hold an evaluation, as {"kind": "user", "email": "..."}. Empty means nobody.
 - description: free text.`
+
+	VerifyChangeDescription = `Verify a pushed commit by running the workflows its repository requires. Returns a taskId at once while the runs continue: call get_verification with it for the verdict.
+Needs a person's sign-in; an API token is refused. The branch must be pushed and the commit must be its tip.`
+
+	GetVerificationDescription = `Read a verification started by verify_change. Waits until its state changes or the wait ends, then shows the verdict, the commit it is for, each run with its link, and the findings. While the runs continue it says so: call again with the same taskId.`
+
+	VerifyRepositoryDescription = "The repository, as owner/name (e.g., 'acme/shop')."
+	VerifyBranchDescription     = "The branch the commit is on. It must be pushed."
+	VerifyCommitDescription     = "The full SHA of the commit to verify. It must be the branch tip."
+	VerifyPromptDescription     = "Optional note for the verification, for example which behavior to check."
+
+	VerificationTaskIdDescription      = "The taskId verify_change returned."
+	VerificationWaitSecondsDescription = "Seconds to wait for the state to change (default: 60, max: 300). 0 reads once."
 )
