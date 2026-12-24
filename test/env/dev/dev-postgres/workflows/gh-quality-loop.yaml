@@ -881,7 +881,7 @@ spec:
     smtp:
       logs: always
       timeout: 180s
-      image: rnwood/smtp4dev:v3
+      image: rnwood/smtp4dev:v3.18
       resources:
         requests:
           cpu: 100m
