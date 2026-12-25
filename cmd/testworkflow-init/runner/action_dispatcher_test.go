@@ -40,32 +40,20 @@ func TestNewActionDispatcher(t *testing.T) {
 
 func TestActionDispatcher_RegisterHandler(t *testing.T) {
 	dispatcher := NewActionDispatcher()
-
-	// Register a custom handler
-	customType := lite.ActionType("custom-test-type")
-	handlerCalled := false
-	customHandler := func(action *lite.LiteAction, ctx *ExecutionContext) ActionResult {
-		handlerCalled = true
-		return ActionResult{ContinueExecution: true}
-	}
-
-	dispatcher.RegisterHandler(customType, customHandler)
-
-	// Create mock action with custom type
-	mockAction := &lite.LiteAction{
-		// Set up action to return our custom type
-		Declare: &lite.ActionDeclare{}, // Just to make it non-nil
-	}
-	// Override handler map to include our custom handler
-	dispatcher.handlers[customType] = customHandler
-	// Since we can't easily set the type, we'll call the handler directly
+	action := &lite.LiteAction{Declare: &lite.ActionDeclare{Ref: "test"}}
 	ctx := &ExecutionContext{}
+	want := ActionResult{ContinueExecution: true, ExitCode: 7}
 
-	// Call handler directly since we can't mock Type() method
-	result := customHandler(mockAction, ctx)
+	var gotAction *lite.LiteAction
+	var gotCtx *ExecutionContext
+	dispatcher.RegisterHandler(lite.ActionTypeDeclare, func(action *lite.LiteAction, ctx *ExecutionContext) ActionResult {
+		gotAction, gotCtx = action, ctx
+		return want
+	})
 
-	assert.True(t, handlerCalled)
-	assert.True(t, result.ContinueExecution)
+	assert.Equal(t, want, dispatcher.Dispatch(action, ctx))
+	assert.Same(t, action, gotAction)
+	assert.Same(t, ctx, gotCtx)
 }
 
 func TestActionDispatcher_Dispatch_UnregisteredType(t *testing.T) {

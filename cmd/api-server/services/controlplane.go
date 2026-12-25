@@ -77,16 +77,7 @@ func CreateControlPlane(ctx context.Context, cfg *config.Config, eventsEmitter *
 	executionQuerier := factory.NewExecutionQuerier()
 
 	// Ensure the buckets exist (retry in background until they do).
-	var buckets []bucketSpec
-	if cfg.ArtifactsStorage != "none" {
-		buckets = append(buckets, bucketSpec{name: cfg.StorageBucket, label: "storage"})
-	} else {
-		log.DefaultLogger.Infow("Skipping artifact bucket ensure (ARTIFACTS_STORAGE=none)", "artifacts.storage", cfg.ArtifactsStorage, "bucket", cfg.StorageBucket)
-	}
-	if cfg.LogsStorage != "none" {
-		buckets = append(buckets, bucketSpec{name: cfg.LogsBucket, label: "logs"})
-	}
-	go ensureBucketsWithRetry(ctx, storageClient, buckets)
+	go ensureBucketsWithRetry(ctx, storageClient, buildBuckets(cfg))
 
 	return controlplane.New(controlplane.Config{
 		Port:                             cfg.GRPCServerPort,
@@ -134,6 +125,20 @@ func checkDatabaseConfig(cfg *config.Config) (ignoresMongo bool, err error) {
 type bucketSpec struct {
 	name  string
 	label string
+}
+
+// buildBuckets lists the buckets that the control plane needs. A storage that is set to "none" needs no bucket.
+func buildBuckets(cfg *config.Config) []bucketSpec {
+	var buckets []bucketSpec
+	if cfg.ArtifactsStorage != "none" {
+		buckets = append(buckets, bucketSpec{name: cfg.StorageBucket, label: "storage"})
+	} else {
+		log.DefaultLogger.Infow("Skipping artifact bucket ensure (ARTIFACTS_STORAGE=none)", "artifacts.storage", cfg.ArtifactsStorage, "bucket", cfg.StorageBucket)
+	}
+	if cfg.LogsStorage != "none" {
+		buckets = append(buckets, bucketSpec{name: cfg.LogsBucket, label: "logs"})
+	}
+	return buckets
 }
 
 func ensureBucketsWithRetry(ctx context.Context, storageClient domainstorage.Client, buckets []bucketSpec) {

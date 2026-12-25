@@ -10,7 +10,84 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/kubeshop/testkube/internal/common"
+	"github.com/kubeshop/testkube/pkg/expressions"
 )
+
+func TestExpandCommand(t *testing.T) {
+	machine := expressions.NewMachine().
+		Register("services", map[string]interface{}{
+			"slave": []interface{}{
+				map[string]interface{}{"ip": "172.16.9.160"},
+				map[string]interface{}{"ip": "172.16.9.161"},
+			},
+		}).
+		Register("files", []interface{}{"a.js", "b.js"}).
+		Register("none", []interface{}{}).
+		Register("retries", 3)
+
+	tests := []struct {
+		name    string
+		command []string
+		want    []string
+		wantErr string
+	}{
+		{
+			name:    "keeps arguments without an expression",
+			command: []string{"jmeter", "-n", ""},
+			want:    []string{"jmeter", "-n", ""},
+		},
+		{
+			name:    "expands a list into one argument for each item",
+			command: []string{"run", "{{files}}", "--verbose"},
+			want:    []string{"run", "a.js", "b.js", "--verbose"},
+		},
+		{
+			name:    "removes the argument of an empty list",
+			command: []string{"run", "{{none}}"},
+			want:    []string{"run"},
+		},
+		{
+			name:    "keeps a single value as one argument",
+			command: []string{"--retries", "{{retries}}"},
+			want:    []string{"--retries", "3"},
+		},
+		{
+			name:    "resolves an expression inside a longer argument",
+			command: []string{"--retries={{retries}}"},
+			want:    []string{"--retries=3"},
+		},
+		{
+			// _wc() is the compiled form of {{services.slave.*.ip}}. The -R option of JMeter
+			// needs all addresses in one argument.
+			name:    "keeps a compiled wildcard accessor as one argument",
+			command: []string{"jmeter", "-R", `{{_wc(services.slave,"_.value.ip")}}`, "-t", "test.jmx"},
+			want:    []string{"jmeter", "-R", "172.16.9.160,172.16.9.161", "-t", "test.jmx"},
+		},
+		{
+			name:    "names the argument with an unknown expression",
+			command: []string{"run", "{{missing}}"},
+			wantErr: "failed to compute argument '1': ",
+		},
+		{
+			name:    "names the longer argument with an unknown expression",
+			command: []string{"run", "--name", "x-{{missing}}"},
+			wantErr: "failed to compute argument '2': ",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := expandCommand(tt.command, machine)
+
+			if tt.wantErr != "" {
+				require.ErrorContains(t, err, tt.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}
 
 func TestReadStepError(t *testing.T) {
 	secret := "ghp_0123456789abcdefghijklmnopqrstuvwxyz"
