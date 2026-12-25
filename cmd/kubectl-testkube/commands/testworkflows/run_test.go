@@ -730,8 +730,8 @@ func TestWatchWorkflowLogsCommonKeepsReplacementStreamAfterResumeUnavailable(t *
 	assert.Equal(t, []uint32{0, 3}, resumeCursors)
 }
 
-// TestParseConfig_Integration tests the full flow from CLI parsing to backend processing
-func TestParseConfig_Integration(t *testing.T) {
+// TestParseConfig_ValuesWithColons verifies that parseConfig splits only at the first equals sign
+func TestParseConfig_ValuesWithColons(t *testing.T) {
 	tests := []struct {
 		name           string
 		cliInput       []string

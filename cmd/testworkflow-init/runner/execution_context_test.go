@@ -185,7 +185,7 @@ func TestExecutionContext_Actions(t *testing.T) {
 	assert.Equal(t, actions[1], ctx.Actions[1])
 }
 
-func TestExecutionContext_Integration(t *testing.T) {
+func TestExecutionContext_StateAndStdout(t *testing.T) {
 	// Create a more realistic context
 	step1 := &data.StepData{Ref: "step1"}
 	step2 := &data.StepData{Ref: "step2"}
