@@ -19,7 +19,8 @@
 // for execution events; a change while no agent is connected is not delivered.
 //
 // These events are not become events in the sense of IsBecome: the agent does not look up
-// execution history for them, and they carry no execution. A webhook selector matches the gate's
+// execution history for them, and they carry no execution. AllEventTypes includes them, so the
+// agent, websocket, dummy and k8s event listeners match them. A webhook selector matches the gate's
 // where tags, then the evaluation's subject values (which win on the same key), then the gate's
 // name under the reserved label qualitygate (QualityGateVerdictChange.Labels). Templates read
 // the change as .QualityGateVerdictChange and the gate's dashboard page as .QualityGateURL.

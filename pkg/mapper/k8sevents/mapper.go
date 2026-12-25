@@ -38,6 +38,13 @@ func MapAPIToCRD(event testkube.Event, namespace string, eventTime time.Time) co
 		}
 	}
 
+	if change := event.QualityGateVerdictChange; change != nil {
+		message = fmt.Sprintf("evaluationId=%s %s->%s", change.EvaluationId, change.PreviousVerdict, change.Verdict)
+		objectReference.Kind = "QualityGate"
+		objectReference.Name = change.GateName
+		labels = change.Labels()
+	}
+
 	if event.Type_ != nil {
 		reason = string(*event.Type_)
 		switch *event.Type_ {
@@ -57,6 +64,14 @@ func MapAPIToCRD(event testkube.Event, namespace string, eventTime time.Time) co
 			action = "updated"
 		case *testkube.EventDeleted:
 			action = "deleted"
+		case testkube.BECOME_QUALITYGATE_PASSED_EventType:
+			action = "passed"
+		case testkube.BECOME_QUALITYGATE_BLOCKED_EventType:
+			action = "blocked"
+		case testkube.BECOME_QUALITYGATE_PENDING_EventType:
+			action = "pending"
+		case testkube.BECOME_QUALITYGATE_HELD_EventType:
+			action = "held"
 		}
 	}
 
