@@ -1,14 +1,21 @@
 package runner
 
 import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
 	"k8s.io/utils/ptr"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
+	"github.com/stretchr/testify/require"
 
+	"github.com/kubeshop/testkube/cmd/testworkflow-init/constants"
 	"github.com/kubeshop/testkube/cmd/testworkflow-init/data"
+	"github.com/kubeshop/testkube/cmd/testworkflow-init/orchestration"
 	"github.com/kubeshop/testkube/pkg/testworkflows/testworkflowprocessor/action/actiontypes/lite"
 )
 
@@ -167,36 +174,85 @@ func TestActionDispatcher_handleCurrentStatus(t *testing.T) {
 }
 
 func TestActionDispatcher_handleContainerTransition(t *testing.T) {
-	t.Skip("Skipping container transition test - requires orchestration setup")
-	dispatcher := NewActionDispatcher()
+	previous := &lite.LiteActionContainer{}
 
-	// Setup
-	mockState := new(mockStateAccessor)
-	mockStdout := new(mockStdoutWriter)
-	mockStdout.On("SetSensitiveWords", mock.Anything).Return()
+	t.Run("applies the environment and the working directory", func(t *testing.T) {
+		initializeOrchestration(t, map[string]string{"_0_GREETING": "hello", "_0S_TOKEN": "secret-token", "_1_GREETING": "other"})
+		workingDir, err := filepath.EvalSymlinks(t.TempDir())
+		require.NoError(t, err)
 
-	container := &lite.LiteActionContainer{
-		Config: lite.LiteContainerConfig{},
+		mockStdout := new(mockStdoutWriter)
+		mockStdout.On("SetSensitiveWords", mock.MatchedBy(func(words []string) bool {
+			return slices.Contains(words, "secret-token") && !slices.Contains(words, "hello")
+		})).Return()
+		container := &lite.LiteActionContainer{Config: lite.LiteContainerConfig{WorkingDir: &workingDir}}
+		action := &lite.LiteAction{Container: container}
+		ctx := &ExecutionContext{
+			Context:          t.Context(),
+			State:            new(mockStateAccessor),
+			Stdout:           mockStdout,
+			Actions:          []*lite.LiteAction{action},
+			CurrentContainer: previous,
+		}
+
+		result := NewActionDispatcher().handleContainerTransition(action, ctx)
+
+		assert.True(t, result.ContinueExecution)
+		assert.NoError(t, result.Error)
+		assert.Same(t, container, ctx.CurrentContainer)
+		assert.Equal(t, "hello", os.Getenv("GREETING"))
+		cwd, err := os.Getwd()
+		require.NoError(t, err)
+		assert.Equal(t, workingDir, cwd)
+		mockStdout.AssertExpectations(t)
+	})
+
+	t.Run("stops when an environment variable does not compute", func(t *testing.T) {
+		initializeOrchestration(t, map[string]string{"_0C_BROKEN": "{{ unknown.value }}"})
+
+		action := &lite.LiteAction{Container: &lite.LiteActionContainer{}}
+		ctx := &ExecutionContext{
+			Context:          t.Context(),
+			State:            new(mockStateAccessor),
+			Stdout:           new(mockStdoutWriter),
+			Actions:          []*lite.LiteAction{action},
+			CurrentContainer: previous,
+		}
+
+		result := NewActionDispatcher().handleContainerTransition(action, ctx)
+
+		assert.False(t, result.ContinueExecution)
+		assert.ErrorContains(t, result.Error, "failed to compute 'BROKEN' environment variable")
+		assert.Equal(t, constants.CodeInputError, result.ErrorCode)
+		assert.Same(t, previous, ctx.CurrentContainer)
+	})
+}
+
+// initializeOrchestration loads the global setup from the given variables. The setup
+// replaces the environment and the working directory of the process, so the cleanup
+// restores both.
+func initializeOrchestration(t *testing.T, env map[string]string) {
+	t.Helper()
+
+	environ := os.Environ()
+	cwd, err := os.Getwd()
+	require.NoError(t, err)
+	original := orchestration.Setup
+	t.Cleanup(func() {
+		orchestration.Setup = original
+		os.Clearenv()
+		for _, item := range environ {
+			key, value, _ := strings.Cut(item, "=")
+			_ = os.Setenv(key, value)
+		}
+		assert.NoError(t, os.Chdir(cwd))
+	})
+
+	for key, value := range env {
+		t.Setenv(key, value)
 	}
-	action := &lite.LiteAction{
-		Container: container,
-	}
-
-	ctx := &ExecutionContext{
-		State:            mockState,
-		Stdout:           mockStdout,
-		Actions:          []*lite.LiteAction{action},
-		CurrentContainer: &lite.LiteActionContainer{},
-	}
-
-	// Execute
-	result := dispatcher.handleContainerTransition(action, ctx)
-
-	// Verify
-	assert.True(t, result.ContinueExecution)
-	assert.NoError(t, result.Error)
-	assert.Equal(t, container, ctx.CurrentContainer)
-	mockStdout.AssertExpectations(t)
+	orchestration.Setup = nil
+	orchestration.Initialize()
 }
 
 func (m *mockStateAccessor) GetSubSteps(ref string) []*data.StepData {
@@ -207,7 +263,7 @@ func (m *mockStateAccessor) GetSubSteps(ref string) []*data.StepData {
 	return nil
 }
 
-func TestActionDispatcher_Integration(t *testing.T) {
+func TestActionDispatcher_Dispatch_ActionSequence(t *testing.T) {
 	dispatcher := NewActionDispatcher()
 
 	// Setup complex scenario

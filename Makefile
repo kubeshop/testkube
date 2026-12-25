@@ -106,7 +106,9 @@ $(shell mkdir -p $(BUILD_DIR) $(TMP_DIR))
 # ==================== Build Configuration ====================
 # Go build configuration
 GO := $(shell which go)
-GOFLAGS := -trimpath
+# Not named GOFLAGS: make would then replace the GOFLAGS that a caller sets in
+# the environment, and go reads that variable itself.
+GO_BUILD_FLAGS := -trimpath
 GOARCH ?= $(ARCH)
 GOOS ?= $(OS)
 
@@ -246,7 +248,7 @@ compile: ## Check that every package compiles (go build ./...), writing no binar
 build-api-server: ## Build the API server binary (bin/app/api-server)
 	@echo "Building API server ($(GOOS)/$(GOARCH))..."
 	@CGO_ENABLED=0 GOOS=$(GOOS) GOARCH=$(GOARCH) $(GO) build \
-		$(GOFLAGS) \
+		$(GO_BUILD_FLAGS) \
 		-ldflags='$(LD_FLAGS_API)' \
 		-o $(API_SERVER_BIN) \
 		./cmd/api-server/
@@ -257,7 +259,7 @@ build-testkube-cli: $(CLI_BIN) ## Build the CLI as bin/app/testkube (rebuilds ev
 $(CLI_BIN): $(LOCALBIN_APP)
 	@echo "Building testkube CLI ($(GOOS)/$(GOARCH))..."
 	@CGO_ENABLED=0 GOOS=$(GOOS) GOARCH=$(GOARCH) $(GO) build \
-		$(GOFLAGS) \
+		$(GO_BUILD_FLAGS) \
 		-ldflags='$(LD_FLAGS_API)' \
 		-o $(CLI_BIN) \
 		cmd/kubectl-testkube/main.go
@@ -268,7 +270,7 @@ build-kubectl-testkube-cli: $(KUBECTL_TESTKUBE_CLI_BIN) ## Build the CLI as bin/
 $(KUBECTL_TESTKUBE_CLI_BIN): $(LOCALBIN_APP)
 	@echo "Building kubectl-testkube CLI ($(GOOS)/$(GOARCH))..."
 	@CGO_ENABLED=0 GOOS=$(GOOS) GOARCH=$(GOARCH) $(GO) build \
-		$(GOFLAGS) \
+		$(GO_BUILD_FLAGS) \
 		-ldflags='$(LD_FLAGS_API)' \
 		-o $(KUBECTL_TESTKUBE_CLI_BIN) \
 		cmd/kubectl-testkube/main.go
@@ -284,7 +286,7 @@ rebuild-kubectl-testkube-cli: ## Delete bin/app/kubectl-testkube and build it ag
 build-toolkit: ## Build the testworkflow-toolkit binary (bin/app/testworkflow-toolkit)
 	@echo "Building testworkflow toolkit..."
 	@CGO_ENABLED=0 $(GO) build \
-		$(GOFLAGS) \
+		$(GO_BUILD_FLAGS) \
 		-ldflags='$(LD_FLAGS_API)' \
 		-o $(TOOLKIT_BIN) \
 		cmd/testworkflow-toolkit/main.go
@@ -294,7 +296,7 @@ build-toolkit: ## Build the testworkflow-toolkit binary (bin/app/testworkflow-to
 build-init: ## Build the testworkflow-init binary (bin/app/testworkflow-init)
 	@echo "Building testworkflow init..."
 	@CGO_ENABLED=0 $(GO) build \
-		$(GOFLAGS) \
+		$(GO_BUILD_FLAGS) \
 		-ldflags='$(LD_FLAGS_API)' \
 		-o $(INIT_BIN) \
 		cmd/testworkflow-init/main.go
@@ -304,7 +306,7 @@ build-init: ## Build the testworkflow-init binary (bin/app/testworkflow-init)
 build-convert: ## Build the Mongo -> Postgres convert tool (bin/app/convert)
 	@echo "Building convert tool ($(GOOS)/$(GOARCH))..."
 	@CGO_ENABLED=0 GOOS=$(GOOS) GOARCH=$(GOARCH) $(GO) build \
-		$(GOFLAGS) \
+		$(GO_BUILD_FLAGS) \
 		-ldflags='-s -w -X main.commit=$(COMMIT) -X main.date=$(DATE) -X main.builtBy=$(USER) -X github.com/kubeshop/testkube/pkg/version.Version=$(VERSION) -X github.com/kubeshop/testkube/pkg/version.Commit=$(COMMIT)' \
 		-o $(CONVERT_BIN) \
 		./cmd/convert/
@@ -383,7 +385,7 @@ unit-tests: ## Run unit tests (narrow with PKG=, RUN=); writes unit-tests.xml, u
 	@echo "Running unit tests..."
 	@$(GOTESTSUM) --format short-verbose --junitfile unit-tests.xml --jsonfile unit-tests.json -- \
 		-coverprofile=coverage.out -covermode=atomic $(if $(value RUN),-run '$(value RUN)') \
-		$(or $(PKG),./cmd/... ./internal/... ./pkg/...)
+		$(or $(PKG),./api/... ./cmd/... ./internal/... ./pkg/...)
 
 .PHONY: integration-tests
 integration-tests: build-init build-toolkit ## Run *_Integration tests against their backing services (e.g. Postgres, MinIO; narrow with PKG=, RUN=); writes integration-tests.xml/.json and integration-coverage.out

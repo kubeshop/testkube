@@ -53,7 +53,7 @@ func TestGitHubAPIBaseFromURI(t *testing.T) {
 	assert.Equal(t, "https://api.github.com", githubAPIBaseFromURI("https://github.com/foo/bar"))
 	assert.Equal(t, "https://github.example.com/api/v3", githubAPIBaseFromURI("https://github.example.com/foo/bar"))
 }
-func TestCheckPullRequests_Integration(t *testing.T) {
+func TestCheckPullRequests_CachedState(t *testing.T) {
 	t.Run("first_run_initializes_baseline", func(t *testing.T) {
 		inf := &Informer{
 			commits: make(map[string]string),
