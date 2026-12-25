@@ -5,6 +5,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -19,7 +20,7 @@ import (
 // fakeEventsClient lists the events that the test sets, and watches through a fake watcher. The
 // list and the watch return the queued errors first, one for each call. A list that succeeds
 // takes the next queued list, and keeps the last one. A list on a canceled context fails, as it
-// does on a real client.
+// does on a real client. A watch after the first one ended is open and delivers nothing.
 type fakeEventsClient struct {
 	mu        sync.Mutex
 	list      corev1.EventList
@@ -60,6 +61,9 @@ func (c *fakeEventsClient) Watch(_ context.Context, _ metav1.ListOptions) (watch
 		err := c.watchErrs[0]
 		c.watchErrs = c.watchErrs[1:]
 		return nil, err
+	}
+	if c.watcher.IsStopped() {
+		c.watcher = watch.NewFake()
 	}
 	return c.watcher, nil
 }
@@ -156,10 +160,6 @@ func TestEventsWatcher_List(t *testing.T) {
 }
 
 func TestEventsWatcher_Retry(t *testing.T) {
-	delay, maxDelay := eventsRetryDelay, eventsRetryMaxDelay
-	t.Cleanup(func() { eventsRetryDelay, eventsRetryMaxDelay = delay, maxDelay })
-	eventsRetryDelay, eventsRetryMaxDelay = time.Millisecond, 5*time.Millisecond
-
 	busy := apierrors.NewTooManyRequests("the server is busy", 1)
 	list := corev1.EventList{
 		ListMeta: metav1.ListMeta{ResourceVersion: "12"},
@@ -196,53 +196,66 @@ func TestEventsWatcher_Retry(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			ctx, cancel := context.WithCancel(context.Background())
-			t.Cleanup(cancel)
-			client := &fakeEventsClient{
-				next:      []corev1.EventList{list, later},
-				listErrs:  tt.listErrs,
-				watchErrs: tt.watchErrs,
-				watcher:   watch.NewFakeWithChanSize(1, false),
-			}
-			if tt.expired {
-				client.watcher.Error(&apierrors.NewResourceExpired("too old resource version").ErrStatus)
-			}
-			recorder := &eventRecorder{}
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(context.Background())
+				t.Cleanup(cancel)
+				client := &fakeEventsClient{
+					next:      []corev1.EventList{list, later},
+					listErrs:  tt.listErrs,
+					watchErrs: tt.watchErrs,
+					watcher:   watch.NewFakeWithChanSize(1, false),
+				}
+				if tt.expired {
+					client.watcher.Error(&apierrors.NewResourceExpired("too old resource version").ErrStatus)
+				}
+				recorder := &eventRecorder{}
 
-			watcher := NewEventsWatcher(ctx, client, metav1.ListOptions{}, nil, recorder.listen)
-			require.Eventually(t, func() bool { return len(recorder.received()) >= len(tt.want) }, 2*time.Second, time.Millisecond)
+				watcher := NewEventsWatcher(ctx, client, metav1.ListOptions{}, nil, recorder.listen)
+				require.Eventually(t, func() bool { return len(recorder.received()) >= len(tt.want) }, eventsRetryMaxDelay, eventsRetryDelay)
 
-			assert.Equal(t, tt.want, recorder.received())
-			assert.NoError(t, watcher.Err())
+				assert.Equal(t, tt.want, recorder.received())
+				assert.NoError(t, watcher.Err())
+			})
 		})
 	}
 }
 
 // closingEventsClient answers every watch with a watch that is already closed, as a proxy that drops
-// each connection does, and counts the watches.
+// each connection does. Each watch sends its start time and waits until the test receives it.
 type closingEventsClient struct {
 	fakeEventsClient
-	watches atomic.Int32
+	watchedAt chan time.Time
 }
 
-func (c *closingEventsClient) Watch(_ context.Context, _ metav1.ListOptions) (watch.Interface, error) {
-	c.watches.Add(1)
-	return watch.NewEmptyWatch(), nil
+func (c *closingEventsClient) Watch(ctx context.Context, _ metav1.ListOptions) (watch.Interface, error) {
+	select {
+	case c.watchedAt <- time.Now():
+		return watch.NewEmptyWatch(), nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 }
 
 func TestEventsWatcher_ClosedWatchWaits(t *testing.T) {
-	delay, maxDelay := eventsRetryDelay, eventsRetryMaxDelay
-	t.Cleanup(func() { eventsRetryDelay, eventsRetryMaxDelay = delay, maxDelay })
-	eventsRetryDelay, eventsRetryMaxDelay = 50*time.Millisecond, 50*time.Millisecond
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		t.Cleanup(cancel)
+		client := &closingEventsClient{watchedAt: make(chan time.Time)}
+		watcher := NewEventsWatcher(ctx, client, metav1.ListOptions{}, nil, (&eventRecorder{}).listen)
 
-	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
-	client := &closingEventsClient{}
-	startedAt := time.Now()
-	NewEventsWatcher(ctx, client, metav1.ListOptions{}, nil, (&eventRecorder{}).listen)
+		var watches []time.Time
+		for len(watches) < 3 {
+			select {
+			case at := <-client.watchedAt:
+				watches = append(watches, at)
+			case <-watcher.Done():
+				t.Fatalf("the watcher stopped after %d watches: %v", len(watches), watcher.Err())
+			}
+		}
 
-	require.Eventually(t, func() bool { return client.watches.Load() >= 3 }, 2*time.Second, time.Millisecond)
-	assert.GreaterOrEqual(t, time.Since(startedAt), 2*eventsRetryDelay, "each watch that closes with no event waits for the retry delay")
+		assert.Equal(t, eventsRetryDelay, watches[1].Sub(watches[0]), "a watch that closes with no event waits for the retry delay")
+		assert.Equal(t, 2*eventsRetryDelay, watches[2].Sub(watches[1]), "the delay doubles after each error in a row")
+	})
 }
 
 func TestEventsWatcher_ListAndWatch(t *testing.T) {
@@ -309,9 +322,6 @@ func TestEventsWatcher_ListAndWatch(t *testing.T) {
 // TestEventsWatcher_RetryUntil checks that the watcher stops after an error once no other watcher
 // observes the execution, because the caller waits for all watchers to end before it reports.
 func TestEventsWatcher_RetryUntil(t *testing.T) {
-	delay, maxDelay := eventsRetryDelay, eventsRetryMaxDelay
-	t.Cleanup(func() { eventsRetryDelay, eventsRetryMaxDelay = delay, maxDelay })
-
 	busy := apierrors.NewTooManyRequests("the server is busy", 1)
 	list := corev1.EventList{
 		ListMeta: metav1.ListMeta{ResourceVersion: "12"},
@@ -323,64 +333,57 @@ func TestEventsWatcher_RetryUntil(t *testing.T) {
 		observed bool
 		// endObservation ends the other watchers while the watcher waits to retry.
 		endObservation bool
-		retryDelay     time.Duration
 		wantDone       bool
 	}{
 		{
-			name:       "an error when no other watcher observes the execution ends the watcher",
-			retryDelay: time.Millisecond,
-			wantDone:   true,
+			name:     "an error when no other watcher observes the execution ends the watcher",
+			wantDone: true,
 		},
 		{
 			name:           "a watcher that waits to retry ends when the other watchers end",
 			observed:       true,
 			endObservation: true,
-			retryDelay:     time.Hour,
 			wantDone:       true,
 		},
 		{
-			name:       "an error while other watchers observe the execution is retried",
-			observed:   true,
-			retryDelay: time.Millisecond,
-			wantDone:   false,
+			name:     "an error while other watchers observe the execution is retried",
+			observed: true,
+			wantDone: false,
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			eventsRetryDelay, eventsRetryMaxDelay = tt.retryDelay, tt.retryDelay
-			ctx, cancel := context.WithCancel(context.Background())
-			t.Cleanup(cancel)
-			client := &fakeEventsClient{list: list, listErrs: []error{busy}, watcher: watch.NewFakeWithChanSize(1, false)}
-			observation := make(chan struct{})
-			if !tt.observed {
-				close(observation)
-			}
-			recorder := &eventRecorder{}
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(context.Background())
+				t.Cleanup(cancel)
+				client := &fakeEventsClient{list: list, listErrs: []error{busy}, watcher: watch.NewFakeWithChanSize(1, false)}
+				observation := make(chan struct{})
+				if !tt.observed {
+					close(observation)
+				}
+				recorder := &eventRecorder{}
 
-			watcher := NewEventsWatcher(ctx, client, metav1.ListOptions{}, observation, recorder.listen)
-			<-watcher.Started()
-			if tt.endObservation {
-				close(observation)
-			}
+				watcher := NewEventsWatcher(ctx, client, metav1.ListOptions{}, observation, recorder.listen)
+				<-watcher.Started()
+				synctest.Wait()
+				if tt.endObservation {
+					close(observation)
+				}
 
-			if tt.wantDone {
-				require.Eventually(t, func() bool {
-					select {
-					case <-watcher.Done():
-						return true
-					default:
-						return false
-					}
-				}, 2*time.Second, time.Millisecond)
-				assert.True(t, apierrors.IsTooManyRequests(watcher.Err()), "the watcher reports the error of the API: %v", watcher.Err())
+				if tt.wantDone {
+					// The clock of the bubble stands still during this wait, so the watcher cannot
+					// finish the retry delay.
+					synctest.Wait()
+					require.True(t, apierrors.IsTooManyRequests(watcher.Err()), "the watcher reports the error of the API: %v", watcher.Err())
 
-				count, err := watcher.Update(time.Second)
-				require.NoError(t, err, "the last list works after the watcher ended")
-				assert.Equal(t, 1, count)
-				return
-			}
-			require.Eventually(t, func() bool { return len(recorder.received()) == 1 }, 2*time.Second, time.Millisecond)
-			assert.NoError(t, watcher.Err())
+					count, err := watcher.Update(time.Second)
+					require.NoError(t, err, "the last list works after the watcher ended")
+					assert.Equal(t, 1, count)
+					return
+				}
+				require.Eventually(t, func() bool { return len(recorder.received()) == 1 }, eventsRetryMaxDelay, eventsRetryDelay)
+				assert.NoError(t, watcher.Err())
+			})
 		})
 	}
 }

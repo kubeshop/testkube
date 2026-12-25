@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -504,32 +505,38 @@ func TestPrintTestWorkflowLogsTimesOutWithoutAnyNotifications(t *testing.T) {
 }
 
 func TestPrintTestWorkflowLogsStaysAliveWithHeartbeatTraffic(t *testing.T) {
-	withWorkflowLogIdleTimeoutStub(t, 10*time.Millisecond)
+	synctest.Test(t, func(t *testing.T) {
+		withWorkflowLogIdleTimeoutStub(t, 10*time.Millisecond)
 
-	finishedResult := newWorkflowResult(testkube.PASSED_TestWorkflowStatus, true)
-	notifications := make(chan testkube.TestWorkflowExecutionNotification, 4)
-	stopHeartbeats := make(chan struct{})
-	defer close(stopHeartbeats)
+		finishedResult := newWorkflowResult(testkube.PASSED_TestWorkflowStatus, true)
+		notifications := make(chan testkube.TestWorkflowExecutionNotification, 4)
+		stopHeartbeats := make(chan struct{})
+		defer close(stopHeartbeats)
 
-	go func() {
-		ticker := time.NewTicker(5 * time.Millisecond)
-		defer ticker.Stop()
-		for i := 0; i < 3; i++ {
-			<-ticker.C
-			notifications <- testkube.TestWorkflowExecutionNotification{EventType: "heartbeat"}
-		}
-		notifications <- testkube.TestWorkflowExecutionNotification{
-			SeqNo:  1,
-			Result: finishedResult,
-		}
-		close(notifications)
-	}()
+		go func() {
+			ticker := time.NewTicker(5 * time.Millisecond)
+			defer ticker.Stop()
+			for i := 0; i < 3; i++ {
+				select {
+				case <-ticker.C:
+				case <-stopHeartbeats:
+					return
+				}
+				notifications <- testkube.TestWorkflowExecutionNotification{EventType: "heartbeat"}
+			}
+			notifications <- testkube.TestWorkflowExecutionNotification{
+				SeqNo:  1,
+				Result: finishedResult,
+			}
+			close(notifications)
+		}()
 
-	result, nextSeqNo, err := printTestWorkflowLogs(nil, notifications, "", 0)
+		result, nextSeqNo, err := printTestWorkflowLogs(nil, notifications, "", 0)
 
-	assert.NoError(t, err)
-	assert.Same(t, finishedResult, result)
-	assert.Equal(t, uint32(1), nextSeqNo)
+		assert.NoError(t, err)
+		assert.Same(t, finishedResult, result)
+		assert.Equal(t, uint32(1), nextSeqNo)
+	})
 }
 
 func TestPrintTestWorkflowLogsSuppressesDuplicateSeqNo(t *testing.T) {

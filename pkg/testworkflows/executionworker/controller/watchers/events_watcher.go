@@ -20,7 +20,7 @@ import (
 
 // The delay before the watcher lists the events again after an error. It doubles after each
 // error in a row, up to the maximum, because the Kubernetes API is often busy when it fails.
-var (
+const (
 	eventsRetryDelay    = time.Second
 	eventsRetryMaxDelay = 30 * time.Second
 )
