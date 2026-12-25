@@ -82,7 +82,7 @@ metadata:
     package: backoffice
     tool: vitest
   annotations:
-    testkube.io/description: "Quality-loop check of testkube-cloud-api: checks that the unit tests of the backoffice pass."
+    testkube.io/description: "Quality-loop check of testkube-cloud-api: checks that the unit tests and the end-to-end tests of the backoffice pass."
 spec:
   system:
     pureByDefault: true
@@ -136,6 +136,32 @@ spec:
       workingDir: /data/artifacts
       paths:
       - '**/*'
+  - name: End-to-end test
+    timeout: 10m
+    workingDir: /data/repo/js/packages/backoffice
+    container:
+      # Each Playwright version needs its own browser builds, so this tag must match js/package-lock.json.
+      image: mcr.microsoft.com/playwright:v1.65.1-noble
+      env:
+      - name: CI
+        value: "true"
+      - name: PLAYWRIGHT_JUNIT_OUTPUT_FILE
+        value: /data/artifacts/e2e/junit.xml
+      - name: PLAYWRIGHT_HTML_OUTPUT_DIR
+        value: /data/artifacts/e2e/report
+    # The API is mocked, so a test that passes only on a retry has a defect.
+    shell: |
+      npx vite build
+      npx playwright test \
+        --project=chromium \
+        --retries=0 \
+        --trace=retain-on-failure \
+        --reporter=list,junit,html \
+        --output=/data/artifacts/e2e/results
+    artifacts:
+      workingDir: /data/artifacts
+      paths:
+      - 'e2e/**/*'
 ---
 kind: TestWorkflow
 apiVersion: testworkflows.testkube.io/v1
