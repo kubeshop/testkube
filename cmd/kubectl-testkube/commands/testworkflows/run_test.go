@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -411,23 +412,25 @@ func TestWatchWorkflowLogsCommonReconnectsOpenButSilentStream(t *testing.T) {
 }
 
 func TestPrintTestWorkflowLogsDoesNotTimeOutBeforeFirstPlainNotification(t *testing.T) {
-	withWorkflowLogIdleTimeoutStub(t, 50*time.Millisecond)
+	synctest.Test(t, func(t *testing.T) {
+		withWorkflowLogIdleTimeoutStub(t, 50*time.Millisecond)
 
-	finishedResult := newWorkflowResult(testkube.PASSED_TestWorkflowStatus, true)
-	notifications := make(chan testkube.TestWorkflowExecutionNotification, 1)
-	go func() {
-		time.Sleep(20 * time.Millisecond)
-		notifications <- testkube.TestWorkflowExecutionNotification{
-			Result: finishedResult,
-		}
-		close(notifications)
-	}()
+		finishedResult := newWorkflowResult(testkube.PASSED_TestWorkflowStatus, true)
+		notifications := make(chan testkube.TestWorkflowExecutionNotification, 1)
+		go func() {
+			time.Sleep(workflowLogsIdleTimeout - time.Nanosecond)
+			notifications <- testkube.TestWorkflowExecutionNotification{
+				Result: finishedResult,
+			}
+			close(notifications)
+		}()
 
-	result, nextSeqNo, err := printTestWorkflowLogs(nil, notifications, "", 0)
+		result, nextSeqNo, err := printTestWorkflowLogs(nil, notifications, "", 0)
 
-	assert.NoError(t, err)
-	assert.Same(t, finishedResult, result)
-	assert.Equal(t, uint32(0), nextSeqNo)
+		assert.NoError(t, err)
+		assert.Same(t, finishedResult, result)
+		assert.Equal(t, uint32(0), nextSeqNo)
+	})
 }
 
 func TestPrintTestWorkflowLogsAcceptsProtocolHeartbeatBeforeApplicationLog(t *testing.T) {

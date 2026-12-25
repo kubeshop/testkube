@@ -1,6 +1,7 @@
 package client
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -13,21 +14,31 @@ import (
 	"github.com/kubeshop/testkube/pkg/api/v1/testkube"
 )
 
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
 func TestNewDirectAPIClientStreamsNotificationsWithSSEClient(t *testing.T) {
-	const pause = 300 * time.Millisecond
+	firstReceived := make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		flusher := w.(http.Flusher)
 		fmt.Fprint(w, "data: {\"log\":\"first\"}\n\n")
 		flusher.Flush()
-		time.Sleep(pause)
+		select {
+		case <-firstReceived:
+		case <-r.Context().Done():
+			return
+		}
 		fmt.Fprint(w, "data: {\"log\":\"second\"}\n\n")
 		flusher.Flush()
 	}))
 	defer server.Close()
 
-	// The regular client would cut the stream before the second notification
-	httpClient := &http.Client{Timeout: pause / 3}
+	// The regular client has a timeout that cuts a long stream, so it must not get the request
+	httpClient := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		return nil, errors.New("the stream uses the regular client")
+	})}
 	sseClient := &http.Client{}
 	client := NewDirectAPIClient(httpClient, sseClient, server.URL, "")
 
@@ -44,6 +55,9 @@ func TestNewDirectAPIClientStreamsNotificationsWithSSEClient(t *testing.T) {
 				break
 			}
 			received = append(received, n)
+			if len(received) == 1 {
+				close(firstReceived)
+			}
 		case <-timeout:
 			t.Fatal("notification stream did not finish")
 		}

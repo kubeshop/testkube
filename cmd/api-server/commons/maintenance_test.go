@@ -5,6 +5,7 @@ import (
 	"errors"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -62,33 +63,31 @@ func (s *switchingState) Mode() maintenance.Mode { return maintenance.Mode(s.mod
 // Requirement: a runner that started read-only sends its startup refresh once the maintenance ends,
 // so a rollout that changed its labels, group or capabilities still reaches the Control Plane.
 func TestRefreshWhenWritable(t *testing.T) {
-	state := &switchingState{}
-	state.mode.Store(int32(maintenance.ReadOnly))
-	var calls atomic.Int32
-	failFirst := atomic.Bool{}
-	failFirst.Store(true)
-	refresh := func() ([]cloud.AgentCapability, error) {
-		calls.Add(1)
-		if failFirst.CompareAndSwap(true, false) {
-			return nil, errors.New("unavailable")
+	synctest.Test(t, func(t *testing.T) {
+		state := &switchingState{}
+		state.mode.Store(int32(maintenance.ReadOnly))
+		var calls atomic.Int32
+		failFirst := atomic.Bool{}
+		failFirst.Store(true)
+		refresh := func() ([]cloud.AgentCapability, error) {
+			calls.Add(1)
+			if failFirst.CompareAndSwap(true, false) {
+				return nil, errors.New("unavailable")
+			}
+			return nil, nil
 		}
-		return nil, nil
-	}
-	done := make(chan error, 1)
-	go func() { done <- RefreshWhenWritable(context.Background(), state, time.Millisecond, refresh) }()
+		done := make(chan error, 1)
+		go func() { done <- RefreshWhenWritable(t.Context(), state, time.Millisecond, refresh) }()
 
-	// While read-only, nothing is sent. Several checks pass in this time.
-	time.Sleep(20 * time.Millisecond)
-	require.Zero(t, calls.Load(), "nothing is sent while read-only")
+		// While read-only, nothing is sent. Several checks pass in this time.
+		time.Sleep(20 * time.Millisecond)
+		synctest.Wait()
+		require.Zero(t, calls.Load(), "nothing is sent while read-only")
 
-	state.mode.Store(int32(maintenance.None))
-	select {
-	case err := <-done:
-		require.NoError(t, err)
-	case <-time.After(5 * time.Second):
-		t.Fatal("the refresh was not sent after the maintenance ended")
-	}
-	assert.Equal(t, int32(2), calls.Load(), "a failed refresh is sent again at the next check")
+		state.mode.Store(int32(maintenance.None))
+		require.NoError(t, <-done)
+		assert.Equal(t, int32(2), calls.Load(), "a failed refresh is sent again at the next check")
+	})
 }
 
 // Requirement: an agent that shuts down while still read-only stops waiting, without an error.

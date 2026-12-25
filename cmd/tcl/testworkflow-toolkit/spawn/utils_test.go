@@ -12,6 +12,7 @@ import (
 	"context"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -95,32 +96,34 @@ func TestExecuteParallel(t *testing.T) {
 	})
 
 	t.Run("cancelled context prevents queued items from starting", func(t *testing.T) {
-		items := []string{"a", "b", "c", "d", "e", "f"}
-		namespaces := []string{"ns1", "ns1", "ns1", "ns1", "ns1", "ns1"}
-		var executed atomic.Int64
+		synctest.Test(t, func(t *testing.T) {
+			items := []string{"a", "b", "c", "d", "e", "f"}
+			namespaces := []string{"ns1", "ns1", "ns1", "ns1", "ns1", "ns1"}
+			var executed atomic.Int64
 
-		ctx, cancel := context.WithCancel(context.Background())
+			ctx, cancel := context.WithCancel(context.Background())
 
-		run := func(index int64, ns string, item *string) bool {
-			executed.Add(1)
-			if index == 0 {
-				// First worker cancels the context, simulating fail-fast
-				cancel()
-				// Give a moment for cancellation to propagate
-				time.Sleep(10 * time.Millisecond)
+			run := func(index int64, ns string, item *string) bool {
+				executed.Add(1)
+				if index == 0 {
+					// First worker cancels the context, simulating fail-fast.
+					// Wait returns when the next item waits for the only slot.
+					synctest.Wait()
+					cancel()
+				}
+				return index != 0 // first worker "fails"
 			}
-			return index != 0 // first worker "fails"
-		}
 
-		// Parallelism of 1 ensures sequential execution so cancellation
-		// prevents subsequent items from starting
-		failed := ExecuteParallel(ctx, run, items, namespaces, 1)
+			// Parallelism of 1 ensures sequential execution so cancellation
+			// prevents subsequent items from starting
+			failed := ExecuteParallel(ctx, run, items, namespaces, 1)
 
-		// Only the first worker should have executed
-		assert.Equal(t, int64(1), executed.Load())
-		// Failed count should only reflect actually-run workers that failed,
-		// not skipped ones
-		assert.Equal(t, int64(1), failed)
+			// Only the first worker should have executed
+			assert.Equal(t, int64(1), executed.Load())
+			// Failed count should only reflect actually-run workers that failed,
+			// not skipped ones
+			assert.Equal(t, int64(1), failed)
+		})
 	})
 
 	t.Run("counts failures correctly", func(t *testing.T) {
@@ -136,28 +139,29 @@ func TestExecuteParallel(t *testing.T) {
 	})
 
 	t.Run("respects parallelism limit", func(t *testing.T) {
-		items := []string{"a", "b", "c", "d"}
-		namespaces := []string{"ns1", "ns1", "ns1", "ns1"}
-		var concurrent atomic.Int64
-		var maxConcurrent atomic.Int64
+		synctest.Test(t, func(t *testing.T) {
+			items := []string{"a", "b", "c", "d"}
+			namespaces := []string{"ns1", "ns1", "ns1", "ns1"}
+			var concurrent atomic.Int64
+			release := make(chan struct{})
 
-		run := func(index int64, ns string, item *string) bool {
-			cur := concurrent.Add(1)
-			// Track max concurrency
-			for {
-				max := maxConcurrent.Load()
-				if cur <= max || maxConcurrent.CompareAndSwap(max, cur) {
-					break
-				}
+			run := func(index int64, ns string, item *string) bool {
+				concurrent.Add(1)
+				defer concurrent.Add(-1)
+				<-release
+				return true
 			}
-			time.Sleep(10 * time.Millisecond)
-			concurrent.Add(-1)
-			return true
-		}
 
-		failed := ExecuteParallel(context.Background(), run, items, namespaces, 2)
-		assert.Equal(t, int64(0), failed)
-		assert.LessOrEqual(t, maxConcurrent.Load(), int64(2))
+			failed := make(chan int64, 1)
+			go func() { failed <- ExecuteParallel(context.Background(), run, items, namespaces, 2) }()
+
+			for _, want := range []int64{2, 2, 2, 1} {
+				synctest.Wait()
+				assert.Equal(t, want, concurrent.Load())
+				release <- struct{}{}
+			}
+			assert.Equal(t, int64(0), <-failed)
+		})
 	})
 
 	t.Run("already cancelled context skips all items", func(t *testing.T) {

@@ -47,7 +47,8 @@ func TestInitProcessStepDetails_Integration(t *testing.T) {
 		// groups returns the action groups after the setup group. The test reads the result of the step "step".
 		groups func(script string) [][]map[string]any
 		script string
-		pause  time.Duration
+		// groupAge moves the start of the step "group" back before the second action group runs.
+		groupAge time.Duration
 		// staleError is the content of a step message file that exists before the step starts.
 		staleError  string
 		wantDetails string
@@ -85,14 +86,14 @@ func TestInitProcessStepDetails_Integration(t *testing.T) {
 			groups: func(script string) [][]map[string]any {
 				first := append([]map[string]any{
 					{"d": map[string]any{"c": "true", "r": "group"}},
-					{"t": map[string]any{"r": "group", "t": "1s"}},
+					{"t": map[string]any{"r": "group", "t": "1h"}},
 					{"S": "group"},
 				}, step("first", script, "", false, false, "group")...)
 				second := append(step("step", script, "", false, false, "group"), map[string]any{"E": "group"})
 				return [][]map[string]any{first, second}
 			},
 			// The second container group starts after the group timeout ended.
-			pause:        1500 * time.Millisecond,
+			groupAge:     time.Hour,
 			wantDetails:  "",
 			wantReason:   "step-timeout",
 			wantExitCode: constants.CodeAborted,
@@ -170,10 +171,12 @@ func TestInitProcessStepDetails_Integration(t *testing.T) {
 
 			var out []byte
 			for i := 1; i <= len(groups); i++ {
-				if i > 1 {
-					time.Sleep(tt.pause)
-				}
 				initializeOrchestration(t)
+				if i > 1 {
+					group := data.GetState().GetStep("group")
+					require.NotNil(t, group.StartedAt)
+					*group.StartedAt = group.StartedAt.Add(-tt.groupAge)
+				}
 				out = captureStdout(t, func() {
 					_, err = runner.RunInit(i)
 				})

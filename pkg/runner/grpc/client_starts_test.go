@@ -7,6 +7,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -34,7 +35,8 @@ type stubStartsClient struct {
 	workflowJSON []byte
 	// acceptErr, when set, is returned by AcceptExecution.
 	acceptErr error
-	// fetchDelay is applied inside GetExecutionWorkflow.
+	// fetchDelay is applied inside GetExecutionWorkflow. The tests run it on the
+	// clock of a synctest bubble, and only the benchmark waits for it.
 	fetchDelay time.Duration
 
 	mu        sync.Mutex
@@ -160,32 +162,35 @@ func newStartsClient(stub *stubStartsClient, r runner, concurrency int) *Client 
 // The workflow fetch used to run sequentially and inline on the poll goroutine,
 // so a batch of N starts cost N round trips before the first execution began.
 func TestExecuteResponse_FetchesWorkflowsConcurrently(t *testing.T) {
-	stub := newStubStartsClient()
-	stub.fetchDelay = 20 * time.Millisecond
-	runner := &countingRunner{}
-	c := newStartsClient(stub, runner, 4)
+	synctest.Test(t, func(t *testing.T) {
+		stub := newStubStartsClient()
+		stub.fetchDelay = 20 * time.Millisecond
+		runner := &countingRunner{}
+		c := newStartsClient(stub, runner, 4)
 
-	start := time.Now()
-	c.executeResponse(context.Background(), startsResponse(8))
-	elapsed := time.Since(start)
+		start := time.Now()
+		c.executeResponse(context.Background(), startsResponse(8))
+		elapsed := time.Since(start)
 
-	assert.Len(t, runner.startedIds(), 8, "every start in the batch has to run")
-	assert.Greater(t, int(atomic.LoadInt32(&stub.maxFlight)), 1,
-		"the fetches must overlap; sequentially this is stuck at 1")
-	// 8 starts at 20ms with 4 in flight is ~40ms; sequentially it would be ~160ms.
-	assert.Less(t, elapsed, 140*time.Millisecond,
-		"a batch must not cost one round trip per start")
+		assert.Len(t, runner.startedIds(), 8, "every start in the batch has to run")
+		assert.Equal(t, int32(4), atomic.LoadInt32(&stub.maxFlight),
+			"the fetches must overlap; sequentially this is stuck at 1")
+		assert.Equal(t, 2*stub.fetchDelay, elapsed,
+			"a batch must not cost one round trip per start")
+	})
 }
 
 func TestExecuteResponse_RespectsStartConcurrencyLimit(t *testing.T) {
-	stub := newStubStartsClient()
-	stub.fetchDelay = 10 * time.Millisecond
-	c := newStartsClient(stub, &countingRunner{}, 3)
+	synctest.Test(t, func(t *testing.T) {
+		stub := newStubStartsClient()
+		stub.fetchDelay = 10 * time.Millisecond
+		c := newStartsClient(stub, &countingRunner{}, 3)
 
-	c.executeResponse(context.Background(), startsResponse(12))
+		c.executeResponse(context.Background(), startsResponse(12))
 
-	assert.LessOrEqual(t, int(atomic.LoadInt32(&stub.maxFlight)), 3,
-		"the limit bounds how much work one batch throws at the cluster at once")
+		assert.Equal(t, int32(3), atomic.LoadInt32(&stub.maxFlight),
+			"the limit bounds how much work one batch throws at the cluster at once")
+	})
 }
 
 // A Client built as a struct literal has a zero concurrency. errgroup.SetLimit(0)
@@ -272,15 +277,17 @@ func TestExecuteResponse_DeclinesOnPermanentFetchFailure(t *testing.T) {
 // The poll loop relies on this blocking, or it would poll faster than it can
 // process responses.
 func TestExecuteResponse_BlocksUntilTheBatchCompletes(t *testing.T) {
-	stub := newStubStartsClient()
-	stub.fetchDelay = 5 * time.Millisecond
-	runner := &countingRunner{}
-	c := newStartsClient(stub, runner, 2)
+	synctest.Test(t, func(t *testing.T) {
+		stub := newStubStartsClient()
+		stub.fetchDelay = 5 * time.Millisecond
+		runner := &countingRunner{}
+		c := newStartsClient(stub, runner, 2)
 
-	c.executeResponse(context.Background(), startsResponse(6))
+		c.executeResponse(context.Background(), startsResponse(6))
 
-	assert.Len(t, runner.startedIds(), 6, "every start has finished by the time executeResponse returns")
-	assert.Len(t, stub.acceptedIds(), 6)
+		assert.Len(t, runner.startedIds(), 6, "every start has finished by the time executeResponse returns")
+		assert.Len(t, stub.acceptedIds(), 6)
+	})
 }
 
 // BenchmarkExecuteResponse is a latency curve, not a CPU measurement: the fetch

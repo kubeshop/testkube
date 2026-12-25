@@ -171,7 +171,12 @@ func TestNATSBus_SubscribeTopic_EmptyQueueUsesPlainSubscribe(t *testing.T) {
 // shutdown flag so the ClosedHandler does not spawn a background reconnect,
 // leaving the bus permanently closed as the caller intended.
 func TestNATSBus_Close_DoesNotReconnect(t *testing.T) {
-	b, _ := makeTestBus(t)
+	b, nc := makeTestBus(t)
+	handled := make(chan struct{})
+	nc.SetClosedHandler(func(conn *nats.Conn) {
+		b.onConnectionClosed(conn)
+		close(handled)
+	})
 
 	require.False(t, b.shutdown.Load(), "shutdown flag should be false before Close()")
 	require.NoError(t, b.Close())
@@ -179,8 +184,13 @@ func TestNATSBus_Close_DoesNotReconnect(t *testing.T) {
 	assert.True(t, b.shutdown.Load(), "shutdown flag should be true after Close()")
 	assert.True(t, b.getNC().Conn.IsClosed(), "underlying connection should be closed")
 
-	// Give the ClosedHandler goroutine time to fire (if it incorrectly did).
-	time.Sleep(50 * time.Millisecond)
+	select {
+	case <-handled:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the ClosedHandler did not run")
+	}
+	// A background reconnect runs in its own goroutine, so make the same call here.
+	require.NoError(t, b.reconnect())
 
 	// The connection should remain closed — no reconnect was triggered.
 	assert.True(t, b.getNC().Conn.IsClosed(), "bus should remain closed after Close(); unexpected reconnect detected")
