@@ -250,33 +250,6 @@ func TestParallelSpecParsing(t *testing.T) {
 }
 
 func TestWorkerOrchestration(t *testing.T) {
-	t.Run("registry-operations", func(t *testing.T) {
-		registry := NewMockRegistry()
-
-		// Test basic operations
-		registry.SetStatus(0, nil)
-		assert.Equal(t, int64(1), registry.Count())
-
-		status := testkube.RUNNING_TestWorkflowStatus
-		registry.SetStatus(0, &status)
-		registry.SetAddress(0, "10.0.0.1")
-
-		registry.SetStatus(1, &status)
-		assert.Equal(t, int64(2), registry.Count())
-
-		// Test AllPaused
-		assert.False(t, registry.AllPaused())
-
-		pausedStatus := testkube.PAUSED_TestWorkflowStatus
-		registry.SetStatus(0, &pausedStatus)
-		registry.SetStatus(1, &pausedStatus)
-		assert.True(t, registry.AllPaused())
-
-		// Test cleanup
-		registry.Destroy(0)
-		assert.Equal(t, int64(1), registry.Count())
-	})
-
 	t.Run("orchestrator-lifecycle", func(t *testing.T) {
 		registry := NewMockRegistry()
 		updates := make(chan Update, 10)

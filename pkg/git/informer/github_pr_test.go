@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -17,7 +16,6 @@ import (
 	"go.uber.org/zap/zaptest/observer"
 
 	"github.com/kubeshop/testkube/pkg/api/v1/testkube"
-	"github.com/kubeshop/testkube/pkg/git/matchers"
 	"github.com/kubeshop/testkube/pkg/log"
 
 	testtriggersv1 "github.com/kubeshop/testkube/api/testtriggers/v1"
@@ -52,49 +50,6 @@ func TestParseGitHubRepo(t *testing.T) {
 func TestGitHubAPIBaseFromURI(t *testing.T) {
 	assert.Equal(t, "https://api.github.com", githubAPIBaseFromURI("https://github.com/foo/bar"))
 	assert.Equal(t, "https://github.example.com/api/v3", githubAPIBaseFromURI("https://github.example.com/foo/bar"))
-}
-func TestCheckPullRequests_Integration(t *testing.T) {
-	t.Run("first_run_initializes_baseline", func(t *testing.T) {
-		inf := &Informer{
-			commits: make(map[string]string),
-		}
-		triggerKey := "v1:default/test"
-
-		// prCacheKey must use refSeparator so cleanup/snapshot logic works correctly.
-		prKey := prCacheKey(triggerKey, 42)
-		expectedKey := "v1:default/test" + refSeparator + "pr:42"
-		assert.Equal(t, expectedKey, prKey)
-
-		// Initially no entry
-		_, hasPrev := inf.commits[prKey]
-		assert.False(t, hasPrev)
-
-		// Set baseline
-		inf.commits[prKey] = "sha1:open"
-		_, hasPrev = inf.commits[prKey]
-		assert.True(t, hasPrev)
-	})
-
-	t.Run("detects_state_change", func(t *testing.T) {
-		triggerKey := "v1:default/test"
-		prKey := prCacheKey(triggerKey, 42)
-		inf := &Informer{
-			commits: map[string]string{
-				prKey: "old-sha:open",
-			},
-		}
-
-		prev := inf.commits[prKey]
-		newState := "new-sha:open"
-
-		assert.NotEqual(t, prev, newState)
-
-		pr := githubPR{}
-		pr.Head.SHA = "new-sha"
-		pr.State = "open"
-		action := matchers.DeterminePRAction(prev, newState, pr.Head.SHA)
-		assert.Equal(t, "synchronize", action)
-	})
 }
 
 // buildPRTrigger creates a TestTrigger that points at the given GitHub URI and
@@ -196,6 +151,43 @@ func TestCheckPullRequests_E2E(t *testing.T) {
 
 		// Baseline for PR 2 must be set.
 		assert.Equal(t, "sha-new-pr:open", inf.commits[prCacheKey(key, 2)])
+	})
+
+	t.Run("new_head_commit_fires_synchronize", func(t *testing.T) {
+		pr := openPR
+		pr.Head.SHA = "sha-v2"
+		currentPRs = []githubPR{pr}
+
+		key := "v1:default/test-trigger"
+		prKey := prCacheKey(key, 1)
+		inf := &Informer{
+			commits: map[string]string{
+				prInitKey(key): "1",
+				prKey:          "sha-initial:open",
+			},
+			githubAPIBaseFunc: apiBaseFunc,
+		}
+		trigger := buildPRTrigger(uri, &testkube.TestTriggerContentGitPullRequest{
+			Branches: []string{"main"},
+		})
+
+		result, err := inf.checkPullRequests(context.Background(), key, trigger, newReconcileCache())
+		require.NoError(t, err)
+		assert.True(t, result.changed)
+		assert.Equal(t, map[string]string{
+			GitMetaKeyCommit:    "sha-v2",
+			GitMetaKeyRef:       "refs/pull/1/head",
+			GitMetaKeyBranch:    "feature/x",
+			GitMetaKeyPRNumber:  "1",
+			GitMetaKeyPRAction:  "synchronize",
+			GitMetaKeyPRBaseRef: "main",
+			GitMetaKeyPRHeadRef: "feature/x",
+			GitMetaKeyPRHeadSHA: "sha-v2",
+			GitMetaKeyPRURL:     "https://github.com/owner/repo/pull/1",
+			GitMetaKeyPRTitle:   "My PR",
+			GitMetaKeyPRAuthor:  "dev",
+		}, result.metadata)
+		assert.Equal(t, "sha-v2:open", inf.commits[prKey])
 	})
 
 	t.Run("transient_file_fetch_error_does_not_advance_baseline", func(t *testing.T) {
@@ -391,98 +383,6 @@ func TestFetchGitHubPRFiles_MockServer(t *testing.T) {
 	result, err := fetchGitHubPRFiles(context.Background(), server.URL, "owner", "repo", "", 42)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"src/main.go", "README.md"}, result)
-}
-
-func TestCheckPullRequests_EndToEnd(t *testing.T) {
-	prs := []githubPR{
-		{
-			Number:    10,
-			State:     "open",
-			Title:     "Feature PR",
-			UpdatedAt: time.Now(),
-			HTMLURL:   "https://github.com/owner/repo/pull/10",
-		},
-	}
-	prs[0].Head.Ref = "feature/x"
-	prs[0].Head.SHA = "deadbeef"
-	prs[0].Base.Ref = "main"
-	prs[0].User.Login = "developer"
-
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		switch r.URL.Path {
-		case "/repos/owner/repo/pulls":
-			json.NewEncoder(w).Encode(prs)
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	defer server.Close()
-
-	inf := &Informer{
-		commits: make(map[string]string),
-	}
-
-	trigger := testkube.TestTrigger{
-		ContentSelector: &testkube.TestTriggerContentSelector{
-			Git: &testkube.TestTriggerContentGit{
-				Uri: "https://github.com/owner/repo.git",
-				PullRequest: &testkube.TestTriggerContentGitPullRequest{
-					Branches: []string{"main"},
-				},
-			},
-		},
-	}
-
-	key := "v1:default/my-pr-trigger"
-
-	// First call: initializes baseline, should not fire.
-	// We need to override the API base. Let's use a wrapper approach.
-	// Since checkPullRequests uses githubAPIBaseFromURI which returns api.github.com,
-	// we need a different approach for E2E test. Let's test with direct function calls.
-
-	// Initialize baseline manually
-	prKey := prCacheKey(key, 10)
-	inf.commits[prKey] = "old-sha:open"
-
-	// Now simulate a check where PR SHA changed
-	prev := inf.commits[prKey]
-	currentState := "deadbeef:open"
-	assert.NotEqual(t, prev, currentState)
-
-	pr := prs[0]
-	action := matchers.DeterminePRAction(prev, currentState, pr.Head.SHA)
-	assert.Equal(t, "synchronize", action)
-
-	// Check branch filter
-	prConfig := trigger.ContentSelector.Git.PullRequest
-	matched := prConfig == nil || matchers.PRMatchesBaseBranch(pr.Base.Ref, prConfig.Branches, prConfig.BranchesIgnore)
-	assert.True(t, matched)
-
-	// Check type filter (no filter = match all)
-	typeMatched := prConfig == nil || matchers.PRMatchesTypes(action, prConfig.Types)
-	assert.True(t, typeMatched)
-
-	// Build expected metadata
-	meta := map[string]string{
-		GitMetaKeyCommit:    pr.Head.SHA,
-		GitMetaKeyRef:       "refs/pull/" + strconv.Itoa(pr.Number) + "/head",
-		GitMetaKeyBranch:    pr.Head.Ref,
-		GitMetaKeyPRNumber:  strconv.Itoa(pr.Number),
-		GitMetaKeyPRAction:  action,
-		GitMetaKeyPRBaseRef: pr.Base.Ref,
-		GitMetaKeyPRHeadRef: pr.Head.Ref,
-		GitMetaKeyPRHeadSHA: pr.Head.SHA,
-		GitMetaKeyPRURL:     pr.HTMLURL,
-		GitMetaKeyPRTitle:   pr.Title,
-		GitMetaKeyPRAuthor:  pr.User.Login,
-	}
-	assert.Equal(t, "deadbeef", meta[GitMetaKeyCommit])
-	assert.Equal(t, "10", meta[GitMetaKeyPRNumber])
-	assert.Equal(t, "synchronize", meta[GitMetaKeyPRAction])
-	assert.Equal(t, "main", meta[GitMetaKeyPRBaseRef])
-	assert.Equal(t, "feature/x", meta[GitMetaKeyPRHeadRef])
-	assert.Equal(t, "developer", meta[GitMetaKeyPRAuthor])
 }
 
 // TestPRInitKeyIncludedInSnapshot verifies that the PR initialization sentinel

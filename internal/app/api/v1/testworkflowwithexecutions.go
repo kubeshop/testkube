@@ -78,17 +78,7 @@ func (s *TestkubeAPI) ListTestWorkflowWithExecutionsHandler() fiber.Handler {
 			}
 		}
 
-		sort.Slice(results, func(i, j int) bool {
-			iTime := results[i].Workflow.Created
-			if results[i].LatestExecution != nil {
-				iTime = results[i].LatestExecution.ScheduledAt
-			}
-			jTime := results[j].Workflow.Created
-			if results[j].LatestExecution != nil {
-				jTime = results[j].LatestExecution.ScheduledAt
-			}
-			return iTime.After(jTime)
-		})
+		sortByLatestActivity(results)
 
 		status := c.Query("status")
 		if status != "" {
@@ -142,4 +132,20 @@ func (s *TestkubeAPI) ListTestWorkflowWithExecutionsHandler() fiber.Handler {
 
 		return c.JSON(results)
 	}
+}
+
+// sortByLatestActivity puts the workflow with the most recent activity first. The activity is the
+// scheduled time of the latest execution, or the creation time of a workflow without an execution.
+func sortByLatestActivity(results []testkube.TestWorkflowWithExecutionSummary) {
+	sort.Slice(results, func(i, j int) bool {
+		iTime := results[i].Workflow.Created
+		if results[i].LatestExecution != nil {
+			iTime = results[i].LatestExecution.ScheduledAt
+		}
+		jTime := results[j].Workflow.Created
+		if results[j].LatestExecution != nil {
+			jTime = results[j].LatestExecution.ScheduledAt
+		}
+		return iTime.After(jTime)
+	})
 }

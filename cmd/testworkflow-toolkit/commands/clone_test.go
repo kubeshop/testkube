@@ -400,33 +400,6 @@ func TestCopyRepositoryContents(t *testing.T) {
 	// to continue copying even if some files fail. This is by design.
 }
 
-func TestCloneOptions(t *testing.T) {
-	opts := &CloneOptions{
-		RawPaths:   []string{"src", "docs"},
-		Username:   "testuser",
-		Token:      "testtoken",
-		SSHKey:     "test-ssh-key",
-		AuthType:   "basic",
-		Revision:   "main",
-		Cone:       true,
-		Verbosity:  "quiet",
-		RetryCount: 10,
-		RetryDelay: 500 * time.Millisecond,
-	}
-
-	// Verify all fields are accessible
-	assert.Equal(t, []string{"src", "docs"}, opts.RawPaths)
-	assert.Equal(t, "testuser", opts.Username)
-	assert.Equal(t, "testtoken", opts.Token)
-	assert.Equal(t, "test-ssh-key", opts.SSHKey)
-	assert.Equal(t, "basic", opts.AuthType)
-	assert.Equal(t, "main", opts.Revision)
-	assert.True(t, opts.Cone)
-	assert.Equal(t, "quiet", opts.Verbosity)
-	assert.Equal(t, 10, opts.RetryCount)
-	assert.Equal(t, 500*time.Millisecond, opts.RetryDelay)
-}
-
 func TestCloneOptionsGitLogArgs(t *testing.T) {
 	assert.Equal(t, []string{"--quiet"}, (&CloneOptions{Verbosity: "quiet"}).gitLogArgs())
 	assert.Nil(t, (&CloneOptions{Verbosity: "normal"}).gitLogArgs())

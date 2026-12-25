@@ -17,7 +17,6 @@ type stubPrompter struct {
 	asked        []marketplace.Parameter
 	err          map[string]error
 	confirmAns   bool
-	confirmErr   error
 	confirmCalls int
 	confirmMsg   string
 }
@@ -35,9 +34,6 @@ func (s *stubPrompter) Prompt(p marketplace.Parameter) (string, error) {
 func (s *stubPrompter) Confirm(message string, _ bool) (bool, error) {
 	s.confirmCalls++
 	s.confirmMsg = message
-	if s.confirmErr != nil {
-		return false, s.confirmErr
-	}
 	return s.confirmAns, nil
 }
 

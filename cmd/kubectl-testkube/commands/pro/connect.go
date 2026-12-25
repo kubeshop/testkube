@@ -397,18 +397,30 @@ func findRunnerRelease() (releaseName, namespace string) {
 		ui.Warn(fmt.Sprintf("findRunnerRelease: helm list failed: %s", execErr))
 		return "", ""
 	}
-	var releases []helmRelease
-	if jsonErr := json.Unmarshal(out, &releases); jsonErr != nil {
-		ui.Warn(fmt.Sprintf("findRunnerRelease: failed to parse helm list output: %s", jsonErr))
+	releaseName, namespace, err = parseRunnerRelease(out)
+	if err != nil {
+		ui.Warn(fmt.Sprintf("findRunnerRelease: failed to parse helm list output: %s", err))
 		return "", ""
+	}
+	if releaseName == "" {
+		ui.Info("findRunnerRelease: no testkube-runner release found")
+	}
+	return releaseName, namespace
+}
+
+// parseRunnerRelease returns the first testkube-runner release in the output of `helm list --output json`.
+// Returns empty strings if the output has no runner release.
+func parseRunnerRelease(helmList []byte) (releaseName, namespace string, err error) {
+	var releases []helmRelease
+	if err := json.Unmarshal(helmList, &releases); err != nil {
+		return "", "", err
 	}
 	for _, r := range releases {
 		if strings.HasPrefix(r.Chart, "testkube-runner-") {
-			return r.Name, r.Namespace
+			return r.Name, r.Namespace, nil
 		}
 	}
-	ui.Info("findRunnerRelease: no testkube-runner release found")
-	return "", ""
+	return "", "", nil
 }
 
 var contextDescription = map[string]string{

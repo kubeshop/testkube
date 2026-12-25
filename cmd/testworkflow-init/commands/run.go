@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"regexp"
@@ -60,38 +61,10 @@ func Run(ctx context.Context, run lite.ActionExecute, container lite.LiteActionC
 	}
 
 	// Resolve the command to run
-	expandedCommand := make([]string, 0, len(command))
-	for i := range command {
-		// Check if this argument is a pure template expression that may resolve to an array
-		if innerExpr, isPure := expressions.ExtractPureTemplateExpression(command[i]); isPure && !expressions.IsWildcardAccessorOnly(innerExpr) {
-			expr, err := expressions.CompileAndResolve(innerExpr, machine, expressions.FinalizerFail)
-			if err != nil {
-				output.ExitErrorf(constants.CodeInternal, "failed to compute argument '%d': %s", i, err.Error())
-			}
-			if expr.Static() != nil {
-				// Array result: expand into individual arguments
-				if items, sliceErr := expr.Static().SliceValue(); sliceErr == nil {
-					for _, item := range items {
-						sv := expressions.NewValue(item)
-						s, _ := sv.StringValue()
-						expandedCommand = append(expandedCommand, s)
-					}
-					continue
-				}
-				// Non-array result: reuse the already-resolved value
-				s, _ := expr.Static().StringValue()
-				expandedCommand = append(expandedCommand, s)
-				continue
-			}
-		}
-		value, err := expressions.CompileAndResolveTemplate(command[i], machine, expressions.FinalizerFail)
-		if err != nil {
-			output.ExitErrorf(constants.CodeInternal, "failed to compute argument '%d': %s", i, err.Error())
-		}
-		s, _ := value.Static().StringValue()
-		expandedCommand = append(expandedCommand, s)
+	command, err := expandCommand(command, machine)
+	if err != nil {
+		output.ExitErrorf(constants.CodeInternal, "%s", err.Error())
 	}
-	command = expandedCommand
 
 	// Ensure the command is not empty after expansion
 	if len(command) == 0 {
@@ -155,6 +128,43 @@ func Run(ctx context.Context, run lite.ActionExecute, container lite.LiteActionC
 	// Notify about the status
 	step.SetStatus(status).SetExitCode(result.ExitCode)
 	orchestration.FinishExecution(step, constants.ExecutionResult{ExitCode: result.ExitCode, Details: details, Reason: reason, Iteration: int(step.Iteration)})
+}
+
+// expandCommand resolves the expressions in the command. An argument that is only an expression
+// with a list result becomes one argument for each item of the list.
+func expandCommand(command []string, machine expressions.Machine) ([]string, error) {
+	expandedCommand := make([]string, 0, len(command))
+	for i := range command {
+		// Check if this argument is a pure template expression that may resolve to an array
+		if innerExpr, isPure := expressions.ExtractPureTemplateExpression(command[i]); isPure && !expressions.IsWildcardAccessorOnly(innerExpr) {
+			expr, err := expressions.CompileAndResolve(innerExpr, machine, expressions.FinalizerFail)
+			if err != nil {
+				return nil, fmt.Errorf("failed to compute argument '%d': %w", i, err)
+			}
+			if expr.Static() != nil {
+				// Array result: expand into individual arguments
+				if items, sliceErr := expr.Static().SliceValue(); sliceErr == nil {
+					for _, item := range items {
+						sv := expressions.NewValue(item)
+						s, _ := sv.StringValue()
+						expandedCommand = append(expandedCommand, s)
+					}
+					continue
+				}
+				// Non-array result: reuse the already-resolved value
+				s, _ := expr.Static().StringValue()
+				expandedCommand = append(expandedCommand, s)
+				continue
+			}
+		}
+		value, err := expressions.CompileAndResolveTemplate(command[i], machine, expressions.FinalizerFail)
+		if err != nil {
+			return nil, fmt.Errorf("failed to compute argument '%d': %w", i, err)
+		}
+		s, _ := value.Static().StringValue()
+		expandedCommand = append(expandedCommand, s)
+	}
+	return expandedCommand, nil
 }
 
 // removeStepError removes the step message file. It returns false when the file is still there.

@@ -2,18 +2,27 @@ package minio
 
 import (
 	"context"
+	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/minio/minio-go/v7/pkg/lifecycle"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
+
+	"github.com/kubeshop/testkube/pkg/archive"
+	"github.com/kubeshop/testkube/pkg/storage"
 )
 
 func TestGetBucketName(t *testing.T) {
@@ -385,6 +394,189 @@ func TestProbeConditionalWrite(t *testing.T) {
 			} else {
 				assert.NoError(t, err)
 			}
+		})
+	}
+}
+
+// objectStoreTransport answers the requests of the S3 API from memory.
+type objectStoreTransport struct {
+	objects map[string]string
+	missing string
+	// release blocks each object request until the test closes the channel. Nil blocks no request.
+	release chan struct{}
+
+	mu       sync.Mutex
+	inFlight int
+	peak     int
+}
+
+func (s *objectStoreTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	key := strings.TrimPrefix(strings.TrimPrefix(req.URL.Path, "/bucket"), "/")
+	if key == "" {
+		return s.respond(req, http.StatusOK, s.list()), nil
+	}
+
+	s.mu.Lock()
+	s.inFlight++
+	s.peak = max(s.peak, s.inFlight)
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		s.inFlight--
+		s.mu.Unlock()
+	}()
+
+	if s.release != nil {
+		select {
+		case <-s.release:
+		case <-req.Context().Done():
+			return nil, req.Context().Err()
+		}
+	}
+	if key == s.missing {
+		return s.respond(req, http.StatusNotFound, ""), nil
+	}
+	return s.respond(req, http.StatusOK, s.objects[key]), nil
+}
+
+func (s *objectStoreTransport) list() string {
+	var contents strings.Builder
+	for _, key := range slices.Sorted(maps.Keys(s.objects)) {
+		fmt.Fprintf(&contents, "<Contents><Key>%s</Key><Size>%d</Size><LastModified>2026-01-01T00:00:00.000Z</LastModified></Contents>", key, len(s.objects[key]))
+	}
+	return "<ListBucketResult><Name>bucket</Name><IsTruncated>false</IsTruncated>" + contents.String() + "</ListBucketResult>"
+}
+
+func (s *objectStoreTransport) respond(req *http.Request, status int, content string) *http.Response {
+	body := content
+	if req.Method == http.MethodHead {
+		body = ""
+	}
+	return &http.Response{
+		StatusCode: status,
+		Header: http.Header{
+			"Content-Length": {strconv.Itoa(len(content))},
+			"Last-Modified":  {"Thu, 01 Jan 2026 00:00:00 GMT"},
+			"Etag":           {`"etag"`},
+		},
+		Body:          io.NopCloser(strings.NewReader(body)),
+		ContentLength: int64(len(content)),
+		Request:       req,
+	}
+}
+
+func (s *objectStoreTransport) counts() (inFlight, peak int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.inFlight, s.peak
+}
+
+func newObjectStoreClient(transport http.RoundTripper) *Client {
+	return NewClient("localhost:9000", "minio99", "minio123", "us-east-1", "", "bucket", withTransport(transport))
+}
+
+func testObjects(count int) map[string]string {
+	objects := make(map[string]string, count)
+	for i := range count {
+		objects[fmt.Sprintf("file-%03d.txt", i)] = fmt.Sprintf("content of file %d", i)
+	}
+	return objects
+}
+
+func TestClient_DownloadArchiveFromBucket(t *testing.T) {
+	objects := testObjects(3 * storage.MaxConcurrentDownloads)
+
+	tests := []struct {
+		name    string
+		masks   []string
+		missing string
+		want    map[string]string
+		wantErr string
+	}{
+		{
+			name: "each file has its own content",
+			want: objects,
+		},
+		{
+			name:  "a mask selects the files",
+			masks: []string{"file-001,file-002"},
+			want:  map[string]string{"file-001.txt": objects["file-001.txt"], "file-002.txt": objects["file-002.txt"]},
+		},
+		{
+			name:    "the error of one file stops the archive",
+			missing: "file-005.txt",
+			wantErr: "The specified key does not exist",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			client := newObjectStoreClient(&objectStoreTransport{objects: objects, missing: tt.missing})
+
+			reader, err := client.DownloadArchiveFromBucket(t.Context(), "bucket", "", tt.masks)
+			if tt.wantErr != "" {
+				require.ErrorContains(t, err, tt.wantErr)
+				return
+			}
+			require.NoError(t, err)
+
+			files, err := archive.NewTarballService().Extract(reader)
+			require.NoError(t, err)
+			got := make(map[string]string, len(files))
+			for _, file := range files {
+				got[file.Name] = file.Data.String()
+			}
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
+func TestClient_DownloadArchiveFromBucket_Concurrency(t *testing.T) {
+	tests := []struct {
+		name string
+		// finish ends the requests that the transport blocks.
+		finish  func(release chan struct{}, cancel context.CancelFunc)
+		wantErr error
+	}{
+		{
+			name:   "all files download within the limit",
+			finish: func(release chan struct{}, _ context.CancelFunc) { close(release) },
+		},
+		{
+			name:    "a canceled context stops the download",
+			finish:  func(_ chan struct{}, cancel context.CancelFunc) { cancel() },
+			wantErr: context.Canceled,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				transport := &objectStoreTransport{
+					objects: testObjects(3 * storage.MaxConcurrentDownloads),
+					release: make(chan struct{}),
+				}
+				client := newObjectStoreClient(transport)
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+
+				done := make(chan error, 1)
+				go func() {
+					_, err := client.DownloadArchiveFromBucket(ctx, "bucket", "", nil)
+					done <- err
+				}()
+
+				// Each goroutine is blocked now, so no more requests can start.
+				synctest.Wait()
+				inFlight, _ := transport.counts()
+				assert.Equal(t, storage.MaxConcurrentDownloads, inFlight)
+
+				tt.finish(transport.release, cancel)
+				assert.ErrorIs(t, <-done, tt.wantErr)
+
+				_, peak := transport.counts()
+				assert.Equal(t, storage.MaxConcurrentDownloads, peak)
+			})
 		})
 	}
 }
