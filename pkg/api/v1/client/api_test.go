@@ -34,6 +34,8 @@ func TestNewDirectAPIClientStreamsNotificationsWithSSEClient(t *testing.T) {
 		flusher.Flush()
 	}))
 	defer server.Close()
+	// Close blocks until the handler returns, and the handler can wait for a reader that failed.
+	defer server.CloseClientConnections()
 
 	// The regular client has a timeout that cuts a long stream, so it must not get the request
 	httpClient := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
