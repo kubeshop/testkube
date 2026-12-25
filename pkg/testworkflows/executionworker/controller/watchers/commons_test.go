@@ -2,13 +2,14 @@ package watchers
 
 import (
 	"context"
-	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/watch"
 
@@ -29,29 +30,112 @@ func jobWithCondition(conditionType batchv1.JobConditionType, reason string) *ba
 	}
 }
 
-// limitedClient fails the test when a watcher watches too many times, and then blocks each new watch.
+// listResponse is the answer of the API server to one list: an error, or a list with one object.
+type listResponse struct {
+	version       string
+	objectVersion string
+	err           error
+}
+
+// rejectingClient answers each list with the next response, and repeats the last one. It ends every watch at once:
+// it closes the watch, or it first sends an error for a version that is too old.
+type rejectingClient[T any] struct {
+	t             *testing.T
+	newList       func(version, objectVersion string) *T
+	responses     []listResponse
+	expired       bool
+	listVersions  []string
+	watchVersions []string
+}
+
+func (c *rejectingClient[T]) List(_ context.Context, opts metav1.ListOptions) (*T, error) {
+	response := c.responses[min(len(c.listVersions), len(c.responses)-1)]
+	c.listVersions = append(c.listVersions, opts.ResourceVersion)
+	if response.err != nil {
+		return nil, response.err
+	}
+	return c.newList(response.version, response.objectVersion), nil
+}
+
+// Watch fails the test when a watcher watches too many times, and then blocks each new watch.
 // The clock of a synctest bubble moves only when all goroutines block, so a retry loop without a delay would never end.
-type limitedClient[T any] struct {
-	kubernetesClient[T, any]
-	t       *testing.T
-	watches atomic.Int32
-}
-
-func limitWatches[T any](t *testing.T, client kubernetesClient[T, any]) kubernetesClient[T, any] {
-	return &limitedClient[T]{kubernetesClient: client, t: t}
-}
-
-func (c *limitedClient[T]) Watch(ctx context.Context, opts metav1.ListOptions) (watch.Interface, error) {
+func (c *rejectingClient[T]) Watch(ctx context.Context, opts metav1.ListOptions) (watch.Interface, error) {
 	const limit = 100
-	n := c.watches.Add(1)
-	if n < limit {
-		return c.kubernetesClient.Watch(ctx, opts)
-	}
-	if n == limit {
+	c.watchVersions = append(c.watchVersions, opts.ResourceVersion)
+	if len(c.watchVersions) >= limit {
 		c.t.Errorf("the watcher watched %d times, so it retries without a delay", limit)
+		<-ctx.Done()
+		return nil, ctx.Err()
 	}
-	<-ctx.Done()
-	return nil, ctx.Err()
+	if !c.expired {
+		return watch.NewEmptyWatch(), nil
+	}
+	watcher := watch.NewFakeWithChanSize(1, false)
+	watcher.Error(&apierrors.NewResourceExpired("too old resource version").ErrStatus)
+	return watcher, nil
+}
+
+// testWatcherRetry checks the retry contract that the job watcher and the pod watcher share.
+func testWatcherRetry[T any](
+	t *testing.T,
+	newList func(version, objectVersion string) *T,
+	start func(ctx context.Context, client kubernetesClient[T, any], opts metav1.ListOptions) interface{ Err() error },
+) {
+	const rejected = "500"
+	tests := []struct {
+		name      string
+		responses []listResponse
+		// expired sends an error for a version that is too old into each watch, instead of a close.
+		expired           bool
+		wantWatchVersions []string
+	}{
+		{
+			name:              "a watch that closes is retried from a new list after a delay",
+			responses:         []listResponse{{version: "1000", objectVersion: "1000"}},
+			wantWatchVersions: []string{"1000", "1000", "1000"},
+		},
+		{
+			name:              "a version that is too old is retried from a new list after a delay",
+			responses:         []listResponse{{version: "1000", objectVersion: "1000"}},
+			expired:           true,
+			wantWatchVersions: []string{"1000", "1000", "1000"},
+		},
+		{
+			name: "an object that did not change is watched from the version of the list",
+			responses: []listResponse{
+				{version: "9001", objectVersion: rejected},
+				{version: "9002", objectVersion: rejected},
+				{version: "9003", objectVersion: rejected},
+			},
+			expired:           true,
+			wantWatchVersions: []string{"9001", "9002", "9003"},
+		},
+		{
+			name: "a temporary list failure does not end the watcher",
+			responses: []listResponse{
+				{version: "1000", objectVersion: "1000"},
+				{err: apierrors.NewServiceUnavailable("the server is currently unable to handle the request")},
+				{version: "1000", objectVersion: "1000"},
+			},
+			wantWatchVersions: []string{"1000", "1000", "1000"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				client := &rejectingClient[T]{t: t, newList: newList, responses: tt.responses, expired: tt.expired}
+				watcher := start(t.Context(), client, metav1.ListOptions{ResourceVersion: rejected})
+
+				// The delay doubles from one second, so the retries come after one second and after three seconds.
+				time.Sleep(4 * time.Second)
+				synctest.Wait()
+
+				assert.NoError(t, watcher.Err(), "the watcher ended instead of a retry")
+				assert.Equal(t, []string{"", "", ""}, client.listVersions, "each list asks for the latest version")
+				assert.Equal(t, tt.wantWatchVersions, client.watchVersions)
+			})
+		})
+	}
 }
 
 func TestGetJobError(t *testing.T) {
