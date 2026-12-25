@@ -15,6 +15,10 @@ metadata:
   annotations:
     testkube.io/description: "Checks a revision of the cloud dashboard end to end with Playwright against .dev, with a scenario coverage report."
 spec:
+  use:
+  - name: test-report
+    config:
+      reports: /data/repo/js/packages/e2e-tests/test-results/junit.xml
   config:
     revision:
       type: string
@@ -48,6 +52,9 @@ spec:
       value: test-user-10
     - name: TESTKUBE_NAMESPACE
       value: testkube-agent-e2e
+    # Without this, the JUnit report does not show that a test passed on a retry.
+    - name: PLAYWRIGHT_JUNIT_INCLUDE_RETRIES
+      value: "true"
     resources:
       requests:
         cpu: 3
