@@ -90,20 +90,17 @@ spec:
             --reporter=junit \
             --outputFile.junit=/data/artifacts/junit.xml \
             2>&1 | tee /data/logs/vitest.log
+          # The parent prints each log that it gets, so only a failed shard keeps its log.
+          rm /data/logs/vitest.log
         artifacts:
           workingDir: /data/artifacts
           paths:
           - '**/*'
-  - name: Print the failed tests
+  - name: Print the logs of the failed shards
     condition: failed
     # The execution log does not contain the output of the shards. A reader of that log
     # needs the names and the errors of the failed tests.
-    shell: |
-      awk '
-        FNR == 1 { show = 0 }
-        / (Failed Tests|Failed Suites|Unhandled Errors) / { show = 1 }
-        show
-      ' /data/logs/*/vitest.log
+    shell: cat /data/logs/*/vitest.log
 ---
 kind: TestWorkflow
 apiVersion: testworkflows.testkube.io/v1
