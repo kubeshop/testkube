@@ -159,13 +159,20 @@ spec:
     optional: true
     shell: npm run resources:cleanup
   - name: Store UI
-    # Main tests the deployed dashboard. This build only fills the cache for the pull requests,
-    # so it runs last and its failure does not change the result.
+    # Main tests the deployed dashboard. This build only fills the cache for the pull requests.
     condition: 'passed && config.revision == "main"'
-    optional: true
-    timeout: 4m
     workingDir: /data/repo/js/packages/web
-    shell: *build-ui
+    run:
+      env:
+      - name: BUILD_UI
+        value: *build-ui
+      # A failed step with a cache fails the run, also when the step is optional, and the job
+      # deadline aborts the run. So this command always passes, and it stops the build 60 seconds
+      # before the deadline. Without dist, the cache stores nothing.
+      # Keep 1380 equal to activeDeadlineSeconds.
+      shell: |
+        left=$(( $(date -d {{ execution.scheduledAt }} +%s) + 1380 - 60 - $(date +%s) ))
+        [ "$left" -gt 0 ] && timeout -s KILL "$left" bash -ec "$BUILD_UI" || rm -rf dist
     cache: *ui-cache
 ---
 kind: TestWorkflow
