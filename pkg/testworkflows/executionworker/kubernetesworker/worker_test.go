@@ -5,11 +5,14 @@ import (
 	"errors"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	pkgerrors "github.com/pkg/errors"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	batchv1 "k8s.io/api/batch/v1"
+	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -17,8 +20,10 @@ import (
 
 	testworkflowsv1 "github.com/kubeshop/testkube/api/testworkflows/v1"
 	"github.com/kubeshop/testkube/pkg/testworkflows/executionworker/controller"
+	"github.com/kubeshop/testkube/pkg/testworkflows/executionworker/executionworkertypes"
 	"github.com/kubeshop/testkube/pkg/testworkflows/executionworker/registry"
 	"github.com/kubeshop/testkube/pkg/testworkflows/testworkflowconfig"
+	"github.com/kubeshop/testkube/pkg/testworkflows/testworkflowprocessor/constants"
 )
 
 func TestWorker_AbortInBackground(t *testing.T) {
@@ -74,6 +79,35 @@ func TestWorker_AbortInBackground(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestWorker_StatusNotifications_ReleasesControllerWhenReaderStops(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		client := fake.NewSimpleClientset(&batchv1.Job{
+			ObjectMeta: metav1.ObjectMeta{Name: "exec-1", Namespace: "ns", ResourceVersion: "1"},
+			Spec: batchv1.JobSpec{Template: corev1.PodTemplateSpec{ObjectMeta: metav1.ObjectMeta{
+				Annotations: map[string]string{constants.SignatureAnnotationName: "[]"},
+			}}},
+		}, &corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{Name: "exec-1-pod", Namespace: "ns", ResourceVersion: "2", Labels: map[string]string{constants.ResourceIdLabelName: "exec-1"}},
+			Spec:       corev1.PodSpec{NodeName: "node-1"},
+			Status:     corev1.PodStatus{Phase: corev1.PodPending},
+		})
+		w := NewWorker(client, nil, Config{Cluster: ClusterConfig{DefaultNamespace: "ns", Namespaces: map[string]NamespaceConfig{"ns": {}}}})
+		ctx, cancel := context.WithCancel(t.Context())
+		t.Cleanup(cancel)
+
+		notifications := w.StatusNotifications(ctx, "exec-1", executionworkertypes.StatusNotificationsOptions{Hints: executionworkertypes.Hints{Namespace: "ns"}})
+		require.NoError(t, notifications.Err())
+		synctest.Wait()
+		cancel()
+		time.Sleep(2 * registry.DeregisterDelay)
+		synctest.Wait()
+
+		ctrl, _ := w.registry.Get("exec-1")
+		assert.Nil(t, ctrl)
+		assert.ErrorIs(t, notifications.Err(), context.Canceled)
+	})
 }
 
 // TestWorker_BuildInternalConfig_TLSRetry guards that the kubelet TLS log retry of the runner reaches

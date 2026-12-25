@@ -441,13 +441,16 @@ func (w *worker) StatusNotifications(ctx context.Context, id string, opts execut
 				prevStatus = status
 				prevStepStatus = stepStatus
 				prevStep = current
-				watcher.Send(executionworkertypes.StatusNotification{
+				if !watcher.SendWithContext(watchCtx, executionworkertypes.StatusNotification{
 					Ref:      current,
 					NodeName: nodeName,
 					PodIp:    podIp,
 					Ready:    ready,
 					Result:   n.Value.Result,
-				})
+				}) {
+					watcher.Close(watchCtx.Err())
+					return
+				}
 			} else if nodeName != prevNodeName || podIp != prevIp || ready != prevReady {
 				prevNodeName = nodeName
 				prevIp = podIp
@@ -455,12 +458,15 @@ func (w *worker) StatusNotifications(ctx context.Context, id string, opts execut
 				prevStatus = status
 				prevStepStatus = stepStatus
 				prevStep = current
-				watcher.Send(executionworkertypes.StatusNotification{
+				if !watcher.SendWithContext(watchCtx, executionworkertypes.StatusNotification{
 					Ref:      current,
 					NodeName: nodeName,
 					PodIp:    podIp,
 					Ready:    ready,
-				})
+				}) {
+					watcher.Close(watchCtx.Err())
+					return
+				}
 			}
 		}
 		watcher.Close(nil)
