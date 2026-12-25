@@ -6,6 +6,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -70,19 +71,6 @@ func newController(d *fakeDiscoverer, p *fakePusher, interval time.Duration) *Cl
 		Interval:   interval,
 		Log:        zap.NewNop().Sugar(),
 	}
-}
-
-// waitForCallCount polls until the pusher has recorded at least `want` calls
-// or the deadline elapses.
-func waitForCallCount(p *fakePusher, want int, timeout time.Duration) bool {
-	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
-		if p.callCount() >= want {
-			return true
-		}
-		time.Sleep(2 * time.Millisecond)
-	}
-	return p.callCount() >= want
 }
 
 func TestPushOnceFiltersWatchableOnly(t *testing.T) {
@@ -152,163 +140,160 @@ func TestPushOnceWithEmptyResourceList(t *testing.T) {
 }
 
 func TestRunPushesOnStartupThenOnTick(t *testing.T) {
-	d := &fakeDiscoverer{listFn: func(int32) ([]testkube.ClusterResource, error) {
-		return []testkube.ClusterResource{{Kind: "Pod", CanWatch: true}}, nil
-	}}
-	p := &fakePusher{}
-	c := newController(d, p, 30*time.Millisecond)
+	synctest.Test(t, func(t *testing.T) {
+		d := &fakeDiscoverer{listFn: func(int32) ([]testkube.ClusterResource, error) {
+			return []testkube.ClusterResource{{Kind: "Pod", CanWatch: true}}, nil
+		}}
+		p := &fakePusher{}
+		c := newController(d, p, time.Hour)
 
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	go func() {
-		_ = c.Run(ctx)
-		close(done)
-	}()
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan struct{})
+		go func() {
+			_ = c.Run(ctx)
+			close(done)
+		}()
 
-	// Wait until the startup push lands AND at least one tick fires.
-	if !waitForCallCount(p, 2, time.Second) {
+		synctest.Wait()
+		assert.Equal(t, 1, p.callCount(), "startup push")
+
+		time.Sleep(time.Hour)
+		synctest.Wait()
+		assert.Equal(t, 2, p.callCount(), "startup push and one tick")
+
 		cancel()
 		<-done
-		t.Fatalf("expected at least 2 pushes within deadline, got %d", p.callCount())
-	}
-
-	cancel()
-	<-done
+	})
 }
 
 func TestRunReturnsCleanlyOnContextCancel(t *testing.T) {
-	d := &fakeDiscoverer{listFn: func(int32) ([]testkube.ClusterResource, error) {
-		return nil, nil
-	}}
-	p := &fakePusher{}
-	// Long interval so we exercise the cancellation path, not the tick path.
-	c := newController(d, p, 24*time.Hour)
+	synctest.Test(t, func(t *testing.T) {
+		d := &fakeDiscoverer{listFn: func(int32) ([]testkube.ClusterResource, error) {
+			return nil, nil
+		}}
+		p := &fakePusher{}
+		// The long interval keeps the tick path out of this test.
+		c := newController(d, p, 24*time.Hour)
 
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	go func() { done <- c.Run(ctx) }()
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan error, 1)
+		go func() { done <- c.Run(ctx) }()
 
-	// Let the startup push happen, then cancel.
-	time.Sleep(20 * time.Millisecond)
-	cancel()
+		synctest.Wait()
+		cancel()
 
-	select {
-	case err := <-done:
-		assert.NoError(t, err)
-	case <-time.After(time.Second):
-		t.Fatalf("Run did not return within 1s of context cancel")
-	}
-	// startup push happened; no second tick because of long interval.
-	assert.Equal(t, 1, p.callCount())
+		assert.NoError(t, <-done)
+		assert.Equal(t, 1, p.callCount(), "only the startup push")
+	})
 }
 
 func TestRunPushesOnNotifierAfterDebounce(t *testing.T) {
-	d := &fakeDiscoverer{listFn: func(int32) ([]testkube.ClusterResource, error) {
-		return []testkube.ClusterResource{{Kind: "Pod", CanWatch: true}}, nil
-	}}
-	p := &fakePusher{}
-	notifier := make(chan struct{}, 4)
-	c := newController(d, p, time.Hour) // long tick - the test exercises the notifier path only.
-	c.Notifier = notifier
-	c.Debounce = 30 * time.Millisecond
+	synctest.Test(t, func(t *testing.T) {
+		d := &fakeDiscoverer{listFn: func(int32) ([]testkube.ClusterResource, error) {
+			return []testkube.ClusterResource{{Kind: "Pod", CanWatch: true}}, nil
+		}}
+		p := &fakePusher{}
+		notifier := make(chan struct{}, 4)
+		c := newController(d, p, time.Hour)
+		c.Notifier = notifier
+		c.Debounce = 30 * time.Millisecond
 
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	go func() { _ = c.Run(ctx); close(done) }()
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan struct{})
+		go func() { _ = c.Run(ctx); close(done) }()
 
-	// Wait for the startup push so the count is at a known baseline.
-	require.True(t, waitForCallCount(p, 1, time.Second), "startup push did not land")
+		synctest.Wait()
+		require.Equal(t, 1, p.callCount(), "startup push did not land")
 
-	// Single notifier event → one push after debounce window.
-	notifier <- struct{}{}
-	if !waitForCallCount(p, 2, time.Second) {
+		notifier <- struct{}{}
+		time.Sleep(c.Debounce - time.Nanosecond)
+		synctest.Wait()
+		assert.Equal(t, 1, p.callCount(), "no push before the debounce window ends")
+		time.Sleep(time.Nanosecond)
+		synctest.Wait()
+
 		cancel()
 		<-done
-		t.Fatalf("expected notifier-triggered push within 1s, got %d total pushes", p.callCount())
-	}
-
-	cancel()
-	<-done
-	assert.Equal(t, 2, p.callCount(), "expected exactly startup + 1 notifier push")
+		assert.Equal(t, 2, p.callCount(), "expected exactly startup + 1 notifier push")
+	})
 }
 
 func TestRunCoalescesNotifierBurst(t *testing.T) {
-	d := &fakeDiscoverer{listFn: func(int32) ([]testkube.ClusterResource, error) {
-		return []testkube.ClusterResource{{Kind: "Pod", CanWatch: true}}, nil
-	}}
-	p := &fakePusher{}
-	notifier := make(chan struct{}, 16)
-	c := newController(d, p, time.Hour)
-	c.Notifier = notifier
-	c.Debounce = 50 * time.Millisecond
+	synctest.Test(t, func(t *testing.T) {
+		d := &fakeDiscoverer{listFn: func(int32) ([]testkube.ClusterResource, error) {
+			return []testkube.ClusterResource{{Kind: "Pod", CanWatch: true}}, nil
+		}}
+		p := &fakePusher{}
+		notifier := make(chan struct{}, 16)
+		c := newController(d, p, time.Hour)
+		c.Notifier = notifier
+		c.Debounce = 50 * time.Millisecond
 
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	go func() { _ = c.Run(ctx); close(done) }()
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan struct{})
+		go func() { _ = c.Run(ctx); close(done) }()
 
-	// Wait for startup.
-	require.True(t, waitForCallCount(p, 1, time.Second), "startup push did not land")
+		synctest.Wait()
+		require.Equal(t, 1, p.callCount(), "startup push did not land")
 
-	// Fire a burst of 10 events without sleeping between them. Each event
-	// resets the debounce timer, so they must collapse into a single push.
-	// Sleeping inside the loop races the 50ms timer on a contended runner:
-	// 10×5ms plus scheduling can exceed debounce and produce a mid-burst push.
-	for i := 0; i < 10; i++ {
-		notifier <- struct{}{}
-	}
+		// Each event resets the debounce timer, so the burst must become one push.
+		for i := 0; i < 10; i++ {
+			notifier <- struct{}{}
+		}
 
-	if !waitForCallCount(p, 2, time.Second) {
+		// The wait ends before the first tick, so a third push can only come from the burst.
+		time.Sleep(time.Hour - time.Nanosecond)
+		synctest.Wait()
+
 		cancel()
 		<-done
-		t.Fatalf("expected coalesced notifier push within 1s, got %d total pushes", p.callCount())
-	}
-
-	// Quiet period: another debounce window plus margin, to catch a stray third push.
-	time.Sleep(150 * time.Millisecond)
-
-	cancel()
-	<-done
-	assert.Equal(t, 2, p.callCount(), "burst of 10 events must coalesce into 1 push (plus startup)")
+		assert.Equal(t, 2, p.callCount(), "burst of 10 events must coalesce into 1 push (plus startup)")
+	})
 }
 
 func TestRunNotifierWithoutChannelDoesNothingExtra(t *testing.T) {
-	// Sanity: when Notifier is nil, the existing tick + startup behavior is
-	// preserved unchanged.
-	d := &fakeDiscoverer{listFn: func(int32) ([]testkube.ClusterResource, error) {
-		return nil, nil
-	}}
-	p := &fakePusher{}
-	c := newController(d, p, time.Hour) // no notifier set
+	synctest.Test(t, func(t *testing.T) {
+		d := &fakeDiscoverer{listFn: func(int32) ([]testkube.ClusterResource, error) {
+			return nil, nil
+		}}
+		p := &fakePusher{}
+		c := newController(d, p, time.Hour)
 
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	go func() { _ = c.Run(ctx); close(done) }()
-	time.Sleep(20 * time.Millisecond)
-	cancel()
-	<-done
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan struct{})
+		go func() { _ = c.Run(ctx); close(done) }()
+		time.Sleep(time.Hour - time.Nanosecond)
+		synctest.Wait()
+		cancel()
+		<-done
 
-	assert.Equal(t, 1, p.callCount(), "without notifier, only startup push fires within 20ms")
+		assert.Equal(t, 1, p.callCount(), "without notifier, only startup push fires before the first tick")
+	})
 }
 
 func TestDefaultIntervalUsedWhenZero(t *testing.T) {
-	// We can't observe a 1h tick, but we can verify the controller runs at all
-	// with a zero interval - the interval == 0 branch must initialize without
-	// panic and the startup push must still fire.
-	d := &fakeDiscoverer{listFn: func(int32) ([]testkube.ClusterResource, error) {
-		return nil, nil
-	}}
-	p := &fakePusher{}
-	c := newController(d, p, 0)
+	synctest.Test(t, func(t *testing.T) {
+		d := &fakeDiscoverer{listFn: func(int32) ([]testkube.ClusterResource, error) {
+			return nil, nil
+		}}
+		p := &fakePusher{}
+		c := newController(d, p, 0)
 
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	go func() {
-		_ = c.Run(ctx)
-		close(done)
-	}()
-	time.Sleep(20 * time.Millisecond)
-	cancel()
-	<-done
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan struct{})
+		go func() {
+			_ = c.Run(ctx)
+			close(done)
+		}()
+		time.Sleep(time.Hour - time.Nanosecond)
+		synctest.Wait()
+		assert.Equal(t, 1, p.callCount(), "only the startup push fires before the default interval ends")
 
-	assert.Equal(t, 1, p.callCount(), "startup push must fire even with interval=0")
+		time.Sleep(time.Nanosecond)
+		synctest.Wait()
+		assert.Equal(t, 2, p.callCount(), "the default interval is one hour")
+
+		cancel()
+		<-done
+	})
 }

@@ -3,6 +3,7 @@ package orchestration
 import (
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -177,11 +178,15 @@ func TestWatchTimeout_StopCannotDeadlock(t *testing.T) {
 // already knows, so none of them reach the interleaving this one aims at: a watcher
 // goroutine between its context check and its call to the handler. The handler holds
 // the wait group open long enough that a stop which joins it at the wrong moment hangs
-// here rather than passes. One attempt rarely lands on the window, so this samples it.
+// here rather than passes. In a synctest bubble the deadline timer and the stop wake at
+// the same instant and then run in parallel, so many of the attempts land on the window.
 func TestWatchTimeout_StopLandsOnTheDeadline(t *testing.T) {
-	for i := 0; i < 50; i++ {
-		stop := WatchTimeout(func() { time.Sleep(time.Millisecond) },
-			&fixedTimeoutable{deadline: time.Now().Add(time.Millisecond)})
-		within(t, 2*time.Second, "stop", stop)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		for range 50 {
+			stop := WatchTimeout(func() { time.Sleep(time.Millisecond) },
+				&fixedTimeoutable{deadline: time.Now().Add(time.Millisecond)})
+			time.Sleep(time.Millisecond)
+			stop()
+		}
+	})
 }

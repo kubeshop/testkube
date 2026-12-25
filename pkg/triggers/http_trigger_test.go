@@ -180,16 +180,26 @@ func TestHTTPContentWatcher_Fetch(t *testing.T) {
 // versionServer serves {"version": <current>} and lets the test change the version.
 type versionServer struct {
 	*httptest.Server
-	version atomic.Value
+	version  atomic.Value
+	requests atomic.Int32
 }
 
 func newVersionServer(version string) *versionServer {
 	s := &versionServer{}
 	s.version.Store(version)
 	s.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		s.requests.Add(1)
 		_, _ = w.Write([]byte(`{"version": "` + s.version.Load().(string) + `"}`))
 	}))
 	return s
+}
+
+// awaitPoll waits until the watcher read the current version and handled it. A trigger has one
+// poller, so the second request from now shows that a poll that started after the call is complete.
+func (s *versionServer) awaitPoll(t *testing.T) {
+	t.Helper()
+	want := s.requests.Load() + 2
+	require.Eventually(t, func() bool { return s.requests.Load() >= want }, 5*time.Second, time.Millisecond)
 }
 
 type firedEvents struct {
@@ -260,12 +270,12 @@ func TestHTTPContentWatcher_FiresWhenTheValueChanges(t *testing.T) {
 	runHTTPWatcher(t, httpContentTrigger(server.URL), fired)
 
 	// the first poll is only a baseline
-	time.Sleep(100 * time.Millisecond)
+	server.awaitPoll(t)
 	assert.Empty(t, fired.snapshot())
 
 	server.version.Store("1.1.0")
 	require.Eventually(t, func() bool { return len(fired.snapshot()) == 1 }, 5*time.Second, 10*time.Millisecond)
-	time.Sleep(100 * time.Millisecond)
+	server.awaitPoll(t)
 
 	events := fired.snapshot()
 	require.Len(t, events, 1, "an unchanged value fires nothing more")
@@ -284,10 +294,10 @@ func TestHTTPContentWatcher_FiresOnlyWhenTheMatchConditionsPass(t *testing.T) {
 		Operator: workflowtriggersv1.FieldOperatorEquals,
 		Value:    "2.0.0",
 	}), fired)
-	time.Sleep(100 * time.Millisecond)
+	server.awaitPoll(t)
 
 	server.version.Store("1.1.0")
-	time.Sleep(100 * time.Millisecond)
+	server.awaitPoll(t)
 	assert.Empty(t, fired.snapshot(), "1.1.0 does not pass the condition")
 
 	server.version.Store("2.0.0")
@@ -295,24 +305,28 @@ func TestHTTPContentWatcher_FiresOnlyWhenTheMatchConditionsPass(t *testing.T) {
 }
 
 func TestHTTPContentWatcher_StopsPollingARemovedTrigger(t *testing.T) {
-	var requests atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		requests.Add(1)
-		_, _ = w.Write([]byte(`{"version": "1"}`))
-	}))
-	defer server.Close()
-	trigger := httpContentTrigger(server.URL)
+	removed, added := newVersionServer("1"), newVersionServer("1")
+	defer removed.Close()
+	defer added.Close()
+	trigger := httpContentTrigger(removed.URL)
 	s := runHTTPWatcher(t, trigger, &firedEvents{})
-	require.Eventually(t, func() bool { return requests.Load() > 0 }, 5*time.Second, 10*time.Millisecond)
+	removed.awaitPoll(t)
 
+	// The watcher stops the old pollers before it starts the new ones, so the first poll of the
+	// added trigger shows that it handled the removal.
+	replacement := httpContentTrigger(added.URL)
+	replacement.Name = "added"
 	s.triggerStatusMu.Lock()
 	delete(s.triggerStatus, newStatusKey(triggerSourceV1, trigger.Namespace, trigger.Name))
+	s.triggerStatus[newStatusKey(triggerSourceV1, replacement.Namespace, replacement.Name)] = &triggerStatus{trigger: convertV1ToInternal(replacement)}
 	s.triggerStatusMu.Unlock()
-	time.Sleep(100 * time.Millisecond)
-	after := requests.Load()
-	time.Sleep(100 * time.Millisecond)
+	added.awaitPoll(t)
+	after := removed.requests.Load()
+	for range 5 {
+		added.awaitPoll(t)
+	}
 
-	assert.Equal(t, after, requests.Load())
+	assert.Equal(t, after, removed.requests.Load())
 }
 
 func TestHTTPContentTargets_SkipsOtherTriggers(t *testing.T) {
@@ -418,12 +432,12 @@ func TestHTTPContentWatcher_RetriesAfterASchedulingFailure(t *testing.T) {
 		<-done
 	})
 
-	time.Sleep(100 * time.Millisecond)
+	server.awaitPoll(t)
 	server.version.Store("1.1.0")
 
 	require.Eventually(t, func() bool { return attempts.Load() >= 2 }, 5*time.Second, 10*time.Millisecond,
 		"the change is retried after the scheduling failure")
-	time.Sleep(100 * time.Millisecond)
+	server.awaitPoll(t)
 	assert.EqualValues(t, 2, attempts.Load(), "a scheduled change is not fired again")
 }
 
@@ -471,12 +485,12 @@ func TestHTTPContentWatcher_DoesNotRetryAnInterruptedSchedule(t *testing.T) {
 		<-done
 	})
 
-	time.Sleep(100 * time.Millisecond)
+	server.awaitPoll(t)
 	server.version.Store("1.1.0")
 
 	require.Eventually(t, func() bool { return attempts.Load() >= 1 }, 5*time.Second, 10*time.Millisecond,
 		"the change is scheduled")
-	time.Sleep(200 * time.Millisecond)
+	server.awaitPoll(t)
 	assert.EqualValues(t, 1, attempts.Load(), "an interrupted schedule is not repeated, it could start the workflows twice")
 	assert.Contains(t, status.getTestWorkflowExecutionIDs(), "exec-1", "the executions that were received are tracked")
 }
