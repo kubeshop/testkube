@@ -26,6 +26,9 @@ spec:
     metadata:
       annotations:
         checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+        {{- with include "testkube-api.credentials.checksum" (dict "root" . "minio" false) }}
+        {{- . | nindent 8 }}
+        {{- end }}
         {{- if .Values.podAnnotations }}
         {{- toYaml .Values.podAnnotations | nindent 8 }}
         {{- end }}
@@ -270,6 +273,10 @@ spec:
             {{- end }}
             - name: ALLOW_LOW_SECURITY_FIELDS
               value: "{{ .Values.allowLowSecurityFields }}"
+            - name: ALLOW_STEP_SERVICE_ACCOUNT_TOKEN
+              value: "{{ .Values.allowStepServiceAccountToken | default false }}"
+            - name: LEGACY_JOB_SECRETS_ACCESS
+              value: "{{ .Values.legacyJobSecretsAccess | default false }}"
             {{- if .Values.emptyDirSizeLimit }}
             - name: TESTKUBE_EMPTYDIR_SIZE_LIMIT
               value: "{{ .Values.emptyDirSizeLimit }}"

@@ -58,11 +58,12 @@ roleRef:
 
 ---
 
-# Apply execution in default namespace role
+# Bind the agent to its full execution role. Named aexec-agent-rb-* because roleRef is immutable;
+# a leftover aexec-rb-* only binds the agent to the narrowed exec-role-*, which is harmless.
 apiVersion: {{ include "global.capabilities.rbac.apiVersion" . }}
 kind: RoleBinding
 metadata:
-  name: "aexec-rb-{{ .Release.Name }}"
+  name: "aexec-agent-rb-{{ .Release.Name }}"
   {{- if .Values.execution.default.namespace }}
   namespace: "{{ .Values.execution.default.namespace }}"
   {{- else }}
@@ -87,7 +88,7 @@ subjects:
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
-  name: "exec-role-{{ .Release.Name }}"
+  name: "exec-agent-role-{{ .Release.Name }}"
 
 # Apply execution in additional namespaces roles
 {{- if or .Values.pod.serviceAccount.autoCreate .Values.execution.default.serviceAccount.autoCreate }}
@@ -98,7 +99,7 @@ roleRef:
 apiVersion: {{ include "global.capabilities.rbac.apiVersion" . }}
 kind: RoleBinding
 metadata:
-  name: "aexec-rb-{{ .Release.Name }}"
+  name: "aexec-agent-rb-{{ .Release.Name }}"
   namespace: "{{ $ns }}"
   labels:
     {{- if .Values.global.labels }}
@@ -119,7 +120,7 @@ subjects:
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
-  name: "exec-role-{{ .Release.Name }}"
+  name: "exec-agent-role-{{ .Release.Name }}"
 {{- end }}
 {{- end }}
 {{- end }}

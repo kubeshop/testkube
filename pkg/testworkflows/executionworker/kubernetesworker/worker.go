@@ -70,6 +70,7 @@ func NewWorker(clientSet kubernetes.Interface, processor testworkflowprocessor.P
 		registry: registry.NewControllersRegistry(clientSet, namespaces, config.RunnerId, 50, controller.ControllerOptions{
 			WorkflowLogsInsecureSkipTLSVerifyBackend: config.WorkflowLogsInsecureSkipTLSVerifyBackend,
 			TLSRetry:                                 config.TLSRetry,
+			SkipSecretsCleanup:                       config.SkipSecretsCleanup,
 		}),
 		baseWorkerConfig: testworkflowconfig.WorkerConfig{
 			Namespace:                         config.Cluster.DefaultNamespace,
@@ -87,6 +88,7 @@ func NewWorker(clientSet kubernetes.Interface, processor testworkflowprocessor.P
 			FeatureFlags:                      config.FeatureFlags,
 			CommonEnvVariables:                config.CommonEnvVariables,
 			AllowLowSecurityFields:            config.AllowLowSecurityFields,
+			AllowStepServiceAccountToken:      config.AllowStepServiceAccountToken,
 			DisableResourceMetrics:            config.DisableResourceMetrics,
 			EmptyDirSizeLimit:                 config.EmptyDirSizeLimit,
 			DefaultImagePullPolicy:            config.DefaultImagePullPolicy,
@@ -716,12 +718,12 @@ func (w *worker) Destroy(ctx context.Context, id string, options executionworker
 		}
 	}
 	// TODO: Move implementation there
-	return controller.Cleanup(ctx, w.clientSet, options.Namespace, id)
+	return controller.Cleanup(ctx, w.clientSet, options.Namespace, id, controller.CleanupOptions{SkipSecrets: w.config.SkipSecretsCleanup})
 }
 
 func (w *worker) DestroyGroup(ctx context.Context, groupId string, options executionworkertypes.DestroyOptions) error {
 	if options.Namespace != "" {
-		return controller.CleanupGroup(ctx, w.clientSet, options.Namespace, groupId)
+		return controller.CleanupGroup(ctx, w.clientSet, options.Namespace, groupId, controller.CleanupOptions{SkipSecrets: w.config.SkipSecretsCleanup})
 	}
 
 	// Delete group resources in all known namespaces

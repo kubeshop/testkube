@@ -311,15 +311,20 @@ type Config struct {
 	TestkubeDockerImageVersion      string   `envconfig:"TESTKUBE_DOCKER_IMAGE_VERSION" default:""`
 	DisableDeprecatedTests          bool     `envconfig:"DISABLE_DEPRECATED_TESTS" default:"false"`
 	AllowLowSecurityFields          bool     `envconfig:"ALLOW_LOW_SECURITY_FIELDS" default:"false"`
-	EnableK8sControllers            bool     `envconfig:"ENABLE_K8S_CONTROLLERS" default:"false"`
-	DisableOfficialTemplates        bool     `envconfig:"DISABLE_OFFICIAL_TEMPLATES" default:"false"`
-	TerminationLogPath              string   `envconfig:"TERMINATION_LOG_PATH" default:"/dev/termination-log"`
-	TestkubeEmptyDirSizeLimit       string   `envconfig:"TESTKUBE_EMPTYDIR_SIZE_LIMIT" default:""`
-	TestkubeDefaultImagePullPolicy  string   `envconfig:"TESTKUBE_DEFAULT_IMAGE_PULL_POLICY" default:""`
-	TestkubeDefaultRunnerCPURequest string   `envconfig:"TESTKUBE_DEFAULT_RUNNER_CPU_REQUEST" default:""`
-	TestkubeDefaultRunnerMemRequest string   `envconfig:"TESTKUBE_DEFAULT_RUNNER_MEMORY_REQUEST" default:""`
-	TestkubeDefaultRunnerCPULimit   string   `envconfig:"TESTKUBE_DEFAULT_RUNNER_CPU_LIMIT" default:""`
-	TestkubeDefaultRunnerMemLimit   string   `envconfig:"TESTKUBE_DEFAULT_RUNNER_MEMORY_LIMIT" default:""`
+	// AllowStepServiceAccountToken mounts the service account token in every workflow pod, also when no step of the
+	// workflow needs the Kubernetes API.
+	AllowStepServiceAccountToken bool `envconfig:"ALLOW_STEP_SERVICE_ACCOUNT_TOKEN" default:"false"`
+	// LegacyJobSecretsAccess says whether the job service account may still read Secrets, for a warning in the log.
+	LegacyJobSecretsAccess          bool   `envconfig:"LEGACY_JOB_SECRETS_ACCESS" default:"false"`
+	EnableK8sControllers            bool   `envconfig:"ENABLE_K8S_CONTROLLERS" default:"false"`
+	DisableOfficialTemplates        bool   `envconfig:"DISABLE_OFFICIAL_TEMPLATES" default:"false"`
+	TerminationLogPath              string `envconfig:"TERMINATION_LOG_PATH" default:"/dev/termination-log"`
+	TestkubeEmptyDirSizeLimit       string `envconfig:"TESTKUBE_EMPTYDIR_SIZE_LIMIT" default:""`
+	TestkubeDefaultImagePullPolicy  string `envconfig:"TESTKUBE_DEFAULT_IMAGE_PULL_POLICY" default:""`
+	TestkubeDefaultRunnerCPURequest string `envconfig:"TESTKUBE_DEFAULT_RUNNER_CPU_REQUEST" default:""`
+	TestkubeDefaultRunnerMemRequest string `envconfig:"TESTKUBE_DEFAULT_RUNNER_MEMORY_REQUEST" default:""`
+	TestkubeDefaultRunnerCPULimit   string `envconfig:"TESTKUBE_DEFAULT_RUNNER_CPU_LIMIT" default:""`
+	TestkubeDefaultRunnerMemLimit   string `envconfig:"TESTKUBE_DEFAULT_RUNNER_MEMORY_LIMIT" default:""`
 
 	ExportArchiveMaxSize                     int           `envconfig:"EXPORT_ARCHIVE_MAX_SIZE" default:"104857600"`
 	FeatureCloudStorage                      bool          `envconfig:"FEATURE_CLOUD_STORAGE" default:"false"`

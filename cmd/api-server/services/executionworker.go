@@ -7,6 +7,7 @@ import (
 	"os"
 	"strings"
 
+	"go.uber.org/zap"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/client-go/kubernetes"
 
@@ -65,6 +66,7 @@ func CreateExecutionWorker(
 		CommonEnvVariables:                       commonEnvVariables,
 		LogAbortedDetails:                        logAbortedDetails,
 		AllowLowSecurityFields:                   cfg.AllowLowSecurityFields,
+		AllowStepServiceAccountToken:             cfg.AllowStepServiceAccountToken,
 		WorkflowLogsInsecureSkipTLSVerifyBackend: cfg.WorkflowLogsInsecureSkipTLSVerifyBackend,
 		TLSRetry: controller.TLSRetryConfig{
 			MaxAttempts:  cfg.WorkflowLogsTLSRetryMaxAttempts,
@@ -124,4 +126,13 @@ func clusterDomainFromResolvConf(r io.Reader, namespace string) string {
 		}
 	}
 	return defaultClusterDomain
+}
+
+// WarnAboutLegacyJobSecretsAccess logs that the job service account can still read Secrets, for installations that never
+// show the notes of the Helm chart.
+func WarnAboutLegacyJobSecretsAccess(cfg *config.Config, logger *zap.SugaredLogger) {
+	if cfg.LegacyJobSecretsAccess {
+		logger.Warn("legacyJobSecretsAccess is on, so the job service account can read Secrets: " +
+			"turn it off once the agent, toolkit and init images are as new as the chart")
+	}
 }

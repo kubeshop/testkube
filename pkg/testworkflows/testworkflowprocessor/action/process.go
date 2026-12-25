@@ -13,6 +13,11 @@ import (
 	stage2 "github.com/kubeshop/testkube/pkg/testworkflows/testworkflowprocessor/stage"
 )
 
+// needsKubernetes reports whether a stage calls the Kubernetes API.
+func needsKubernetes(stage stage2.ContainerStage) bool {
+	return stage.StartsWorkers() || stage.StopsServices()
+}
+
 func process(currentStatus string, parents []string, stage stage2.Stage, parentCondition string, inheritedPure *bool, machines ...expressions.Machine) (actions actiontypes.ActionList, err error) {
 	// Store the init status
 	actions = append(actions, actiontypes.Action{
@@ -86,10 +91,12 @@ func process(currentStatus string, parents []string, stage stage2.Stage, parentC
 		}
 		actions = append(actions, actiontypes.Action{
 			Execute: &lite.ActionExecute{
-				Ref:      exec.Ref(),
-				Negative: exec.Negative(),
-				Toolkit:  toolkit,
-				Pure:     pure,
+				Ref:             exec.Ref(),
+				Negative:        exec.Negative(),
+				Toolkit:         toolkit,
+				Pure:            pure,
+				StartsWorkers:   exec.StartsWorkers(),
+				NeedsKubernetes: needsKubernetes(exec),
 			},
 		})
 	}

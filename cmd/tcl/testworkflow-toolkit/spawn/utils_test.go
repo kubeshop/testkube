@@ -30,10 +30,16 @@ func TestBuildKubernetesWorkerConfig(t *testing.T) {
 			RunnerID:               "runner-id",
 			DisableResourceMetrics: true,
 			EmptyDirSizeLimit:      "256Mi",
+
+			AllowStepServiceAccountToken: true,
 		},
 	}
 
 	workerCfg := buildKubernetesWorkerConfig(cfg, true)
+
+	// The pods of parallel workers and services follow the same token rule, and the toolkit has no rights on Secrets.
+	assert.True(t, workerCfg.AllowStepServiceAccountToken)
+	assert.True(t, workerCfg.SkipSecretsCleanup)
 
 	assert.Equal(t, "cluster-id", workerCfg.Cluster.Id)
 	assert.Equal(t, "namespace", workerCfg.Cluster.DefaultNamespace)

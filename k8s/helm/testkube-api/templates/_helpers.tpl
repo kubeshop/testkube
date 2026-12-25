@@ -102,8 +102,7 @@ Define API environment in agent mode
 */}}
 {{- define "testkube-api.env-agent-mode" -}}
 {{- if .Values.cloud.key -}}
-- name: TESTKUBE_PRO_API_KEY
-  value:  "{{ .Values.cloud.key }}"
+{{ include "testkube-api.credentials.env" (dict "root" . "name" "TESTKUBE_PRO_API_KEY" "value" .Values.cloud.key) }}
 - name: TESTKUBE_PRO_AGENT_ID
   value: "{{ .Values.cloud.agentId }}"
 {{- else if .Values.cloud.existingSecret.key -}}
@@ -171,10 +170,11 @@ Define API environment in agent mode
 {{- end}}
 - name: "NATS_EMBEDDED"
   value: "{{ .Values.nats.embedded }}"
+{{- if .Values.nats.uri }}
+{{- include "testkube-api.credentials.env" (dict "root" . "name" "NATS_URI" "value" .Values.nats.uri) | nindent 0 }}
+{{- else }}
 - name: NATS_URI
-  {{- if .Values.nats.uri }}
-  value: {{ .Values.nats.uri }}
-  {{- else if .Values.nats.secretName }}
+  {{- if .Values.nats.secretName }}
   valueFrom:
     secretKeyRef:
       name: {{ .Values.nats.secretName }}
@@ -182,6 +182,7 @@ Define API environment in agent mode
   {{- else }}
   value: "nats://{{ .Release.Name }}-nats"
   {{- end }}
+{{- end }}
 - name: "NATS_SECURE"
   value: "{{ .Values.nats.tls.enabled }}"
 {{- if .Values.nats.tls.certSecret.enabled }}
@@ -216,22 +217,23 @@ DSN comes from extraEnvVars.
 */}}
 {{- define "testkube-api.env-standalone-mode" -}}
 {{- if .Values.postgresql.enabled }}
+{{- if .Values.postgresql.secretName }}
 - name: API_POSTGRES_DSN
-  {{- if .Values.postgresql.secretName }}
   valueFrom:
     secretKeyRef:
       name: {{ .Values.postgresql.secretName }}
       key: {{ required "postgresql.secretKey is required when postgresql.secretName is set" .Values.postgresql.secretKey }}
-  {{- else }}
-  value: "{{ .Values.postgresql.dsn }}"
-  {{- end }}
+{{- else }}
+{{- include "testkube-api.credentials.env" (dict "root" . "name" "API_POSTGRES_DSN" "value" .Values.postgresql.dsn) | nindent 0 }}
+{{- end }}
 {{- end }}
 - name: "NATS_EMBEDDED"
   value: "{{ .Values.nats.embedded }}"
+{{- if .Values.nats.uri }}
+{{- include "testkube-api.credentials.env" (dict "root" . "name" "NATS_URI" "value" .Values.nats.uri) | nindent 0 }}
+{{- else }}
 - name: NATS_URI
-  {{- if .Values.nats.uri }}
-  value: {{ .Values.nats.uri }}
-  {{- else if .Values.nats.secretName }}
+  {{- if .Values.nats.secretName }}
   valueFrom:
     secretKeyRef:
       name: {{ .Values.nats.secretName }}
@@ -239,6 +241,7 @@ DSN comes from extraEnvVars.
   {{- else }}
   value: "nats://{{ .Release.Name }}-nats"
   {{- end }}
+{{- end }}
 - name: "NATS_SECURE"
   value: "{{ .Values.nats.tls.enabled }}"
 {{- if .Values.nats.tls.certSecret.enabled }}
@@ -265,28 +268,27 @@ DSN comes from extraEnvVars.
   value:  "{{ .Values.storage.expiration }}"
 - name: "STORAGE_CACHE_EXPIRATION"
   value:  "{{ .Values.storage.cacheExpiration }}"
-- name: "STORAGE_ACCESSKEYID"
-  {{- if .Values.storage.secretNameAccessKeyId }}
+{{- if .Values.storage.secretNameAccessKeyId }}
+- name: STORAGE_ACCESSKEYID
   valueFrom:
     secretKeyRef:
       name: {{ .Values.storage.secretNameAccessKeyId }}
       key: {{ .Values.storage.secretKeyAccessKeyId }}
-  {{- else }}
-  value: "{{ .Values.storage.accessKeyId }}"
+{{- else }}
+{{- include "testkube-api.credentials.env" (dict "root" . "name" "STORAGE_ACCESSKEYID" "value" .Values.storage.accessKeyId) | nindent 0 }}
 {{- end }}
-- name: "STORAGE_SECRETACCESSKEY"
-  {{- if .Values.storage.secretNameSecretAccessKey }}
+{{- if .Values.storage.secretNameSecretAccessKey }}
+- name: STORAGE_SECRETACCESSKEY
   valueFrom:
     secretKeyRef:
       name: {{ .Values.storage.secretNameSecretAccessKey }}
       key: {{ .Values.storage.secretKeySecretAccessKey }}
-  {{- else }}
-  value: "{{ .Values.storage.accessKey }}"
+{{- else }}
+{{- include "testkube-api.credentials.env" (dict "root" . "name" "STORAGE_SECRETACCESSKEY" "value" .Values.storage.accessKey) | nindent 0 }}
 {{- end }}
 - name: "STORAGE_REGION"
   value: "{{ .Values.storage.region }}"
-- name: "STORAGE_TOKEN"
-  value: "{{ .Values.storage.token }}"
+{{- include "testkube-api.credentials.env" (dict "root" . "name" "STORAGE_TOKEN" "value" .Values.storage.token) | nindent 0 }}
 - name: "STORAGE_SSL"
   value:  "{{ .Values.storage.SSL }}"
 - name: "STORAGE_SKIP_VERIFY"
@@ -432,6 +434,86 @@ Define containerSecurityContext for MinIo
 {{- toYaml .Values.minio.securityContext }}
 {{- end }}
 {{- end }}
+
+{{/*
+Name of the Secret that holds the credentials given as plain values
+*/}}
+{{- define "testkube-api.credentials.name" -}}
+{{- printf "%s-agent-credentials" (include "testkube-api.fullname" .) -}}
+{{- end -}}
+
+{{/*
+Whether the credential . goes into that Secret. An empty value has nothing to keep, and Kubernetes expands $(VAR)
+only in a plain value, so both stay in the environment.
+*/}}
+{{- define "testkube-api.credentials.keep" -}}
+{{- if and . (not (contains "$(" (toString .))) -}}true{{- end -}}
+{{- end -}}
+
+{{/*
+Kubernetes reduces $$ to $ in a plain value of the environment, but not in a Secret, so do it here
+*/}}
+{{- define "testkube-api.credentials.unescape" -}}
+{{- replace "$$" "$" (toString .) -}}
+{{- end -}}
+
+{{/*
+The credentials given as plain values, as JSON: environment variable name to value
+*/}}
+{{- define "testkube-api.credentials" -}}
+{{- $all := dict -}}
+{{- if .Values.cloud.key -}}
+{{- $_ := set $all "TESTKUBE_PRO_API_KEY" .Values.cloud.key -}}
+{{- else if not .Values.cloud.existingSecret.key -}}
+{{- if and .Values.postgresql.enabled (not .Values.postgresql.secretName) }}{{ $_ := set $all "API_POSTGRES_DSN" .Values.postgresql.dsn }}{{ end -}}
+{{- if not .Values.storage.secretNameAccessKeyId }}{{ $_ := set $all "STORAGE_ACCESSKEYID" .Values.storage.accessKeyId }}{{ end -}}
+{{- if not .Values.storage.secretNameSecretAccessKey }}{{ $_ := set $all "STORAGE_SECRETACCESSKEY" .Values.storage.accessKey }}{{ end -}}
+{{- $_ := set $all "STORAGE_TOKEN" .Values.storage.token -}}
+{{- end -}}
+{{- $_ := set $all "NATS_URI" .Values.nats.uri -}}
+{{- if .Values.minio.enabled -}}
+{{- if not .Values.minio.secretUserName }}{{ $_ := set $all "MINIO_ROOT_USER" .Values.minio.minioRootUser }}{{ end -}}
+{{- if not .Values.minio.secretPasswordName }}{{ $_ := set $all "MINIO_ROOT_PASSWORD" .Values.minio.minioRootPassword }}{{ end -}}
+{{- end -}}
+{{- $kept := dict -}}
+{{- range $name, $value := $all -}}
+{{- if include "testkube-api.credentials.keep" $value }}{{ $_ := set $kept $name (include "testkube-api.credentials.unescape" $value) }}{{ end -}}
+{{- end -}}
+{{- toJson $kept -}}
+{{- end -}}
+
+{{/*
+Environment variable with a credential given as a plain value (.root, .name, .value). .secret replaces the name of the
+Secret, for another chart that keeps such a credential.
+*/}}
+{{- define "testkube-api.credentials.env" -}}
+- name: {{ .name }}
+  {{- if include "testkube-api.credentials.keep" .value }}
+  valueFrom:
+    secretKeyRef:
+      name: {{ if .secret }}{{ .secret }}{{ else }}{{ include "testkube-api.credentials.name" .root }}{{ end }}
+      key: {{ .name }}
+  {{- else }}
+  value: {{ default "" .value | toString | quote }}
+  {{- end }}
+{{- end -}}
+
+{{/*
+Pod annotation that restarts the pod when a credential changes. It is a slow hash, since pods are easier to read
+than Secrets. It covers the values as Helm sees them: with a tool that fills in placeholders after rendering, a changed
+credential does not restart the pod. .minio picks the credentials of the MinIO pod, otherwise it takes those of the agent.
+*/}}
+{{- define "testkube-api.credentials.checksum" -}}
+{{- $names := list "MINIO_ROOT_USER" "MINIO_ROOT_PASSWORD" -}}
+{{- $used := dict -}}
+{{- $minio := .minio -}}
+{{- range $name, $value := include "testkube-api.credentials" .root | fromJson -}}
+{{- if eq (has $name $names) $minio }}{{ $_ := set $used $name $value }}{{ end -}}
+{{- end -}}
+{{- if $used -}}
+checksum/credentials: {{ derivePassword 1 "maximum" (toJson $used) .root.Release.Name .root.Release.Namespace | sha256sum }}
+{{- end -}}
+{{- end -}}
 
 {{/*
 "true" when the API Deployment of this release still runs on MongoDB, else empty:
