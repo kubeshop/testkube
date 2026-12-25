@@ -11,11 +11,24 @@
 //   - step.<id>.results, the results directory of an earlier step
 //   - step.<id>.outputs.<key>, a value that an earlier step published
 //   - step.<id>.status, the status of an earlier step
-//   - step.<id>.exitCode, the exit code of an earlier step
+//   - step.<id>.exitCode, the exit code of an earlier step: the exit code of its first part that
+//     failed, or 0
 //   - step.<id>.agent.responseFile, the path of the file with the answer of an earlier agent step,
 //     which has a value only when the turn gave an answer
 //
 // The <id> is the stable id of the step, and not the reference that Testkube generates for the execution.
+//
+// # Steps and parts
+//
+// An id names one entry of the state. A step can run in more than one stage: its delay, the clone of its content,
+// its operation and the upload of its artifacts are each a stage. These stages are the parts of the step. A part has
+// no id. It names the step that it belongs to, and it reads and writes the results directory, the outputs and the
+// exit code of that step. So step.results is the same directory in each part, a part adds its outputs to the outputs
+// of the step, and the status of the id is the status of the step and not of one part. A nested step is a step
+// itself, with its own id.
+//
+// The processor names the step of a part in the Declare action. A processor from before that field gives the id of
+// a step to its first stage too, and then two entries have that id, as before.
 //
 // A step output is text that the step writes, and it can come from outside the workflow, for example from a response
 // or from an AI Agent. So the state keeps step outputs apart from the outputs of instructions. The output accessor

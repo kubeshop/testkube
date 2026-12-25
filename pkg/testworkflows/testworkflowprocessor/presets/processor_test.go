@@ -1411,6 +1411,11 @@ func TestProcessConditionWithMultipleOperations(t *testing.T) {
 			End("")
 	})
 
+	// The two stages are parts of the step, so they name the step. The first one also gets the id
+	// of the step, for an init process from before the step field.
+	want[0][4].Declare.Id, want[0][4].Declare.Step = virtual.Id(), virtual.Id()
+	want[0][5].Declare.Step = virtual.Id()
+
 	assert.NoError(t, err)
 	assert.Equal(t, want, res.LiteActions())
 }
@@ -1898,22 +1903,22 @@ steps:
 func stageIdProblems(sigs []stage.Signature) []string {
 	used := map[string]bool{}
 	var problems []string
-	var walk func(sigs []stage.Signature, groupId string)
-	walk = func(sigs []stage.Signature, groupId string) {
-		for i, sig := range sigs {
+	var walk func(sigs []stage.Signature)
+	walk = func(sigs []stage.Signature) {
+		for _, sig := range sigs {
 			switch {
 			case sig.Id() == "":
 				problems = append(problems, fmt.Sprintf("%s has no id", sig.Ref()))
 			case len(sig.Id()) > 255:
 				problems = append(problems, fmt.Sprintf("%s has an id of %d characters", sig.Ref(), len(sig.Id())))
-			case used[sig.Id()] && (i != 0 || sig.Id() != groupId):
+			case used[sig.Id()]:
 				problems = append(problems, fmt.Sprintf("%s repeats the id %s", sig.Ref(), sig.Id()))
 			}
 			used[sig.Id()] = true
-			walk(sig.Children(), sig.Id())
+			walk(sig.Children())
 		}
 	}
-	walk(sigs, "")
+	walk(sigs)
 	return problems
 }
 

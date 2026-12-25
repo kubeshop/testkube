@@ -19,4 +19,20 @@
 // independent of the resources of each container and of the default runner resources, which keep
 // applying to the containers. The cluster needs the `PodLevelResources` feature gate. An API
 // server without the gate drops the field silently, and the pod runs without pod-level resources.
+//
+// # Step ids
+//
+// Each stage has one id, and no two stages have the same id. A step with a name or an `id` keeps
+// that id. A step that runs in more than one stage keeps it on its group, and each stage that an
+// operation of the step adds (the delay, the clone, the operation, the upload) is a part of the
+// step with an id of its own, `<step id>_<category>`. The init process gets the step of each part
+// in the Declare action, and keeps the results directory, the outputs and the exit code of the
+// part under the id of the step. A nested step is a step itself.
+//
+// `step.results` in a stage is a static path: the results directory of the step of that stage. So
+// it works in each part of a step and in a working directory, for example in
+// `artifacts.workingDir`, which makes the names of the artifacts relative to that directory.
+//
+// An init process from before the step field keys the outputs by the id of a stage. For it, the
+// Declare action of the first part of a step still has the id of the step.
 package testworkflowprocessor

@@ -28,7 +28,7 @@ import (
 )
 
 func handleDeclareAction(step *data.StepData, action *lite.ActionDeclare) {
-	step.SetId(action.Id).SetCondition(action.Condition).SetParents(action.Parents)
+	step.SetId(action.Id).SetStep(action.Step).SetCondition(action.Condition).SetParents(action.Parents)
 }
 
 func handlePauseAction(step *data.StepData, action *lite.ActionPause) {
@@ -204,9 +204,12 @@ func handleExecuteAction(action *lite.ActionExecute, ctx *ExecutionContext) Acti
 			break
 		}
 
-		// Clear stale outputs from previous attempts and prepare fresh directory
-		if step.Id != "" {
-			data.GetState().ClearStepOutputs(step.Id)
+		// Clear stale outputs from previous attempts and prepare fresh directory. A part adds its
+		// outputs to the outputs of its step, so it empties only the directory.
+		if step.StepID() != "" {
+			if step.Id != "" {
+				data.GetState().ClearStepOutputs(step.Id)
+			}
 			if err := data.PrepareOutputsDir(); err != nil {
 				return ActionResult{
 					ContinueExecution: false,
@@ -262,8 +265,8 @@ func handleExecuteAction(action *lite.ActionExecute, ctx *ExecutionContext) Acti
 	}
 
 	// Scan per-step outputs directory after execution
-	if step.Id != "" {
-		values, err := data.ScanStepOutputs(step.Id)
+	if step.StepID() != "" {
+		values, err := data.ScanStepOutputs(step.StepID())
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "warn: failed to scan step outputs: %s\n", err.Error())
 		}

@@ -141,16 +141,35 @@ func (s *state) getSubSteps(ref string, visited *map[*StepData]struct{}) {
 	}
 }
 
+// GetStepByID returns the step with the id. A part of a step has no id, so only the step answers.
 func (s *state) GetStepByID(id string) *StepData {
 	stateMu.RLock()
 	defer stateMu.RUnlock()
 
 	for _, step := range s.Steps {
-		if step.Id == id {
+		if id != "" && step.Id == id {
 			return step
 		}
 	}
 	return nil
+}
+
+// StepExitCode returns the exit code of a step: its own, or that of its first part that failed.
+// A step whose other parts passed has the exit code of its operation.
+func (s *state) StepExitCode(step *StepData) uint8 {
+	stateMu.RLock()
+	defer stateMu.RUnlock()
+
+	failed := step
+	for _, part := range s.Steps {
+		if part.Step != step.Id || part.ExitCode == 0 || part.StartedAt == nil {
+			continue
+		}
+		if failed == step || part.StartedAt.Before(*failed.StartedAt) {
+			failed = part
+		}
+	}
+	return failed.ExitCode
 }
 
 func (s *state) SetStepOutput(stepId, name, value string) {

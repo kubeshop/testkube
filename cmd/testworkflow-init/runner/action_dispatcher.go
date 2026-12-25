@@ -156,9 +156,9 @@ func (d *ActionDispatcher) handleStart(action *lite.LiteAction, ctx *ExecutionCo
 	// With FSGroup, all containers share the same GID but the group write bit
 	// is missing — so containers with different UIDs cannot create subdirectories.
 	// Add the group write bit while preserving existing bits (e.g. setgid from FSGroup).
-	if !step.IsFinished() && step.Id != "" {
+	if !step.IsFinished() && step.StepID() != "" {
 		base := data.GetStepResultsBase()
-		resultsDir := data.StepResultsDir(step.Id)
+		resultsDir := data.StepResultsDir(step.StepID())
 		_ = os.MkdirAll(base, 0777)
 		data.EnsureGroupWritable(base)
 		if err := os.MkdirAll(resultsDir, 0777); err != nil {
