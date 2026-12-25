@@ -3,7 +3,6 @@ package event
 import (
 	"context"
 	"os"
-	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -218,19 +217,6 @@ func TestEmitter_GroupedListenersReceiveQueuedAndStartedWorkflowEvents(t *testin
 	}))
 }
 
-// swapLoader lets a test replace the loaded listeners while the reconcile loop runs.
-type swapLoader struct {
-	current atomic.Pointer[dummy.DummyLoader]
-}
-
-func (l *swapLoader) Kind() string {
-	return "swap"
-}
-
-func (l *swapLoader) Load() (common.Listeners, error) {
-	return l.current.Load().Load()
-}
-
 func TestEmitter_Listen_reconciliation(t *testing.T) {
 	const reconcileInterval = 100 * time.Millisecond
 
@@ -302,8 +288,7 @@ func TestEmitter_Listen_reconciliation(t *testing.T) {
 			Return(true, nil).AnyTimes()
 		emitter := NewEmitter(eventBus, mockLeaseRepository, "agentevents", "", DefaultEventTTL, DefaultEventCacheCapacity, WithReconcileInterval(reconcileInterval))
 		defer emitter.eventCache.Stop()
-		loader := &swapLoader{}
-		loader.current.Store(&dummy.DummyLoader{IdPrefix: "dummy1", SelectorString: "v1"})
+		loader := &dummy.DummyLoader{IdPrefix: "dummy1", SelectorString: "v1"}
 		registeredListener := &dummy.DummyListener{Id: "registered", Types: []testkube.EventType{
 			testkube.BECOME_TESTWORKFLOW_UP_EventType,
 		}}
@@ -317,7 +302,7 @@ func TestEmitter_Listen_reconciliation(t *testing.T) {
 
 		// Override the listeners in the loader to return an empty set of
 		// listeners to test deletion
-		loader.current.Store(&dummy.DummyLoader{ListenersOverride: []common.Listener{}})
+		loader.SetListeners([]common.Listener{})
 
 		// Wait to next reconcillation loop
 		time.Sleep(reconcileInterval)
