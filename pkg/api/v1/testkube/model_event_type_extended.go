@@ -10,6 +10,10 @@ var AllEventTypes = []EventType{
 	CREATED_EventType,
 	DELETED_EventType,
 	UPDATED_EventType,
+	BECOME_QUALITYGATE_PASSED_EventType,
+	BECOME_QUALITYGATE_BLOCKED_EventType,
+	BECOME_QUALITYGATE_PENDING_EventType,
+	BECOME_QUALITYGATE_HELD_EventType,
 }
 
 func (t EventType) String() string {

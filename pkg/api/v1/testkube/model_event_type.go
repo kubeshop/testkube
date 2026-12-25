@@ -9,7 +9,7 @@
  */
 package testkube
 
-// EventType : The type of an event. The events end-testworkflow-test-failure, end-testworkflow-infrastructure-failure and end-testworkflow-configuration-error select executions by the cause of the failure.
+// EventType : The type of an event. The events end-testworkflow-test-failure, end-testworkflow-infrastructure-failure and end-testworkflow-configuration-error select executions by the cause of the failure. The become-qualitygate-* events report that a Quality Gate evaluation's verdict changed to that verdict.
 type EventType string
 
 // List of EventType
@@ -30,6 +30,10 @@ const (
 	BECOME_TESTWORKFLOW_ABORTED_EventType             EventType = "become-testworkflow-aborted"
 	BECOME_TESTWORKFLOW_CANCELED_EventType            EventType = "become-testworkflow-canceled"
 	BECOME_TESTWORKFLOW_NOT_PASSED_EventType          EventType = "become-testworkflow-not-passed"
+	BECOME_QUALITYGATE_PASSED_EventType               EventType = "become-qualitygate-passed"
+	BECOME_QUALITYGATE_BLOCKED_EventType              EventType = "become-qualitygate-blocked"
+	BECOME_QUALITYGATE_PENDING_EventType              EventType = "become-qualitygate-pending"
+	BECOME_QUALITYGATE_HELD_EventType                 EventType = "become-qualitygate-held"
 	CREATED_EventType                                 EventType = "created"
 	UPDATED_EventType                                 EventType = "updated"
 	DELETED_EventType                                 EventType = "deleted"
