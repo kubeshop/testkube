@@ -20,6 +20,7 @@ import (
 
 	testtriggersv1 "github.com/kubeshop/testkube/api/testtriggers/v1"
 	thttp "github.com/kubeshop/testkube/pkg/http"
+	"github.com/kubeshop/testkube/pkg/retry"
 )
 
 const (
@@ -389,7 +390,8 @@ outer:
 			if t.Conditions.Delay > 0 {
 				delay = time.Duration(t.Conditions.Delay) * time.Second
 			}
-			time.Sleep(delay)
+			// The next iteration reports the end of the context.
+			_ = retry.Sleep(timeoutCtx, delay)
 		}
 	}
 
@@ -525,7 +527,8 @@ outer:
 			if t.Probes.Delay > 0 {
 				delay = time.Duration(t.Probes.Delay) * time.Second
 			}
-			time.Sleep(delay)
+			// The next iteration reports the end of the context.
+			_ = retry.Sleep(timeoutCtx, delay)
 		}
 	}
 
