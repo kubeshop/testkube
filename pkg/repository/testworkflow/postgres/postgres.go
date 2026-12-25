@@ -852,13 +852,13 @@ func accumulateTotal(totals *testkube.ExecutionsTotals, status pgtype.Text, coun
 	}
 	switch testkube.TestWorkflowStatus(status.String) {
 	case testkube.QUEUED_TestWorkflowStatus, testkube.ASSIGNED_TestWorkflowStatus, testkube.STARTING_TestWorkflowStatus, testkube.SCHEDULING_TestWorkflowStatus:
-		totals.Queued = count
+		totals.Queued += count
 	case testkube.RUNNING_TestWorkflowStatus, testkube.PAUSING_TestWorkflowStatus, testkube.PAUSED_TestWorkflowStatus, testkube.RESUMING_TestWorkflowStatus, testkube.STOPPING_TestWorkflowStatus:
-		totals.Running = count
+		totals.Running += count
 	case testkube.PASSED_TestWorkflowStatus:
-		totals.Passed = count
+		totals.Passed += count
 	case testkube.FAILED_TestWorkflowStatus, testkube.ABORTED_TestWorkflowStatus, testkube.CANCELED_TestWorkflowStatus:
-		totals.Failed = count
+		totals.Failed += count
 	}
 }
 

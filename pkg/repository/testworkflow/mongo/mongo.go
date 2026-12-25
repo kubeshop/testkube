@@ -351,13 +351,13 @@ func (r *MongoRepository) GetExecutionsTotals(ctx context.Context, filter ...tes
 		sum += int32(o.Count)
 		switch testkube.TestWorkflowStatus(o.Status) {
 		case testkube.QUEUED_TestWorkflowStatus, testkube.ASSIGNED_TestWorkflowStatus, testkube.STARTING_TestWorkflowStatus, testkube.SCHEDULING_TestWorkflowStatus:
-			totals.Queued = int32(o.Count)
+			totals.Queued += int32(o.Count)
 		case testkube.RUNNING_TestWorkflowStatus, testkube.PAUSING_TestWorkflowStatus, testkube.PAUSED_TestWorkflowStatus, testkube.RESUMING_TestWorkflowStatus, testkube.STOPPING_TestWorkflowStatus:
-			totals.Running = int32(o.Count)
+			totals.Running += int32(o.Count)
 		case testkube.PASSED_TestWorkflowStatus:
-			totals.Passed = int32(o.Count)
+			totals.Passed += int32(o.Count)
 		case testkube.FAILED_TestWorkflowStatus, testkube.ABORTED_TestWorkflowStatus, testkube.CANCELED_TestWorkflowStatus:
-			totals.Failed = int32(o.Count)
+			totals.Failed += int32(o.Count)
 		}
 	}
 	totals.Results = sum

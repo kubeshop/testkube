@@ -902,6 +902,10 @@ func TestPostgresRepository_GetExecutionsTotals_NameOnlyFastPath(t *testing.T) {
 			{Status: pgtype.Text{String: string(testkube.FAILED_TestWorkflowStatus), Valid: true}, Count: 2},
 			{Status: pgtype.Text{String: string(testkube.RUNNING_TestWorkflowStatus), Valid: true}, Count: 1},
 			{Status: pgtype.Text{String: string(testkube.QUEUED_TestWorkflowStatus), Valid: true}, Count: 4},
+			{Status: pgtype.Text{String: string(testkube.ABORTED_TestWorkflowStatus), Valid: true}, Count: 3},
+			{Status: pgtype.Text{String: string(testkube.CANCELED_TestWorkflowStatus), Valid: true}, Count: 1},
+			{Status: pgtype.Text{String: string(testkube.PAUSED_TestWorkflowStatus), Valid: true}, Count: 2},
+			{Status: pgtype.Text{String: string(testkube.ASSIGNED_TestWorkflowStatus), Valid: true}, Count: 5},
 		}
 
 		mockQueries.On("GetTestWorkflowExecutionsTotalsByWorkflow", ctx, expectedParams).Return(rows, nil)
@@ -910,10 +914,10 @@ func TestPostgresRepository_GetExecutionsTotals_NameOnlyFastPath(t *testing.T) {
 
 		assert.NoError(t, err)
 		assert.Equal(t, int32(7), result.Passed)
-		assert.Equal(t, int32(2), result.Failed)
-		assert.Equal(t, int32(1), result.Running)
-		assert.Equal(t, int32(4), result.Queued)
-		assert.Equal(t, int32(14), result.Results)
+		assert.Equal(t, int32(6), result.Failed)
+		assert.Equal(t, int32(3), result.Running)
+		assert.Equal(t, int32(9), result.Queued)
+		assert.Equal(t, int32(25), result.Results)
 		mockQueries.AssertExpectations(t)
 		mockQueries.AssertNotCalled(t, "GetTestWorkflowExecutionsTotals")
 	})

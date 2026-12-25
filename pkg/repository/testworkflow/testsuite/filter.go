@@ -265,8 +265,12 @@ func testGetExecutionsTotals(t *testing.T, repo testworkflow.Repository) {
 		testkube.PASSED_TestWorkflowStatus,
 		testkube.PASSED_TestWorkflowStatus,
 		testkube.FAILED_TestWorkflowStatus,
+		testkube.ABORTED_TestWorkflowStatus,
+		testkube.CANCELED_TestWorkflowStatus,
 		testkube.QUEUED_TestWorkflowStatus,
+		testkube.ASSIGNED_TestWorkflowStatus,
 		testkube.RUNNING_TestWorkflowStatus,
+		testkube.PAUSED_TestWorkflowStatus,
 	} {
 		exec := fixtures.NewExecution(wfName, fixtures.WithStatus(status))
 		err := repo.Insert(ctx, exec)
@@ -276,9 +280,11 @@ func testGetExecutionsTotals(t *testing.T, repo testworkflow.Repository) {
 	totals, err := repo.GetExecutionsTotals(ctx, testworkflow.NewExecutionsFilter().WithName(wfName))
 	require.NoError(t, err)
 
-	assert.Equal(t, int32(5), totals.Results)
+	assert.Equal(t, int32(9), totals.Results)
 	assert.Equal(t, int32(2), totals.Passed)
-	assert.Equal(t, int32(1), totals.Failed)
+	assert.Equal(t, int32(3), totals.Failed)
+	assert.Equal(t, int32(2), totals.Queued)
+	assert.Equal(t, int32(2), totals.Running)
 }
 
 func testGetPreviousFinishedState(t *testing.T, repo testworkflow.Repository) {
