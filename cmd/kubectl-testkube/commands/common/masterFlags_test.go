@@ -11,444 +11,351 @@ import (
 	"github.com/kubeshop/testkube/cmd/kubectl-testkube/config"
 )
 
-var (
-	opts = HelmOptions{}
-	cfg  = &config.Data{}
-)
+func TestMasterCmds(t *testing.T) {
+	type options struct {
+		insecure, dryRun, noConfirm                  bool
+		agentToken                                   string
+		uiPrefix, apiPrefix, agentPrefix, rootDomain string
+		uiURI, apiURI, agentURI                      string
+	}
 
-func NewTestCmd() *cobra.Command {
-
-	cmd := &cobra.Command{
-		Use:    "test",
-		Hidden: true,
-		Run: func(cmd *cobra.Command, args []string) {
-			ProcessMasterFlags(cmd, &opts, cfg)
+	tests := []struct {
+		name string
+		args []string
+		want options
+	}{
+		{
+			name: "all flags with --master-insecure",
+			args: []string{
+				"--master-insecure", "true",
+				"--runner-prefix", "dummy-agent-prefix",
+				"--api-prefix", "dummy-api-prefix",
+				"--ui-prefix", "dummy-ui-prefix",
+				"--root-domain", "dummy-root-domain",
+				"--dry-run", "true",
+				"--no-confirm", "true",
+				"--runner-token", "dummy-token",
+				"--runner-uri", "dummy-uri",
+				"--ui-prefix", "dummy-ui-prefix",
+			},
+			want: options{
+				insecure: true, dryRun: true, noConfirm: true, agentToken: "dummy-token",
+				uiPrefix: "dummy-ui-prefix", apiPrefix: "dummy-api-prefix", agentPrefix: "dummy-agent-prefix", rootDomain: "dummy-root-domain",
+				uiURI: "http://dummy-ui-prefix.dummy-root-domain", apiURI: "http://dummy-api-prefix.dummy-root-domain", agentURI: "dummy-uri",
+			},
+		},
+		{
+			name: "all flags without --master-insecure",
+			args: []string{
+				"--runner-prefix", "dummy-agent-prefix",
+				"--api-prefix", "dummy-api-prefix",
+				"--ui-prefix", "dummy-ui-prefix",
+				"--root-domain", "dummy-root-domain",
+				"--dry-run", "true",
+				"--no-confirm", "true",
+				"--runner-token", "dummy-token",
+				"--runner-uri", "dummy-uri",
+				"--ui-prefix", "dummy-ui-prefix",
+			},
+			want: options{
+				dryRun: true, noConfirm: true, agentToken: "dummy-token",
+				uiPrefix: "dummy-ui-prefix", apiPrefix: "dummy-api-prefix", agentPrefix: "dummy-agent-prefix", rootDomain: "dummy-root-domain",
+				uiURI: "https://dummy-ui-prefix.dummy-root-domain", apiURI: "https://dummy-api-prefix.dummy-root-domain", agentURI: "dummy-uri",
+			},
+		},
+		{
+			name: "all deprecated cloud flags with --cloud-insecure",
+			args: []string{
+				"--cloud-insecure", "true",
+				"--cloud-agent-prefix", "dummy-agent-prefix",
+				"--cloud-api-prefix", "dummy-api-prefix",
+				"--cloud-ui-prefix", "dummy-ui-prefix",
+				"--cloud-root-domain", "dummy-root-domain",
+				"--dry-run", "true",
+				"--no-confirm", "true",
+				"--agent-token", "dummy-token",
+				"--agent-uri", "dummy-uri",
+				"--ui-prefix", "dummy-ui-prefix",
+			},
+			want: options{
+				insecure: true, dryRun: true, noConfirm: true, agentToken: "dummy-token",
+				uiPrefix: "dummy-ui-prefix", apiPrefix: "dummy-api-prefix", agentPrefix: "dummy-agent-prefix", rootDomain: "dummy-root-domain",
+				uiURI: "http://dummy-ui-prefix.dummy-root-domain", apiURI: "http://dummy-api-prefix.dummy-root-domain", agentURI: "dummy-uri",
+			},
+		},
+		{
+			name: "all deprecated cloud flags without --cloud-insecure",
+			args: []string{
+				"--cloud-agent-prefix", "dummy-agent-prefix",
+				"--cloud-api-prefix", "dummy-api-prefix",
+				"--cloud-ui-prefix", "dummy-ui-prefix",
+				"--cloud-root-domain", "dummy-root-domain",
+				"--dry-run", "true",
+				"--no-confirm", "true",
+				"--agent-token", "dummy-token",
+				"--agent-uri", "dummy-uri",
+				"--ui-prefix", "dummy-ui-prefix",
+			},
+			want: options{
+				dryRun: true, noConfirm: true, agentToken: "dummy-token",
+				uiPrefix: "dummy-ui-prefix", apiPrefix: "dummy-api-prefix", agentPrefix: "dummy-agent-prefix", rootDomain: "dummy-root-domain",
+				uiURI: "https://dummy-ui-prefix.dummy-root-domain", apiURI: "https://dummy-api-prefix.dummy-root-domain", agentURI: "dummy-uri",
+			},
+		},
+		{
+			name: "defaults without flags",
+			args: []string{},
+			want: options{
+				uiPrefix: "app", apiPrefix: "api", agentPrefix: "agent", rootDomain: "testkube.io",
+				uiURI: "https://app.testkube.io", apiURI: "https://api.testkube.io", agentURI: "agent.testkube.io:443",
+			},
+		},
+		{
+			name: "defaults with --master-insecure",
+			args: []string{"--master-insecure", "true"},
+			want: options{
+				insecure: true,
+				uiPrefix: "app", apiPrefix: "api", agentPrefix: "agent", rootDomain: "testkube.io",
+				uiURI: "http://app.testkube.io", apiURI: "http://api.testkube.io", agentURI: "agent.testkube.io:443",
+			},
+		},
+		{
+			name: "defaults with --cloud-insecure",
+			args: []string{"--cloud-insecure", "true"},
+			want: options{
+				insecure: true,
+				uiPrefix: "app", apiPrefix: "api", agentPrefix: "agent", rootDomain: "testkube.io",
+				uiURI: "http://app.testkube.io", apiURI: "http://api.testkube.io", agentURI: "agent.testkube.io:443",
+			},
+		},
+		{
+			name: "defaults with --skip-tls",
+			args: []string{"--skip-tls", "true"},
+			want: options{
+				insecure: true,
+				uiPrefix: "app", apiPrefix: "api", agentPrefix: "agent", rootDomain: "testkube.io",
+				uiURI: "http://app.testkube.io", apiURI: "http://api.testkube.io", agentURI: "agent.testkube.io:443",
+			},
+		},
+		{
+			name: "defaults with --insecure",
+			args: []string{"--insecure", "true"},
+			want: options{
+				insecure: true,
+				uiPrefix: "app", apiPrefix: "api", agentPrefix: "agent", rootDomain: "testkube.io",
+				uiURI: "http://app.testkube.io", apiURI: "http://api.testkube.io", agentURI: "agent.testkube.io:443",
+			},
+		},
+		{
+			name: "--root-domain composes secure URIs",
+			args: []string{"--root-domain", "dummy-root-domain"},
+			want: options{
+				uiPrefix: "app", apiPrefix: "api", agentPrefix: "agent", rootDomain: "dummy-root-domain",
+				uiURI: "https://app.dummy-root-domain", apiURI: "https://api.dummy-root-domain", agentURI: "agent.dummy-root-domain:443",
+			},
+		},
+		{
+			name: "--master-insecure and --root-domain compose insecure URIs",
+			args: []string{"--master-insecure", "true", "--root-domain", "dummy-root-domain"},
+			want: options{
+				insecure: true,
+				uiPrefix: "app", apiPrefix: "api", agentPrefix: "agent", rootDomain: "dummy-root-domain",
+				uiURI: "http://app.dummy-root-domain", apiURI: "http://api.dummy-root-domain", agentURI: "agent.dummy-root-domain:443",
+			},
+		},
+		{
+			name: "deprecated --cloud-root-domain composes secure URIs",
+			args: []string{"--cloud-root-domain", "dummy-root-domain"},
+			want: options{
+				uiPrefix: "app", apiPrefix: "api", agentPrefix: "agent", rootDomain: "dummy-root-domain",
+				uiURI: "https://app.dummy-root-domain", apiURI: "https://api.dummy-root-domain", agentURI: "agent.dummy-root-domain:443",
+			},
+		},
+		{
+			name: "deprecated --cloud-insecure and --cloud-root-domain compose insecure URIs",
+			args: []string{"--cloud-insecure", "true", "--cloud-root-domain", "dummy-root-domain"},
+			want: options{
+				insecure: true,
+				uiPrefix: "app", apiPrefix: "api", agentPrefix: "agent", rootDomain: "dummy-root-domain",
+				uiURI: "http://app.dummy-root-domain", apiURI: "http://api.dummy-root-domain", agentURI: "agent.dummy-root-domain:443",
+			},
+		},
+		{
+			name: "--runner-uri replaces only the runner URI",
+			args: []string{"--runner-uri", "dummy-agent-uri"},
+			want: options{
+				uiPrefix: "app", apiPrefix: "api", agentPrefix: "agent", rootDomain: "testkube.io",
+				uiURI: "https://app.testkube.io", apiURI: "https://api.testkube.io", agentURI: "dummy-agent-uri",
+			},
+		},
+		{
+			name: "--master-insecure with --runner-uri keeps the runner URI",
+			args: []string{"--master-insecure", "true", "--runner-uri", "dummy-agent-uri"},
+			want: options{
+				insecure: true,
+				uiPrefix: "app", apiPrefix: "api", agentPrefix: "agent", rootDomain: "testkube.io",
+				uiURI: "http://app.testkube.io", apiURI: "http://api.testkube.io", agentURI: "dummy-agent-uri",
+			},
+		},
+		{
+			name: "--root-domain applies",
+			args: []string{"--root-domain", "test-domain"},
+			want: options{
+				uiPrefix: "app", apiPrefix: "api", agentPrefix: "agent", rootDomain: "test-domain",
+				uiURI: "https://app.test-domain", apiURI: "https://api.test-domain", agentURI: "agent.test-domain:443",
+			},
+		},
+		{
+			name: "deprecated --cloud-root-domain applies",
+			args: []string{"--cloud-root-domain", "test-domain"},
+			want: options{
+				uiPrefix: "app", apiPrefix: "api", agentPrefix: "agent", rootDomain: "test-domain",
+				uiURI: "https://app.test-domain", apiURI: "https://api.test-domain", agentURI: "agent.test-domain:443",
+			},
+		},
+		{
+			name: "deprecated --pro-root-domain applies",
+			args: []string{"--pro-root-domain", "test-domain"},
+			want: options{
+				uiPrefix: "app", apiPrefix: "api", agentPrefix: "agent", rootDomain: "test-domain",
+				uiURI: "https://app.test-domain", apiURI: "https://api.test-domain", agentURI: "agent.test-domain:443",
+			},
+		},
+		{
+			name: "deprecated --pro-root-domain wins over --cloud-root-domain",
+			args: []string{"--pro-root-domain", "pro-test-domain", "--cloud-root-domain", "cloud-test-domain"},
+			want: options{
+				uiPrefix: "app", apiPrefix: "api", agentPrefix: "agent", rootDomain: "pro-test-domain",
+				uiURI: "https://app.pro-test-domain", apiURI: "https://api.pro-test-domain", agentURI: "agent.pro-test-domain:443",
+			},
+		},
+		{
+			name: "deprecated --agent-prefix --agent-token --agent-uri still apply",
+			args: []string{"--agent-prefix", "legacy-agent-prefix", "--agent-token", "legacy-token", "--agent-uri", "legacy-uri"},
+			want: options{
+				agentToken: "legacy-token",
+				uiPrefix:   "app", apiPrefix: "api", agentPrefix: "legacy-agent-prefix", rootDomain: "testkube.io",
+				uiURI: "https://app.testkube.io", apiURI: "https://api.testkube.io", agentURI: "legacy-uri",
+			},
+		},
+		{
+			name: "deprecated --agent-uri-override still applies",
+			args: []string{"--agent-uri-override", "https://legacy.example.com:443"},
+			want: options{
+				uiPrefix: "app", apiPrefix: "api", agentPrefix: "agent", rootDomain: "testkube.io",
+				uiURI: "https://app.testkube.io", apiURI: "https://api.testkube.io", agentURI: "https://legacy.example.com:443",
+			},
+		},
+		{
+			name: "--runner-uri-override applies",
+			args: []string{"--runner-uri-override", "https://runner.example.com:443"},
+			want: options{
+				uiPrefix: "app", apiPrefix: "api", agentPrefix: "agent", rootDomain: "testkube.io",
+				uiURI: "https://app.testkube.io", apiURI: "https://api.testkube.io", agentURI: "https://runner.example.com:443",
+			},
 		},
 	}
 
-	PopulateMasterFlags(cmd, &opts, false)
-	PopulateHelmFlags(cmd, &opts)
-	cmd.Flags().Bool("skip-tls", false, "")
-	cmd.Flags().Bool("insecure", false, "")
-	return cmd
-}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var opts HelmOptions
+			cmd := &cobra.Command{
+				Use: "test",
+				Run: func(cmd *cobra.Command, args []string) {
+					ProcessMasterFlags(cmd, &opts, &config.Data{})
+				},
+			}
+			PopulateMasterFlags(cmd, &opts, false)
+			PopulateHelmFlags(cmd, &opts)
+			cmd.Flags().Bool("skip-tls", false, "")
+			cmd.Flags().Bool("insecure", false, "")
+			cmd.SetOut(io.Discard)
+			cmd.SetErr(io.Discard)
+			cmd.SetArgs(tt.args)
 
-func TestMasterCmds(t *testing.T) {
-	t.Run("Test all master flags set and isnecure", func(t *testing.T) {
-		cmd := NewTestCmd()
-		cmd.SetArgs([]string{"--master-insecure", "true",
-			"--runner-prefix", "dummy-agent-prefix",
-			"--api-prefix", "dummy-api-prefix",
-			"--ui-prefix", "dummy-ui-prefix",
-			"--root-domain", "dummy-root-domain",
-			"--dry-run", "true",
-			"--no-confirm", "true",
-			"--runner-token", "dummy-token",
-			"--runner-uri", "dummy-uri",
-			"--ui-prefix", "dummy-ui-prefix",
+			require.NoError(t, cmd.Execute())
+			assert.Equal(t, tt.want, options{
+				insecure:    opts.Master.Insecure,
+				dryRun:      opts.DryRun,
+				noConfirm:   opts.NoConfirm,
+				agentToken:  opts.Master.AgentToken,
+				uiPrefix:    opts.Master.UiUrlPrefix,
+				apiPrefix:   opts.Master.ApiUrlPrefix,
+				agentPrefix: opts.Master.AgentUrlPrefix,
+				rootDomain:  opts.Master.RootDomain,
+				uiURI:       opts.Master.URIs.Ui,
+				apiURI:      opts.Master.URIs.Api,
+				agentURI:    opts.Master.URIs.Agent,
+			})
 		})
-		err := cmd.Execute()
-		assert.NoError(t, err)
-		assert.Equal(t, true, opts.Master.Insecure)
-		assert.Equal(t, true, opts.DryRun)
-		assert.Equal(t, true, opts.NoConfirm)
-		assert.Equal(t, "dummy-token", opts.Master.AgentToken)
-		assert.Equal(t, "dummy-uri", opts.Master.URIs.Agent)
-		assert.Equal(t, "dummy-ui-prefix", opts.Master.UiUrlPrefix)
-		assert.Equal(t, "dummy-api-prefix", opts.Master.ApiUrlPrefix)
-		assert.Equal(t, "dummy-agent-prefix", opts.Master.AgentUrlPrefix)
-		assert.Equal(t, "dummy-root-domain", opts.Master.RootDomain)
-		assert.Equal(t, "http://dummy-api-prefix.dummy-root-domain", opts.Master.URIs.Api)
-		assert.Equal(t, "http://dummy-ui-prefix.dummy-root-domain", opts.Master.URIs.Ui)
-	})
-	t.Run("Test all master flags set and secure", func(t *testing.T) {
-		cmd := NewTestCmd()
-		cmd.SetArgs([]string{"--runner-prefix", "dummy-agent-prefix",
-			"--api-prefix", "dummy-api-prefix",
-			"--ui-prefix", "dummy-ui-prefix",
-			"--root-domain", "dummy-root-domain",
-			"--dry-run", "true",
-			"--no-confirm", "true",
-			"--runner-token", "dummy-token",
-			"--runner-uri", "dummy-uri",
-			"--ui-prefix", "dummy-ui-prefix",
-		})
-		err := cmd.Execute()
-		assert.NoError(t, err)
-		assert.Equal(t, false, opts.Master.Insecure)
-		assert.Equal(t, true, opts.DryRun)
-		assert.Equal(t, true, opts.NoConfirm)
-		assert.Equal(t, "dummy-token", opts.Master.AgentToken)
-		assert.Equal(t, "dummy-uri", opts.Master.URIs.Agent)
-		assert.Equal(t, "dummy-ui-prefix", opts.Master.UiUrlPrefix)
-		assert.Equal(t, "dummy-api-prefix", opts.Master.ApiUrlPrefix)
-		assert.Equal(t, "dummy-agent-prefix", opts.Master.AgentUrlPrefix)
-		assert.Equal(t, "dummy-root-domain", opts.Master.RootDomain)
-		assert.Equal(t, "https://dummy-api-prefix.dummy-root-domain", opts.Master.URIs.Api)
-		assert.Equal(t, "https://dummy-ui-prefix.dummy-root-domain", opts.Master.URIs.Ui)
-	})
-
-	t.Run("Test all master flags set and isnecure former cloud flags", func(t *testing.T) {
-		cmd := NewTestCmd()
-		cmd.SetArgs([]string{"--cloud-insecure", "true",
-			"--cloud-agent-prefix", "dummy-agent-prefix",
-			"--cloud-api-prefix", "dummy-api-prefix",
-			"--cloud-ui-prefix", "dummy-ui-prefix",
-			"--cloud-root-domain", "dummy-root-domain",
-			"--dry-run", "true",
-			"--no-confirm", "true",
-			"--agent-token", "dummy-token",
-			"--agent-uri", "dummy-uri",
-			"--ui-prefix", "dummy-ui-prefix",
-		})
-		err := cmd.Execute()
-		assert.NoError(t, err)
-		assert.Equal(t, true, opts.Master.Insecure)
-		assert.Equal(t, true, opts.DryRun)
-		assert.Equal(t, true, opts.NoConfirm)
-		assert.Equal(t, "dummy-token", opts.Master.AgentToken)
-		assert.Equal(t, "dummy-uri", opts.Master.URIs.Agent)
-		assert.Equal(t, "dummy-ui-prefix", opts.Master.UiUrlPrefix)
-		assert.Equal(t, "dummy-api-prefix", opts.Master.ApiUrlPrefix)
-		assert.Equal(t, "dummy-agent-prefix", opts.Master.AgentUrlPrefix)
-		assert.Equal(t, "dummy-root-domain", opts.Master.RootDomain)
-		assert.Equal(t, "http://dummy-api-prefix.dummy-root-domain", opts.Master.URIs.Api)
-		assert.Equal(t, "http://dummy-ui-prefix.dummy-root-domain", opts.Master.URIs.Ui)
-	})
-	t.Run("Test all master flags set and secure former cloud flags", func(t *testing.T) {
-		cmd := NewTestCmd()
-		cmd.SetArgs([]string{"--cloud-agent-prefix", "dummy-agent-prefix",
-			"--cloud-api-prefix", "dummy-api-prefix",
-			"--cloud-ui-prefix", "dummy-ui-prefix",
-			"--cloud-root-domain", "dummy-root-domain",
-			"--dry-run", "true",
-			"--no-confirm", "true",
-			"--agent-token", "dummy-token",
-			"--agent-uri", "dummy-uri",
-			"--ui-prefix", "dummy-ui-prefix",
-		})
-		err := cmd.Execute()
-		assert.NoError(t, err)
-		assert.Equal(t, false, opts.Master.Insecure)
-		assert.Equal(t, true, opts.DryRun)
-		assert.Equal(t, true, opts.NoConfirm)
-		assert.Equal(t, "dummy-token", opts.Master.AgentToken)
-		assert.Equal(t, "dummy-uri", opts.Master.URIs.Agent)
-		assert.Equal(t, "dummy-ui-prefix", opts.Master.UiUrlPrefix)
-		assert.Equal(t, "dummy-api-prefix", opts.Master.ApiUrlPrefix)
-		assert.Equal(t, "dummy-agent-prefix", opts.Master.AgentUrlPrefix)
-		assert.Equal(t, "dummy-root-domain", opts.Master.RootDomain)
-		assert.Equal(t, "https://dummy-api-prefix.dummy-root-domain", opts.Master.URIs.Api)
-		assert.Equal(t, "https://dummy-ui-prefix.dummy-root-domain", opts.Master.URIs.Ui)
-	})
-
-	t.Run("Test defaults for master flags secure", func(t *testing.T) {
-		cmd := NewTestCmd()
-		cmd.SetArgs([]string{})
-		err := cmd.Execute()
-		assert.NoError(t, err)
-		assert.Equal(t, false, opts.Master.Insecure)
-		assert.Equal(t, false, opts.DryRun)
-		assert.Equal(t, false, opts.NoConfirm)
-		assert.Equal(t, "", opts.Master.AgentToken)
-		assert.Equal(t, "app", opts.Master.UiUrlPrefix)
-		assert.Equal(t, "api", opts.Master.ApiUrlPrefix)
-		assert.Equal(t, "agent", opts.Master.AgentUrlPrefix)
-		assert.Equal(t, "testkube.io", opts.Master.RootDomain)
-		assert.Equal(t, "https://api.testkube.io", opts.Master.URIs.Api)
-		assert.Equal(t, "https://app.testkube.io", opts.Master.URIs.Ui)
-		assert.Equal(t, "agent.testkube.io:443", opts.Master.URIs.Agent)
-	})
-
-	t.Run("Test defaults for master flags insecure", func(t *testing.T) {
-		cmd := NewTestCmd()
-		cmd.SetArgs([]string{"--master-insecure", "true"})
-		err := cmd.Execute()
-		assert.NoError(t, err)
-		assert.Equal(t, true, opts.Master.Insecure)
-		assert.Equal(t, false, opts.DryRun)
-		assert.Equal(t, false, opts.NoConfirm)
-		assert.Equal(t, "", opts.Master.AgentToken)
-		assert.Equal(t, "app", opts.Master.UiUrlPrefix)
-		assert.Equal(t, "api", opts.Master.ApiUrlPrefix)
-		assert.Equal(t, "agent", opts.Master.AgentUrlPrefix)
-		assert.Equal(t, "testkube.io", opts.Master.RootDomain)
-		assert.Equal(t, "http://api.testkube.io", opts.Master.URIs.Api)
-		assert.Equal(t, "http://app.testkube.io", opts.Master.URIs.Ui)
-		assert.Equal(t, "agent.testkube.io:443", opts.Master.URIs.Agent)
-	})
-
-	t.Run("Test defaults for master flags insecure former cloud flags", func(t *testing.T) {
-		cmd := NewTestCmd()
-		cmd.SetArgs([]string{"--cloud-insecure", "true"})
-		err := cmd.Execute()
-		assert.NoError(t, err)
-		assert.Equal(t, true, opts.Master.Insecure)
-		assert.Equal(t, false, opts.DryRun)
-		assert.Equal(t, false, opts.NoConfirm)
-		assert.Equal(t, "", opts.Master.AgentToken)
-		assert.Equal(t, "app", opts.Master.UiUrlPrefix)
-		assert.Equal(t, "api", opts.Master.ApiUrlPrefix)
-		assert.Equal(t, "agent", opts.Master.AgentUrlPrefix)
-		assert.Equal(t, "testkube.io", opts.Master.RootDomain)
-		assert.Equal(t, "http://api.testkube.io", opts.Master.URIs.Api)
-		assert.Equal(t, "http://app.testkube.io", opts.Master.URIs.Ui)
-		assert.Equal(t, "agent.testkube.io:443", opts.Master.URIs.Agent)
-	})
-
-	t.Run("Test defaults for master flags insecure with skip-tls", func(t *testing.T) {
-		cmd := NewTestCmd()
-		cmd.SetArgs([]string{"--skip-tls", "true"})
-		err := cmd.Execute()
-		assert.NoError(t, err)
-		assert.Equal(t, true, opts.Master.Insecure)
-		assert.Equal(t, "http://api.testkube.io", opts.Master.URIs.Api)
-		assert.Equal(t, "http://app.testkube.io", opts.Master.URIs.Ui)
-	})
-
-	t.Run("Test defaults for master flags insecure with insecure", func(t *testing.T) {
-		cmd := NewTestCmd()
-		cmd.SetArgs([]string{"--insecure", "true"})
-		err := cmd.Execute()
-		assert.NoError(t, err)
-		assert.Equal(t, true, opts.Master.Insecure)
-		assert.Equal(t, "http://api.testkube.io", opts.Master.URIs.Api)
-		assert.Equal(t, "http://app.testkube.io", opts.Master.URIs.Ui)
-	})
-
-	t.Run("Test defaults for master flags secure with rood modified", func(t *testing.T) {
-		cmd := NewTestCmd()
-		cmd.SetArgs([]string{"--root-domain", "dummy-root-domain"})
-		err := cmd.Execute()
-		assert.NoError(t, err)
-		assert.Equal(t, false, opts.Master.Insecure)
-		assert.Equal(t, false, opts.DryRun)
-		assert.Equal(t, false, opts.NoConfirm)
-		assert.Equal(t, "", opts.Master.AgentToken)
-		assert.Equal(t, "app", opts.Master.UiUrlPrefix)
-		assert.Equal(t, "api", opts.Master.ApiUrlPrefix)
-		assert.Equal(t, "agent", opts.Master.AgentUrlPrefix)
-		assert.Equal(t, "dummy-root-domain", opts.Master.RootDomain)
-		assert.Equal(t, "https://api.dummy-root-domain", opts.Master.URIs.Api)
-		assert.Equal(t, "https://app.dummy-root-domain", opts.Master.URIs.Ui)
-		assert.Equal(t, "agent.dummy-root-domain:443", opts.Master.URIs.Agent)
-	})
-
-	t.Run("Test defaults for master flags insecure with rood modified", func(t *testing.T) {
-		cmd := NewTestCmd()
-		cmd.SetArgs([]string{"--master-insecure", "true", "--root-domain", "dummy-root-domain"})
-		err := cmd.Execute()
-		assert.NoError(t, err)
-		assert.Equal(t, true, opts.Master.Insecure)
-		assert.Equal(t, false, opts.DryRun)
-		assert.Equal(t, false, opts.NoConfirm)
-		assert.Equal(t, "", opts.Master.AgentToken)
-		assert.Equal(t, "app", opts.Master.UiUrlPrefix)
-		assert.Equal(t, "api", opts.Master.ApiUrlPrefix)
-		assert.Equal(t, "agent", opts.Master.AgentUrlPrefix)
-		assert.Equal(t, "dummy-root-domain", opts.Master.RootDomain)
-		assert.Equal(t, "http://api.dummy-root-domain", opts.Master.URIs.Api)
-		assert.Equal(t, "http://app.dummy-root-domain", opts.Master.URIs.Ui)
-		assert.Equal(t, "agent.dummy-root-domain:443", opts.Master.URIs.Agent)
-	})
-
-	t.Run("Test defaults for master flags secure with root modifiedc former cloud flags", func(t *testing.T) {
-		cmd := NewTestCmd()
-		cmd.SetArgs([]string{"--cloud-root-domain", "dummy-root-domain"})
-		err := cmd.Execute()
-		assert.NoError(t, err)
-		assert.Equal(t, false, opts.Master.Insecure)
-		assert.Equal(t, false, opts.DryRun)
-		assert.Equal(t, false, opts.NoConfirm)
-		assert.Equal(t, "", opts.Master.AgentToken)
-		assert.Equal(t, "app", opts.Master.UiUrlPrefix)
-		assert.Equal(t, "api", opts.Master.ApiUrlPrefix)
-		assert.Equal(t, "agent", opts.Master.AgentUrlPrefix)
-		assert.Equal(t, "dummy-root-domain", opts.Master.RootDomain)
-		assert.Equal(t, "https://api.dummy-root-domain", opts.Master.URIs.Api)
-		assert.Equal(t, "https://app.dummy-root-domain", opts.Master.URIs.Ui)
-		assert.Equal(t, "agent.dummy-root-domain:443", opts.Master.URIs.Agent)
-	})
-
-	t.Run("Test defaults for master flags insecure with root modified former cloud flags", func(t *testing.T) {
-		cmd := NewTestCmd()
-		cmd.SetArgs([]string{"--cloud-insecure", "true", "--cloud-root-domain", "dummy-root-domain"})
-		err := cmd.Execute()
-		assert.NoError(t, err)
-		assert.Equal(t, true, opts.Master.Insecure)
-		assert.Equal(t, false, opts.DryRun)
-		assert.Equal(t, false, opts.NoConfirm)
-		assert.Equal(t, "", opts.Master.AgentToken)
-		assert.Equal(t, "app", opts.Master.UiUrlPrefix)
-		assert.Equal(t, "api", opts.Master.ApiUrlPrefix)
-		assert.Equal(t, "agent", opts.Master.AgentUrlPrefix)
-		assert.Equal(t, "dummy-root-domain", opts.Master.RootDomain)
-		assert.Equal(t, "http://api.dummy-root-domain", opts.Master.URIs.Api)
-		assert.Equal(t, "http://app.dummy-root-domain", opts.Master.URIs.Ui)
-		assert.Equal(t, "agent.dummy-root-domain:443", opts.Master.URIs.Agent)
-	})
-
-	t.Run("Test defaults for master flags secure with runner uri modified", func(t *testing.T) {
-		cmd := NewTestCmd()
-		cmd.SetArgs([]string{"--runner-uri", "dummy-agent-uri"})
-		err := cmd.Execute()
-		assert.NoError(t, err)
-		assert.Equal(t, false, opts.Master.Insecure)
-		assert.Equal(t, false, opts.DryRun)
-		assert.Equal(t, false, opts.NoConfirm)
-		assert.Equal(t, "", opts.Master.AgentToken)
-		assert.Equal(t, "app", opts.Master.UiUrlPrefix)
-		assert.Equal(t, "api", opts.Master.ApiUrlPrefix)
-		assert.Equal(t, "agent", opts.Master.AgentUrlPrefix)
-		assert.Equal(t, "testkube.io", opts.Master.RootDomain)
-		assert.Equal(t, "https://api.testkube.io", opts.Master.URIs.Api)
-		assert.Equal(t, "https://app.testkube.io", opts.Master.URIs.Ui)
-		assert.Equal(t, "dummy-agent-uri", opts.Master.URIs.Agent)
-	})
-
-	t.Run("Test defaults for master flags insecure with runner uri modified", func(t *testing.T) {
-		cmd := NewTestCmd()
-		cmd.SetArgs([]string{"--master-insecure", "true", "--runner-uri", "dummy-agent-uri"})
-		err := cmd.Execute()
-		assert.NoError(t, err)
-		assert.Equal(t, true, opts.Master.Insecure)
-		assert.Equal(t, false, opts.DryRun)
-		assert.Equal(t, false, opts.NoConfirm)
-		assert.Equal(t, "", opts.Master.AgentToken)
-		assert.Equal(t, "app", opts.Master.UiUrlPrefix)
-		assert.Equal(t, "api", opts.Master.ApiUrlPrefix)
-		assert.Equal(t, "agent", opts.Master.AgentUrlPrefix)
-		assert.Equal(t, "testkube.io", opts.Master.RootDomain)
-		assert.Equal(t, "http://api.testkube.io", opts.Master.URIs.Api)
-		assert.Equal(t, "http://app.testkube.io", opts.Master.URIs.Ui)
-		assert.Equal(t, "dummy-agent-uri", opts.Master.URIs.Agent)
-	})
-
-	t.Run("Test --root-domain for master flags", func(t *testing.T) {
-		cmd := NewTestCmd()
-		cmd.SetArgs([]string{"--root-domain", "test-domain"})
-		err := cmd.Execute()
-		assert.NoError(t, err)
-		assert.Equal(t, "test-domain", opts.Master.RootDomain)
-	})
-
-	t.Run("Test deprecated --cloud-root-domain for master flags", func(t *testing.T) {
-		cmd := NewTestCmd()
-		cmd.SetArgs([]string{"--cloud-root-domain", "test-domain"})
-		err := cmd.Execute()
-		assert.NoError(t, err)
-		assert.Equal(t, "test-domain", opts.Master.RootDomain)
-	})
-
-	t.Run("Test deprecated --pro-root-domain for master flags", func(t *testing.T) {
-		cmd := NewTestCmd()
-		cmd.SetArgs([]string{"--pro-root-domain", "test-domain"})
-		err := cmd.Execute()
-		assert.NoError(t, err)
-		assert.Equal(t, "test-domain", opts.Master.RootDomain)
-	})
-
-	t.Run("Test deprecated --cloud-root-domain and --pro-root-domain for master flags", func(t *testing.T) {
-		cmd := NewTestCmd()
-		cmd.SetArgs([]string{"--pro-root-domain", "pro-test-domain", "--cloud-root-domain", "cloud-test-domain"})
-		err := cmd.Execute()
-		assert.NoError(t, err)
-		assert.Equal(t, "pro-test-domain", opts.Master.RootDomain)
-	})
-
-	t.Run("deprecated --agent-prefix --agent-token --agent-uri still apply", func(t *testing.T) {
-		cmd := NewTestCmd()
-		cmd.SetArgs([]string{
-			"--agent-prefix", "legacy-agent-prefix",
-			"--agent-token", "legacy-token",
-			"--agent-uri", "legacy-uri",
-		})
-		err := cmd.Execute()
-		assert.NoError(t, err)
-		assert.Equal(t, "legacy-token", opts.Master.AgentToken)
-		assert.Equal(t, "legacy-uri", opts.Master.URIs.Agent)
-		assert.Equal(t, "legacy-agent-prefix", opts.Master.AgentUrlPrefix)
-	})
-
-	t.Run("deprecated --agent-uri-override still applies", func(t *testing.T) {
-		cmd := NewTestCmd()
-		cmd.SetArgs([]string{"--agent-uri-override", "https://legacy.example.com:443"})
-		err := cmd.Execute()
-		assert.NoError(t, err)
-		assert.Equal(t, "https://legacy.example.com:443", opts.Master.URIs.Agent)
-	})
-
-	t.Run("--runner-uri-override applies", func(t *testing.T) {
-		cmd := NewTestCmd()
-		cmd.SetArgs([]string{"--runner-uri-override", "https://runner.example.com:443"})
-		err := cmd.Execute()
-		assert.NoError(t, err)
-		assert.Equal(t, "https://runner.example.com:443", opts.Master.URIs.Agent)
-	})
+	}
 }
 
 func TestMasterOrgEnvNameFlags(t *testing.T) {
-	// A local HelmOptions, so these cases do not inherit the package-level opts
-	// that the older subtests above share.
-	newCmd := func(o *HelmOptions) *cobra.Command {
-		cmd := &cobra.Command{Use: "test", Run: func(cmd *cobra.Command, args []string) {}}
-		PopulateMasterFlags(cmd, o, false)
-		cmd.SetOut(io.Discard)
-		cmd.SetErr(io.Discard)
-		return cmd
+	const (
+		orgID = "tkcorg_1111111111111111"
+		envID = "tkcenv_1111111111111111"
+	)
+
+	tests := []struct {
+		name              string
+		args              []string
+		want              config.Master
+		wantConflictFlags []string
+	}{
+		{
+			name: "name flags bind to master options",
+			args: []string{"--org-name", "platform", "--env-name", "staging"},
+			want: config.Master{OrgName: "platform", EnvName: "staging"},
+		},
+		{
+			name: "name flags default to empty",
+			args: []string{},
+			want: config.Master{},
+		},
+		{
+			name:              "an id and a name for the same level conflict",
+			args:              []string{"--org-id", orgID, "--org-name", "platform"},
+			wantConflictFlags: []string{"org-id", "org-name"},
+		},
+		{
+			name:              "an env id and an env name conflict",
+			args:              []string{"--env-id", envID, "--env-name", "staging"},
+			wantConflictFlags: []string{"env-id", "env-name"},
+		},
+		{
+			name: "an org id pairs with an env name across levels",
+			args: []string{"--org-id", orgID, "--env-name", "staging"},
+			want: config.Master{OrgId: orgID, EnvName: "staging"},
+		},
 	}
 
-	t.Run("name flags bind to master options", func(t *testing.T) {
-		var o HelmOptions
-		cmd := newCmd(&o)
-		cmd.SetArgs([]string{"--org-name", "platform", "--env-name", "staging"})
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var opts HelmOptions
+			cmd := &cobra.Command{Use: "test", Run: func(cmd *cobra.Command, args []string) {}}
+			PopulateMasterFlags(cmd, &opts, false)
+			cmd.SetOut(io.Discard)
+			cmd.SetErr(io.Discard)
+			cmd.SetArgs(tt.args)
 
-		require.NoError(t, cmd.Execute())
-		assert.Equal(t, "platform", o.Master.OrgName)
-		assert.Equal(t, "staging", o.Master.EnvName)
-	})
+			err := cmd.Execute()
 
-	t.Run("name flags default to empty", func(t *testing.T) {
-		var o HelmOptions
-		cmd := newCmd(&o)
-		cmd.SetArgs([]string{})
+			if len(tt.wantConflictFlags) > 0 {
+				require.Error(t, err)
+				for _, flag := range tt.wantConflictFlags {
+					assert.Contains(t, err.Error(), flag)
+				}
+				return
+			}
 
-		require.NoError(t, cmd.Execute())
-		assert.Empty(t, o.Master.OrgName)
-		assert.Empty(t, o.Master.EnvName)
-	})
-
-	t.Run("an id and a name for the same level conflict", func(t *testing.T) {
-		var o HelmOptions
-		cmd := newCmd(&o)
-		cmd.SetArgs([]string{"--org-id", "tkcorg_1111111111111111", "--org-name", "platform"})
-
-		err := cmd.Execute()
-
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "org-id")
-		assert.Contains(t, err.Error(), "org-name")
-	})
-
-	t.Run("an env id and an env name conflict", func(t *testing.T) {
-		var o HelmOptions
-		cmd := newCmd(&o)
-		cmd.SetArgs([]string{"--env-id", "tkcenv_1111111111111111", "--env-name", "staging"})
-
-		err := cmd.Execute()
-
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "env-id")
-		assert.Contains(t, err.Error(), "env-name")
-	})
-
-	t.Run("an org id pairs with an env name across levels", func(t *testing.T) {
-		var o HelmOptions
-		cmd := newCmd(&o)
-		cmd.SetArgs([]string{"--org-id", "tkcorg_1111111111111111", "--env-name", "staging"})
-
-		require.NoError(t, cmd.Execute())
-		assert.Equal(t, "tkcorg_1111111111111111", o.Master.OrgId)
-		assert.Equal(t, "staging", o.Master.EnvName)
-	})
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, config.Master{
+				OrgId:   opts.Master.OrgId,
+				OrgName: opts.Master.OrgName,
+				EnvId:   opts.Master.EnvId,
+				EnvName: opts.Master.EnvName,
+			})
+		})
+	}
 }

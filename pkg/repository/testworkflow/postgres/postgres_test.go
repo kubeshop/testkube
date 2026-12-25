@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 
+	"github.com/kubeshop/testkube/internal/common"
 	"github.com/kubeshop/testkube/pkg/api/v1/testkube"
 	"github.com/kubeshop/testkube/pkg/database/postgres/sqlc"
 	"github.com/kubeshop/testkube/pkg/repository/sequence"
@@ -1532,210 +1533,129 @@ func TestBuildTestWorkflowExecutionParams(t *testing.T) {
 }
 
 func TestParseSelectorToText(t *testing.T) {
-	repo := &PostgresRepository{}
+	tests := []struct {
+		name           string
+		selector       string
+		wantKeys       []string
+		wantConditions []string
+	}{
+		{name: "empty selector", selector: "", wantKeys: []string{""}, wantConditions: []string{}},
+		{name: "single key exists", selector: "env", wantKeys: []string{"env"}, wantConditions: []string{}},
+		{name: "single key=value", selector: "env=prod", wantKeys: []string{}, wantConditions: []string{"env=prod"}},
+		{name: "multiple keys", selector: "env,team", wantKeys: []string{"env", "team"}, wantConditions: []string{}},
+		{name: "multiple key=value pairs", selector: "env=prod,team=backend", wantKeys: []string{}, wantConditions: []string{"env=prod", "team=backend"}},
+		{name: "mixed keys and key=value", selector: "env,team=backend,version", wantKeys: []string{"env", "version"}, wantConditions: []string{"team=backend"}},
+		{name: "key with dots escaped", selector: "app.kubernetes.io/name", wantKeys: []string{"app．kubernetes．io/name"}, wantConditions: []string{}},
+		{name: "key=value with dots in key escaped", selector: "app.kubernetes.io/name=myapp", wantKeys: []string{}, wantConditions: []string{"app．kubernetes．io/name=myapp"}},
+	}
 
-	t.Run("empty selector", func(t *testing.T) {
-		keys, conditions := repo.parseSelectorToText("")
-		assert.Equal(t, []string{""}, keys)
-		assert.Equal(t, []string{}, conditions)
-	})
-
-	t.Run("single key exists", func(t *testing.T) {
-		keys, conditions := repo.parseSelectorToText("env")
-		assert.Equal(t, []string{"env"}, keys)
-		assert.Equal(t, []string{}, conditions)
-	})
-
-	t.Run("single key=value", func(t *testing.T) {
-		keys, conditions := repo.parseSelectorToText("env=prod")
-		assert.Equal(t, []string{}, keys)
-		assert.Equal(t, []string{"env=prod"}, conditions)
-	})
-
-	t.Run("multiple keys", func(t *testing.T) {
-		keys, conditions := repo.parseSelectorToText("env,team")
-		assert.Equal(t, []string{"env", "team"}, keys)
-		assert.Equal(t, []string{}, conditions)
-	})
-
-	t.Run("multiple key=value pairs", func(t *testing.T) {
-		keys, conditions := repo.parseSelectorToText("env=prod,team=backend")
-		assert.Equal(t, []string{}, keys)
-		assert.Equal(t, []string{"env=prod", "team=backend"}, conditions)
-	})
-
-	t.Run("mixed keys and key=value", func(t *testing.T) {
-		keys, conditions := repo.parseSelectorToText("env,team=backend,version")
-		assert.Equal(t, []string{"env", "version"}, keys)
-		assert.Equal(t, []string{"team=backend"}, conditions)
-	})
-
-	t.Run("key with dots escaped", func(t *testing.T) {
-		keys, conditions := repo.parseSelectorToText("app.kubernetes.io/name")
-		assert.Equal(t, []string{"app．kubernetes．io/name"}, keys)
-		assert.Equal(t, []string{}, conditions)
-	})
-
-	t.Run("key=value with dots in key escaped", func(t *testing.T) {
-		keys, conditions := repo.parseSelectorToText("app.kubernetes.io/name=myapp")
-		assert.Equal(t, []string{}, keys)
-		assert.Equal(t, []string{"app．kubernetes．io/name=myapp"}, conditions)
-	})
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			keys, conditions := (&PostgresRepository{}).parseSelectorToText(tt.selector)
+			assert.Equal(t, tt.wantKeys, keys)
+			assert.Equal(t, tt.wantConditions, conditions)
+		})
+	}
 }
 
 func TestParseTagSelectorToText(t *testing.T) {
-	repo := &PostgresRepository{}
+	tests := []struct {
+		name           string
+		selector       string
+		wantKeys       []string
+		wantConditions []string
+	}{
+		{name: "empty selector", selector: "", wantKeys: []string{""}, wantConditions: []string{}},
+		{name: "single key exists", selector: "env", wantKeys: []string{"env"}, wantConditions: []string{}},
+		{name: "single key=value", selector: "env=prod", wantKeys: []string{}, wantConditions: []string{"env=prod"}},
+		{name: "multiple keys", selector: "env,team", wantKeys: []string{"env", "team"}, wantConditions: []string{}},
+		{name: "multiple key=value pairs", selector: "env=prod,team=backend", wantKeys: []string{}, wantConditions: []string{"env=prod", "team=backend"}},
+		{name: "mixed keys and key=value", selector: "env,team=backend,version", wantKeys: []string{"env", "version"}, wantConditions: []string{"team=backend"}},
+		{name: "with spaces around comma separators", selector: "env , team=backend , version", wantKeys: []string{"env", "version"}, wantConditions: []string{"team=backend"}},
+		{name: "key with dots escaped", selector: "app.kubernetes.io/name", wantKeys: []string{"app．kubernetes．io/name"}, wantConditions: []string{}},
+		{name: "key=value with dots in key escaped", selector: "app.kubernetes.io/name=myapp", wantKeys: []string{}, wantConditions: []string{"app．kubernetes．io/name=myapp"}},
+	}
 
-	t.Run("empty selector", func(t *testing.T) {
-		keys, conditions := repo.parseTagSelectorToText("")
-		assert.Equal(t, []string{""}, keys)
-		assert.Equal(t, []string{}, conditions)
-	})
-
-	t.Run("single key exists", func(t *testing.T) {
-		keys, conditions := repo.parseTagSelectorToText("env")
-		assert.Equal(t, []string{"env"}, keys)
-		assert.Equal(t, []string{}, conditions)
-	})
-
-	t.Run("single key=value", func(t *testing.T) {
-		keys, conditions := repo.parseTagSelectorToText("env=prod")
-		assert.Equal(t, []string{}, keys)
-		assert.Equal(t, []string{"env=prod"}, conditions)
-	})
-
-	t.Run("multiple keys", func(t *testing.T) {
-		keys, conditions := repo.parseTagSelectorToText("env,team")
-		assert.Equal(t, []string{"env", "team"}, keys)
-		assert.Equal(t, []string{}, conditions)
-	})
-
-	t.Run("multiple key=value pairs", func(t *testing.T) {
-		keys, conditions := repo.parseTagSelectorToText("env=prod,team=backend")
-		assert.Equal(t, []string{}, keys)
-		assert.Equal(t, []string{"env=prod", "team=backend"}, conditions)
-	})
-
-	t.Run("mixed keys and key=value", func(t *testing.T) {
-		keys, conditions := repo.parseTagSelectorToText("env,team=backend,version")
-		assert.Equal(t, []string{"env", "version"}, keys)
-		assert.Equal(t, []string{"team=backend"}, conditions)
-	})
-
-	t.Run("with spaces around comma separators", func(t *testing.T) {
-		keys, conditions := repo.parseTagSelectorToText("env , team=backend , version")
-		assert.Equal(t, []string{"env", "version"}, keys)
-		assert.Equal(t, []string{"team=backend"}, conditions)
-	})
-
-	t.Run("key with dots escaped", func(t *testing.T) {
-		keys, conditions := repo.parseTagSelectorToText("app.kubernetes.io/name")
-		assert.Equal(t, []string{"app．kubernetes．io/name"}, keys)
-		assert.Equal(t, []string{}, conditions)
-	})
-
-	t.Run("key=value with dots in key escaped", func(t *testing.T) {
-		keys, conditions := repo.parseTagSelectorToText("app.kubernetes.io/name=myapp")
-		assert.Equal(t, []string{}, keys)
-		assert.Equal(t, []string{"app．kubernetes．io/name=myapp"}, conditions)
-	})
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			keys, conditions := (&PostgresRepository{}).parseTagSelectorToText(tt.selector)
+			assert.Equal(t, tt.wantKeys, keys)
+			assert.Equal(t, tt.wantConditions, conditions)
+		})
+	}
 }
 
 func TestParseLabelSelectorToText(t *testing.T) {
-	repo := &PostgresRepository{}
+	tests := []struct {
+		name           string
+		labels         []testworkflow.Label
+		wantKeys       []string
+		wantConditions []string
+	}{
+		{
+			name:           "empty label selector",
+			labels:         []testworkflow.Label{},
+			wantKeys:       []string{},
+			wantConditions: []string{},
+		},
+		{
+			name:           "single label with value",
+			labels:         []testworkflow.Label{{Key: "env", Value: common.Ptr("prod")}},
+			wantKeys:       []string{},
+			wantConditions: []string{"env=prod"},
+		},
+		{
+			name:           "single label exists",
+			labels:         []testworkflow.Label{{Key: "env", Exists: common.Ptr(true)}},
+			wantKeys:       []string{"env"},
+			wantConditions: []string{},
+		},
+		{
+			name:           "single label not exists",
+			labels:         []testworkflow.Label{{Key: "env", Exists: common.Ptr(false)}},
+			wantKeys:       []string{"env:not_exists"},
+			wantConditions: []string{},
+		},
+		{
+			name:           "multiple labels with values",
+			labels:         []testworkflow.Label{{Key: "env", Value: common.Ptr("prod")}, {Key: "team", Value: common.Ptr("backend")}},
+			wantKeys:       []string{},
+			wantConditions: []string{"env=prod", "team=backend"},
+		},
+		{
+			name:           "mixed exists and value labels",
+			labels:         []testworkflow.Label{{Key: "env", Value: common.Ptr("prod")}, {Key: "team", Exists: common.Ptr(true)}},
+			wantKeys:       []string{"team"},
+			wantConditions: []string{"env=prod"},
+		},
+		{
+			name:           "mixed not_exists and value labels",
+			labels:         []testworkflow.Label{{Key: "env", Value: common.Ptr("prod")}, {Key: "deprecated", Exists: common.Ptr(false)}},
+			wantKeys:       []string{"deprecated:not_exists"},
+			wantConditions: []string{"env=prod"},
+		},
+		{
+			name:           "key with dots escaped",
+			labels:         []testworkflow.Label{{Key: "app.kubernetes.io/name", Exists: common.Ptr(true)}},
+			wantKeys:       []string{"app．kubernetes．io/name"},
+			wantConditions: []string{},
+		},
+		{
+			name:           "key=value with dots in key escaped",
+			labels:         []testworkflow.Label{{Key: "app.kubernetes.io/name", Value: common.Ptr("myapp")}},
+			wantKeys:       []string{},
+			wantConditions: []string{"app．kubernetes．io/name=myapp"},
+		},
+	}
 
-	t.Run("empty label selector", func(t *testing.T) {
-		selector := &testworkflow.LabelSelector{Or: []testworkflow.Label{}}
-		keys, conditions := repo.parseLabelSelectorToText(selector)
-		assert.Equal(t, []string{}, keys)
-		assert.Equal(t, []string{}, conditions)
-	})
-
-	t.Run("single label with value", func(t *testing.T) {
-		value := "prod"
-		selector := &testworkflow.LabelSelector{Or: []testworkflow.Label{
-			{Key: "env", Value: &value},
-		}}
-		keys, conditions := repo.parseLabelSelectorToText(selector)
-		assert.Equal(t, []string{}, keys)
-		assert.Equal(t, []string{"env=prod"}, conditions)
-	})
-
-	t.Run("single label exists", func(t *testing.T) {
-		exists := true
-		selector := &testworkflow.LabelSelector{Or: []testworkflow.Label{
-			{Key: "env", Exists: &exists},
-		}}
-		keys, conditions := repo.parseLabelSelectorToText(selector)
-		assert.Equal(t, []string{"env"}, keys)
-		assert.Equal(t, []string{}, conditions)
-	})
-
-	t.Run("single label not exists", func(t *testing.T) {
-		exists := false
-		selector := &testworkflow.LabelSelector{Or: []testworkflow.Label{
-			{Key: "env", Exists: &exists},
-		}}
-		keys, conditions := repo.parseLabelSelectorToText(selector)
-		assert.Equal(t, []string{"env:not_exists"}, keys)
-		assert.Equal(t, []string{}, conditions)
-	})
-
-	t.Run("multiple labels with values", func(t *testing.T) {
-		value1 := "prod"
-		value2 := "backend"
-		selector := &testworkflow.LabelSelector{Or: []testworkflow.Label{
-			{Key: "env", Value: &value1},
-			{Key: "team", Value: &value2},
-		}}
-		keys, conditions := repo.parseLabelSelectorToText(selector)
-		assert.Equal(t, []string{}, keys)
-		assert.Equal(t, []string{"env=prod", "team=backend"}, conditions)
-	})
-
-	t.Run("mixed exists and value labels", func(t *testing.T) {
-		value := "prod"
-		exists := true
-		selector := &testworkflow.LabelSelector{Or: []testworkflow.Label{
-			{Key: "env", Value: &value},
-			{Key: "team", Exists: &exists},
-		}}
-		keys, conditions := repo.parseLabelSelectorToText(selector)
-		assert.Equal(t, []string{"team"}, keys)
-		assert.Equal(t, []string{"env=prod"}, conditions)
-	})
-
-	t.Run("mixed not_exists and value labels", func(t *testing.T) {
-		value := "prod"
-		exists := false
-		selector := &testworkflow.LabelSelector{Or: []testworkflow.Label{
-			{Key: "env", Value: &value},
-			{Key: "deprecated", Exists: &exists},
-		}}
-		keys, conditions := repo.parseLabelSelectorToText(selector)
-		assert.Equal(t, []string{"deprecated:not_exists"}, keys)
-		assert.Equal(t, []string{"env=prod"}, conditions)
-	})
-
-	t.Run("key with dots escaped", func(t *testing.T) {
-		exists := true
-		selector := &testworkflow.LabelSelector{Or: []testworkflow.Label{
-			{Key: "app.kubernetes.io/name", Exists: &exists},
-		}}
-		keys, conditions := repo.parseLabelSelectorToText(selector)
-		assert.Equal(t, []string{"app．kubernetes．io/name"}, keys)
-		assert.Equal(t, []string{}, conditions)
-	})
-
-	t.Run("key=value with dots in key escaped", func(t *testing.T) {
-		value := "myapp"
-		selector := &testworkflow.LabelSelector{Or: []testworkflow.Label{
-			{Key: "app.kubernetes.io/name", Value: &value},
-		}}
-		keys, conditions := repo.parseLabelSelectorToText(selector)
-		assert.Equal(t, []string{}, keys)
-		assert.Equal(t, []string{"app．kubernetes．io/name=myapp"}, conditions)
-	})
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			selector := &testworkflow.LabelSelector{Or: tt.labels}
+			keys, conditions := (&PostgresRepository{}).parseLabelSelectorToText(selector)
+			assert.Equal(t, tt.wantKeys, keys)
+			assert.Equal(t, tt.wantConditions, conditions)
+		})
+	}
 }
 
 func TestPopulateConfigParams(t *testing.T) {
