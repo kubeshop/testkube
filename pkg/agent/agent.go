@@ -228,39 +228,41 @@ func (ag *Agent) runEventsReaderLoop(ctx context.Context) (err error) {
 		}
 		b.Reset()
 
-		ev := msg.Event
-		if ev.Resource == nil {
-			ev.Resource = &cloud.EventResource{}
-		}
-
-		// Reconstruct testkube event from gRPC event
-		// Note: ev.Data contains the serialized execution/resource, not the full event
-		tkEvent := testkube.Event{
-			Id:         ev.Id,
-			Resource:   common.Ptr(testkube.EventResource(ev.Resource.Type)),
-			ResourceId: ev.Resource.Id,
-			Type_:      common.Ptr(testkube.EventType(ev.Type)),
-			GroupId:    ag.proContext.EnvID, // Set GroupId to agent's environment ID
-			External:   true,
-		}
-
-		// Unmarshal the execution/resource data based on resource type
-		switch ev.Resource.Type {
-		case string(testkube.TESTWORKFLOWEXECUTION_EventResource):
-			var v testkube.TestWorkflowExecution
-			if err = json.Unmarshal(ev.Data, &v); err == nil {
-				tkEvent.TestWorkflowExecution = &v
-			}
-		case string(testkube.QUALITYGATEEVALUATION_EventResource):
-			// The Control Plane decides a Quality Gate verdict change; the agent only delivers it.
-			var v testkube.QualityGateVerdictChange
-			if err = json.Unmarshal(ev.Data, &v); err == nil {
-				tkEvent.QualityGateVerdictChange = &v
-			}
-		}
-
-		ag.eventEmitter.Notify(tkEvent)
+		ag.eventEmitter.Notify(eventFromCloud(msg.Event, ag.proContext.EnvID))
 	}
+}
+
+// eventFromCloud rebuilds a testkube event from an event of the Control Plane's stream, in the
+// agent's environment. ev.Data holds the serialized execution or resource, not the full event;
+// data that does not decode leaves the event without it.
+func eventFromCloud(ev *cloud.Event, envID string) testkube.Event {
+	if ev.Resource == nil {
+		ev.Resource = &cloud.EventResource{}
+	}
+
+	tkEvent := testkube.Event{
+		Id:         ev.Id,
+		Resource:   common.Ptr(testkube.EventResource(ev.Resource.Type)),
+		ResourceId: ev.Resource.Id,
+		Type_:      common.Ptr(testkube.EventType(ev.Type)),
+		GroupId:    envID,
+		External:   true,
+	}
+
+	switch ev.Resource.Type {
+	case string(testkube.TESTWORKFLOWEXECUTION_EventResource):
+		var v testkube.TestWorkflowExecution
+		if json.Unmarshal(ev.Data, &v) == nil {
+			tkEvent.TestWorkflowExecution = &v
+		}
+	case string(testkube.QUALITYGATEEVALUATION_EventResource):
+		// The Control Plane decides a Quality Gate verdict change; the agent only delivers it.
+		var v testkube.QualityGateVerdictChange
+		if json.Unmarshal(ev.Data, &v) == nil {
+			tkEvent.QualityGateVerdictChange = &v
+		}
+	}
+	return tkEvent
 }
 
 func (ag *Agent) sendResponse(ctx context.Context, stream cloud.TestKubeCloudAPI_ExecuteClient, resp *cloud.ExecuteResponse) error {

@@ -1,6 +1,7 @@
 package testkube
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/google/uuid"
@@ -174,61 +175,61 @@ func (e Event) Valid(groupId, selector string, types []EventType) (matchedTypes 
 		return nil, false
 	}
 
-	var executionLabels map[string]string
-
-	// load labels from event test execution or test-suite execution or test workflow execution,
-	// or for a Quality Gate verdict change from the gate and its evaluation
-	if e.TestWorkflowExecution != nil {
-		if e.TestWorkflowExecution.Workflow != nil {
-			executionLabels = e.TestWorkflowExecution.Workflow.Labels
-		}
-	} else if e.TestSuiteExecution != nil {
-		executionLabels = e.TestSuiteExecution.Labels
-	} else if e.TestExecution != nil {
-		executionLabels = e.TestExecution.Labels
-	} else if e.QualityGateVerdictChange != nil {
-		executionLabels = e.QualityGateVerdictChange.Labels()
-	}
-
-	typesMatch := false
-	for _, t := range types {
-		if detailsType, ok := t.causeStatusDetailsType(); ok {
-			if e.hasFailureCause(detailsType) {
-				typesMatch = true
-				matchedTypes = append(matchedTypes, t)
-			}
-			continue
-		}
-
-		ts := []EventType{t}
-		if t.IsBecome() {
-			ts = t.MapBecomeToRegular()
-		}
-
-		for _, et := range ts {
-			if et == e.Type() {
-				typesMatch = true
-				matchedTypes = append(matchedTypes, t)
-				break
-			}
-		}
-	}
-
-	if !typesMatch {
+	matchedTypes = e.matchingTypes(types)
+	if len(matchedTypes) == 0 {
 		return nil, false
 	}
 
-	valid = selector == ""
-	if !valid {
-		selector, err := labels.Parse(selector)
-		if err != nil {
-			return nil, false
-		}
-
-		valid = selector.Matches(labels.Set(executionLabels))
+	if selector == "" {
+		return matchedTypes, true
 	}
+	parsed, err := labels.Parse(selector)
+	if err != nil {
+		return nil, false
+	}
+	return matchedTypes, parsed.Matches(labels.Set(e.selectorLabels()))
+}
 
-	return
+// selectorLabels returns the labels a webhook selector matches: those of the test workflow, test
+// suite or test execution, or for a Quality Gate verdict change those of the gate and its evaluation.
+func (e Event) selectorLabels() map[string]string {
+	switch {
+	case e.TestWorkflowExecution != nil:
+		if e.TestWorkflowExecution.Workflow != nil {
+			return e.TestWorkflowExecution.Workflow.Labels
+		}
+		return nil
+	case e.TestSuiteExecution != nil:
+		return e.TestSuiteExecution.Labels
+	case e.TestExecution != nil:
+		return e.TestExecution.Labels
+	case e.QualityGateVerdictChange != nil:
+		return e.QualityGateVerdictChange.Labels()
+	}
+	return nil
+}
+
+// matchingTypes returns the subscribed types the event matches, in the order given.
+func (e Event) matchingTypes(types []EventType) []EventType {
+	var matched []EventType
+	for _, t := range types {
+		if e.matchesType(t) {
+			matched = append(matched, t)
+		}
+	}
+	return matched
+}
+
+// matchesType reports whether the event matches one subscribed type: a failure-cause type by the
+// execution's status details, a become type by any of its regular types, any other type exactly.
+func (e Event) matchesType(t EventType) bool {
+	if detailsType, ok := t.causeStatusDetailsType(); ok {
+		return e.hasFailureCause(detailsType)
+	}
+	if !t.IsBecome() {
+		return t == e.Type()
+	}
+	return slices.Contains(t.MapBecomeToRegular(), e.Type())
 }
 
 // hasFailureCause reports whether the event is the not-passed end event of an execution whose
