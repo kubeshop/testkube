@@ -52,8 +52,9 @@ func startListeningNATS(t *testing.T, emitter *Emitter) {
 	}
 }
 
-// waitForEarlierEvents sends a marker event and waits for its delivery. The emitter matches events
-// one at a time and in order, so it has then matched all events that the test sent before.
+// waitForEarlierEvents returns when all listener calls for the events that the test sent before are
+// done. The emitter matches events in order, so the delivery of a marker event proves that all
+// these calls have started.
 func waitForEarlierEvents(t *testing.T, emitter *Emitter) {
 	t.Helper()
 	marker := &dummy.DummyListener{Id: "marker", SelectorString: "type=marker"}
@@ -62,6 +63,7 @@ func waitForEarlierEvents(t *testing.T, emitter *Emitter) {
 	execution.Workflow.Labels = map[string]string{"type": "marker"}
 	emitter.Notify(testkube.Event{Id: "marker", Type_: testkube.EventStartTestWorkflow, TestWorkflowExecution: execution})
 	waitForNotification(t, marker)
+	emitter.notifications.Wait()
 }
 
 func waitForNotification(t *testing.T, listeners ...*dummy.DummyListener) {
@@ -142,7 +144,6 @@ func TestEmitter_NATS_Listen_Integration(t *testing.T) {
 		emitter.Notify(event2)
 
 		// then
-		waitForNotification(t, listener1)
 		waitForEarlierEvents(t, emitter)
 		assert.Equal(t, 1, listener1.GetNotificationCount())
 		assert.Equal(t, 0, listener2.GetNotificationCount())
@@ -208,8 +209,6 @@ func TestEmitter_NATS_Reconcile_Integration(t *testing.T) {
 		emitter.Notify(event2)
 
 		// then
-		waitForNotification(t, listener1)
-		waitForNotification(t, listener2)
 		waitForEarlierEvents(t, emitter)
 		assert.Equal(t, 1, listener1.GetNotificationCount())
 		assert.Equal(t, 1, listener2.GetNotificationCount())
