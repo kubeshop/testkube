@@ -84,6 +84,10 @@ metadata:
   annotations:
     testkube.io/description: "Quality-loop check of testkube-cloud-api: checks that the unit tests of the backoffice pass."
 spec:
+  use:
+  - name: test-report
+    config:
+      reports: /data/artifacts/**/*.xml
   system:
     pureByDefault: true
   config:
@@ -153,6 +157,10 @@ metadata:
   annotations:
     testkube.io/description: "Quality-loop check of testkube-cloud-api: checks that the unit tests of the runspace-controller pass."
 spec:
+  use:
+  - name: test-report
+    config:
+      reports: /data/artifacts/junit.xml
   system:
     pureByDefault: true
   config:
@@ -722,6 +730,10 @@ metadata:
   annotations:
     testkube.io/description: "Quality-loop check of testkube-cloud-api: checks that the Go tests pass against their Postgres, Mongo, NATS, MinIO, GCS, Vault and SMTP services."
 spec:
+  use:
+  - name: test-report
+    config:
+      reports: /data/artifacts/junit.xml
   config:
     revision:
       type: string

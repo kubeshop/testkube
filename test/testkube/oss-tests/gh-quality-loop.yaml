@@ -1,3 +1,63 @@
+kind: TestWorkflowTemplate
+apiVersion: testworkflows.testkube.io/v1
+metadata:
+  name: test-report
+  annotations:
+    testkube.io/description: "Prints the number of tests, the skipped tests, the tests that passed on a retry and the ten slowest tests of a check."
+# This template is in this file because some environments sync only this file.
+# The checks of testkube-cloud-api use it too.
+spec:
+  config:
+    reports:
+      type: string
+      description: Absolute path or glob of the JUnit reports.
+  after:
+  - name: Test report
+    # The report must not change the result of the check.
+    condition: always
+    optional: true
+    timeout: 1m
+    run:
+      env:
+      - name: REPORTS
+        value: '{{ config.reports }}'
+      # The step runs in the image of the check, so the script uses only the standard library.
+      command: [python3, -c]
+      args:
+      - |
+        import glob, os
+        import xml.etree.ElementTree as ET
+
+        def reason(case):
+            # Playwright writes the reason as a property.
+            for prop in case.iterfind("properties/property"):
+                if prop.get("name") in ("skip", "fixme") and prop.get("value"):
+                    return prop.get("value")
+            # gotestsum writes the output of the test, with the RUN and SKIP lines of go test.
+            message = case.find("skipped").get("message") or ""
+            lines = [line.strip() for line in message.splitlines()]
+            lines = [line for line in lines if line and not line.startswith(("=== ", "--- "))]
+            return " ".join(lines) or "no reason"
+
+        def show(title, lines):
+            print(f"\n{title}", *lines, sep="\n  ")
+
+        paths = glob.glob(os.environ["REPORTS"], recursive=True)
+        tests, skipped, retried = [], [], []
+        for path in paths:
+            for case in ET.parse(path).iter("testcase"):
+                name = f"{case.get('classname')} {case.get('name')}"
+                tests.append((float(case.get("time") or 0), name))
+                if case.find("skipped") is not None:
+                    skipped.append(f"{name}: {reason(case)}")
+                if case.find("flakyFailure") is not None or case.find("flakyError") is not None:
+                    retried.append(name)
+
+        print(f"Tests: {len(tests)}, JUnit reports: {len(paths)}")
+        show(f"Skipped: {len(skipped)}", sorted(skipped))
+        show(f"Passed on a retry: {len(retried)}", sorted(retried))
+        show("Slowest:", [f"{time:.2f}s {name}" for time, name in sorted(tests, reverse=True)[:10]])
+---
 kind: TestWorkflow
 apiVersion: testworkflows.testkube.io/v1
 metadata:
@@ -523,6 +583,10 @@ description: make unit-tests (replaces test.yaml unit-tests). Runs on push to ma
   and PRs targeting main (opened/synchronize/reopened/ready_for_review). Listens to
   all paths except docs/**.
 spec:
+  use:
+  - name: test-report
+    config:
+      reports: /data/repo/unit-tests.xml
   config:
     revision:
       type: string
