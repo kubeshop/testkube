@@ -1,12 +1,13 @@
-package bus
+package eventbus
 
 import (
 	"sync"
 
 	"github.com/kubeshop/testkube/pkg/api/v1/testkube"
+	"github.com/kubeshop/testkube/pkg/event/bus"
 )
 
-var _ Bus = (*EventBusMock)(nil)
+var _ bus.Bus = (*EventBusMock)(nil)
 
 type EventBusMock struct {
 	events sync.Map
@@ -17,7 +18,7 @@ type mockSubscription struct {
 	done   chan struct{}
 }
 
-func newMockSubscription(handler Handler) *mockSubscription {
+func newMockSubscription(handler bus.Handler) *mockSubscription {
 	s := &mockSubscription{events: make(chan testkube.Event), done: make(chan struct{})}
 	go func() {
 		for {
@@ -60,7 +61,7 @@ func (b *EventBusMock) Publish(event testkube.Event) error {
 	})
 	return nil
 }
-func (b *EventBusMock) Subscribe(queue string, handler Handler) error {
+func (b *EventBusMock) Subscribe(queue string, handler bus.Handler) error {
 	b.events.Store(queue, newMockSubscription(handler))
 	return nil
 }
@@ -72,7 +73,7 @@ func (b *EventBusMock) PublishTopic(topic string, event testkube.Event) error {
 	})
 	return nil
 }
-func (b *EventBusMock) SubscribeTopic(topic, queue string, handler Handler) error {
+func (b *EventBusMock) SubscribeTopic(topic, queue string, handler bus.Handler) error {
 	b.events.Store(queue, newMockSubscription(handler))
 	return nil
 }
