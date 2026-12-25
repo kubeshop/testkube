@@ -271,7 +271,7 @@ done
 	initializeOrchestration(t)
 	t.Cleanup(func() { cleanupOrchestration(t) })
 
-	os.Setenv("TW_FS_DATA", dataPath)
+	t.Setenv("TW_FS_DATA", dataPath)
 
 	// Run the CPU-intensive task
 	exitCode, err := runner.RunInit(1)
@@ -405,13 +405,13 @@ func setupEnv(t *testing.T, testDir string) {
 	}
 
 	// Set required environment variables
-	os.Setenv("TESTKUBE_TW_INTERNAL_PATH", filepath.Join(testDir, ".tktw"))
-	os.Setenv("TESTKUBE_TW_STATE_PATH", filepath.Join(testDir, ".tktw", "state"))
-	os.Setenv("TESTKUBE_TW_TERMINATION_LOG_PATH", filepath.Join(testDir, "termination.log"))
-	os.Setenv("TESTKUBE_TW_INIT_BINARY_PATH", actualInitBinary)
-	os.Setenv("TESTKUBE_TW_TOOLKIT_BINARY_PATH", actualToolkitBinary)
-	os.Setenv("TESTKUBE_TW_BUSYBOX_BINARY_PATH", busyboxDir)
-	os.Setenv("CI", "1")
+	t.Setenv("TESTKUBE_TW_INTERNAL_PATH", filepath.Join(testDir, ".tktw"))
+	t.Setenv("TESTKUBE_TW_STATE_PATH", filepath.Join(testDir, ".tktw", "state"))
+	t.Setenv("TESTKUBE_TW_TERMINATION_LOG_PATH", filepath.Join(testDir, "termination.log"))
+	t.Setenv("TESTKUBE_TW_INIT_BINARY_PATH", actualInitBinary)
+	t.Setenv("TESTKUBE_TW_TOOLKIT_BINARY_PATH", actualToolkitBinary)
+	t.Setenv("TESTKUBE_TW_BUSYBOX_BINARY_PATH", busyboxDir)
+	t.Setenv("CI", "1")
 
 	// Create basic actions
 	actions := [][]map[string]interface{}{
@@ -433,7 +433,7 @@ func setupEnv(t *testing.T, testDir string) {
 	}
 
 	actionsJSON, _ := json.Marshal(actions)
-	os.Setenv("_01_TKI_I", string(actionsJSON))
+	t.Setenv("_01_TKI_I", string(actionsJSON))
 
 	// Set internal config
 	config := map[string]interface{}{
@@ -442,7 +442,7 @@ func setupEnv(t *testing.T, testDir string) {
 		"r": map[string]string{"i": "test-resource"},
 	}
 	configJSON, _ := json.Marshal(config)
-	os.Setenv("_03_TKI_C", string(configJSON))
+	t.Setenv("_03_TKI_C", string(configJSON))
 }
 
 func setupEnvWithRetry(t *testing.T, testDir string, scriptPath string) {
@@ -469,7 +469,7 @@ func setupEnvWithRetry(t *testing.T, testDir string, scriptPath string) {
 	}
 
 	actionsJSON, _ := json.Marshal(actions)
-	os.Setenv("_01_TKI_I", string(actionsJSON))
+	t.Setenv("_01_TKI_I", string(actionsJSON))
 }
 
 func setupEnvWithActions(t *testing.T, testDir string, actions [][]map[string]interface{}) {
@@ -507,16 +507,16 @@ func setupEnvWithActions(t *testing.T, testDir string, actions [][]map[string]in
 	}
 
 	// Set required environment variables
-	os.Setenv("TESTKUBE_TW_INTERNAL_PATH", filepath.Join(testDir, ".tktw"))
-	os.Setenv("TESTKUBE_TW_STATE_PATH", filepath.Join(testDir, ".tktw", "state"))
-	os.Setenv("TESTKUBE_TW_TERMINATION_LOG_PATH", filepath.Join(testDir, "termination.log"))
-	os.Setenv("TESTKUBE_TW_INIT_BINARY_PATH", actualInitBinary)
-	os.Setenv("TESTKUBE_TW_TOOLKIT_BINARY_PATH", actualToolkitBinary)
-	os.Setenv("TESTKUBE_TW_BUSYBOX_BINARY_PATH", busyboxDir)
-	os.Setenv("CI", "1")
+	t.Setenv("TESTKUBE_TW_INTERNAL_PATH", filepath.Join(testDir, ".tktw"))
+	t.Setenv("TESTKUBE_TW_STATE_PATH", filepath.Join(testDir, ".tktw", "state"))
+	t.Setenv("TESTKUBE_TW_TERMINATION_LOG_PATH", filepath.Join(testDir, "termination.log"))
+	t.Setenv("TESTKUBE_TW_INIT_BINARY_PATH", actualInitBinary)
+	t.Setenv("TESTKUBE_TW_TOOLKIT_BINARY_PATH", actualToolkitBinary)
+	t.Setenv("TESTKUBE_TW_BUSYBOX_BINARY_PATH", busyboxDir)
+	t.Setenv("CI", "1")
 
 	actionsJSON, _ := json.Marshal(actions)
-	os.Setenv("_01_TKI_I", string(actionsJSON))
+	t.Setenv("_01_TKI_I", string(actionsJSON))
 
 	// Set internal config
 	config := map[string]interface{}{
@@ -525,7 +525,7 @@ func setupEnvWithActions(t *testing.T, testDir string, actions [][]map[string]in
 		"r": map[string]string{"i": "test-resource"},
 	}
 	configJSON, _ := json.Marshal(config)
-	os.Setenv("_03_TKI_C", string(configJSON))
+	t.Setenv("_03_TKI_C", string(configJSON))
 }
 
 func setupEnvWithMetrics(t *testing.T, testDir string, scriptPath string) {
@@ -551,13 +551,13 @@ func setupEnvWithMetrics(t *testing.T, testDir string, scriptPath string) {
 	}
 
 	actionsJSON, _ := json.Marshal(actions)
-	os.Setenv("_01_TKI_I", string(actionsJSON))
+	t.Setenv("_01_TKI_I", string(actionsJSON))
 
 	// Set resource limits
-	os.Setenv("_04_TKI_R_R_C", "100")       // 100m CPU request
-	os.Setenv("_04_TKI_R_L_C", "500")       // 500m CPU limit
-	os.Setenv("_04_TKI_R_R_M", "67108864")  // 64Mi memory request
-	os.Setenv("_04_TKI_R_L_M", "134217728") // 128Mi memory limit
+	t.Setenv("_04_TKI_R_R_C", "100")       // 100m CPU request
+	t.Setenv("_04_TKI_R_L_C", "500")       // 500m CPU limit
+	t.Setenv("_04_TKI_R_R_M", "67108864")  // 64Mi memory request
+	t.Setenv("_04_TKI_R_L_M", "134217728") // 128Mi memory limit
 }
 
 func updateConstants(testDir string) {

@@ -37,8 +37,9 @@ func TestExpirationDefaults(t *testing.T) {
 	// real deployment does - must not make it fail.
 	for _, name := range []string{"STORAGE_EXPIRATION", "STORAGE_CACHE_EXPIRATION"} {
 		if previous, ok := os.LookupEnv(name); ok {
+			// t.Setenv registers the cleanup that restores the variable.
+			t.Setenv(name, previous)
 			require.NoError(t, os.Unsetenv(name))
-			t.Cleanup(func() { _ = os.Setenv(name, previous) })
 		}
 	}
 

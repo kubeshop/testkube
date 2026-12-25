@@ -18,7 +18,6 @@ func TestService_runExecutionScraper(t *testing.T) {
 	t.Run("completed jobs", func(t *testing.T) {
 
 		mockCtrl := gomock.NewController(t)
-		defer mockCtrl.Finish()
 
 		ctx, cancel := context.WithTimeout(context.Background(), 310*time.Millisecond)
 		defer cancel()
@@ -50,7 +49,6 @@ func TestService_runExecutionScraper(t *testing.T) {
 	t.Run("active jobs", func(t *testing.T) {
 
 		mockCtrl := gomock.NewController(t)
-		defer mockCtrl.Finish()
 
 		ctx, cancel := context.WithTimeout(context.Background(), 310*time.Millisecond)
 		defer cancel()

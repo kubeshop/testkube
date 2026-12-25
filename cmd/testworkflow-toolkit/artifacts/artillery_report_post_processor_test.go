@@ -114,7 +114,6 @@ func TestHasArtilleryReportShape(t *testing.T) {
 
 func TestArtilleryReportPostProcessorAddUploadsReport(t *testing.T) {
 	mockCtrl := gomock.NewController(t)
-	defer mockCtrl.Finish()
 
 	report := []byte(`{"aggregate":{"counters":{"http.requests":10}}}`)
 	mockFS := filesystem.NewMockFileSystem(mockCtrl)
@@ -138,7 +137,6 @@ func TestArtilleryReportPostProcessorAddUploadsReport(t *testing.T) {
 
 func TestArtilleryReportPostProcessorAddSkipsNonReportJSONWithoutFullRead(t *testing.T) {
 	mockCtrl := gomock.NewController(t)
-	defer mockCtrl.Finish()
 
 	mockFS := filesystem.NewMockFileSystem(mockCtrl)
 	mockFS.EXPECT().
@@ -154,7 +152,6 @@ func TestArtilleryReportPostProcessorAddSkipsNonReportJSONWithoutFullRead(t *tes
 
 func TestArtilleryReportPostProcessorAddSkipsAggregateShapedJSONWithoutFullRead(t *testing.T) {
 	mockCtrl := gomock.NewController(t)
-	defer mockCtrl.Finish()
 
 	mockFS := filesystem.NewMockFileSystem(mockCtrl)
 	mockFS.EXPECT().

@@ -103,7 +103,6 @@ func TestHasInfluxLineProtocolShape(t *testing.T) {
 
 func TestInfluxLineProtocolPostProcessorAddUploadsReport(t *testing.T) {
 	mockCtrl := gomock.NewController(t)
-	defer mockCtrl.Finish()
 
 	report := []byte("cpu,host=server01 usage_user=0.10,usage_system=0.20 1670000000000000000\n")
 	mockFS := filesystem.NewMockFileSystem(mockCtrl)
@@ -127,7 +126,6 @@ func TestInfluxLineProtocolPostProcessorAddUploadsReport(t *testing.T) {
 
 func TestInfluxLineProtocolPostProcessorAddSkipsNonReportWithoutFullRead(t *testing.T) {
 	mockCtrl := gomock.NewController(t)
-	defer mockCtrl.Finish()
 
 	mockFS := filesystem.NewMockFileSystem(mockCtrl)
 	mockFS.EXPECT().
@@ -143,7 +141,6 @@ func TestInfluxLineProtocolPostProcessorAddSkipsNonReportWithoutFullRead(t *test
 
 func TestInfluxLineProtocolPostProcessorAddSkipsWrongExtension(t *testing.T) {
 	mockCtrl := gomock.NewController(t)
-	defer mockCtrl.Finish()
 
 	mockFS := filesystem.NewMockFileSystem(mockCtrl)
 	mockFS.EXPECT().

@@ -5,7 +5,6 @@ import (
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -24,10 +23,9 @@ var testDataFixtures embed.FS
 
 func TestArtifactsHandlerRun(t *testing.T) {
 	// Populate empty internal configuration, as it is required for the Toolkit
-	_ = os.Setenv("TK_CFG", "{}")
+	t.Setenv("TK_CFG", "{}")
 
 	mockCtrl := gomock.NewController(t)
-	defer mockCtrl.Finish()
 
 	// Create a handler that defines how to respond to requests
 	httpRequestCount := 0

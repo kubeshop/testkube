@@ -20,7 +20,6 @@ import (
 
 func Test_ReconcileTestWorkflow(t *testing.T) {
 	mockCtrl := gomock.NewController(t)
-	defer mockCtrl.Finish()
 
 	mockTestWorkflow := &testkube.TestWorkflow{
 		Name: "testworkflow",

@@ -21,7 +21,6 @@ import (
 // from the caller.
 func TestAbortExecution_RetriesTransientFailures(t *testing.T) {
 	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
 
 	const transientFailures = 2
 	transient := stderrors.New("control-plane unavailable")
@@ -86,7 +85,6 @@ func TestAbortExecution_RetriesTransientFailures(t *testing.T) {
 // surfaces the error so the caller can alert on-call.
 func TestAbortExecution_GivesUpAfterRetryBudget(t *testing.T) {
 	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
 
 	transient := stderrors.New("control-plane unavailable")
 
