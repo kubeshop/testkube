@@ -110,7 +110,6 @@ func TestHasK6SummaryReportShape(t *testing.T) {
 
 func TestK6SummaryPostProcessorAddUploadsSummary(t *testing.T) {
 	mockCtrl := gomock.NewController(t)
-	defer mockCtrl.Finish()
 
 	summary := []byte(`{"metrics":{"http_req_duration":{"avg":24.8,"p(95)":29.7}}}`)
 	mockFS := filesystem.NewMockFileSystem(mockCtrl)
@@ -134,7 +133,6 @@ func TestK6SummaryPostProcessorAddUploadsSummary(t *testing.T) {
 
 func TestK6SummaryPostProcessorAddSkipsNonSummaryJSONWithoutFullRead(t *testing.T) {
 	mockCtrl := gomock.NewController(t)
-	defer mockCtrl.Finish()
 
 	mockFS := filesystem.NewMockFileSystem(mockCtrl)
 	mockFS.EXPECT().

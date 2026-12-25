@@ -23,7 +23,6 @@ import (
 
 func TestCreateTestTriggerHandler(t *testing.T) {
 	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
 
 	mockClient := testtriggerclient.NewMockTestTriggerClient(ctrl)
 
@@ -231,7 +230,6 @@ spec:
 
 func TestUpdateTestTriggerHandler(t *testing.T) {
 	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
 
 	mockClient := testtriggerclient.NewMockTestTriggerClient(ctrl)
 
@@ -965,7 +963,6 @@ spec:
 
 func TestBulkUpdateTestTriggersHandler(t *testing.T) {
 	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
 
 	mockClient := testtriggerclient.NewMockTestTriggerClient(ctrl)
 
@@ -1076,7 +1073,6 @@ func TestBulkUpdateTestTriggersHandler(t *testing.T) {
 
 func TestGetTestTriggerHandler(t *testing.T) {
 	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
 
 	mockClient := testtriggerclient.NewMockTestTriggerClient(ctrl)
 
@@ -1164,7 +1160,6 @@ func TestGetTestTriggerHandler(t *testing.T) {
 
 func TestDeleteTestTriggerHandler(t *testing.T) {
 	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
 
 	mockClient := testtriggerclient.NewMockTestTriggerClient(ctrl)
 
@@ -1233,7 +1228,6 @@ func TestDeleteTestTriggerHandler(t *testing.T) {
 
 func TestDeleteTestTriggersHandler(t *testing.T) {
 	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
 
 	mockClient := testtriggerclient.NewMockTestTriggerClient(ctrl)
 
@@ -1314,7 +1308,6 @@ func TestDeleteTestTriggersHandler(t *testing.T) {
 
 func TestListTestTriggersHandler(t *testing.T) {
 	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
 
 	mockClient := testtriggerclient.NewMockTestTriggerClient(ctrl)
 

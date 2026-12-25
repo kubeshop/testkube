@@ -22,7 +22,6 @@ import (
 func TestCloudLoader_Load(t *testing.T) {
 
 	mockCtrl := gomock.NewController(t)
-	defer mockCtrl.Finish()
 
 	mockExecutor := executor.NewMockExecutor(mockCtrl)
 

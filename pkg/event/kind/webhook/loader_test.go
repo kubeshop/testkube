@@ -15,7 +15,6 @@ import (
 func TestWebhookLoader(t *testing.T) {
 
 	mockCtrl := gomock.NewController(t)
-	defer mockCtrl.Finish()
 
 	mockWebhooksClient := executorsclientv1.NewMockWebhooksInterface(mockCtrl)
 	mockWebhookTemplatesClient := executorsclientv1.NewMockWebhookTemplatesInterface(mockCtrl)
@@ -41,7 +40,6 @@ func TestWebhookLoader(t *testing.T) {
 func TestWebhookTemplateLoader(t *testing.T) {
 
 	mockCtrl := gomock.NewController(t)
-	defer mockCtrl.Finish()
 
 	mockWebhooksClient := executorsclientv1.NewMockWebhooksInterface(mockCtrl)
 	mockWebhookTemplatesClient := executorsclientv1.NewMockWebhookTemplatesInterface(mockCtrl)

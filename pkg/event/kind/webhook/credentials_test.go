@@ -149,7 +149,6 @@ func TestWebhookCredentialResolution(t *testing.T) {
 			defer svr.Close()
 
 			ctrl := gomock.NewController(t)
-			defer ctrl.Finish()
 
 			var grpcClient cloud.TestKubeCloudAPIClient
 			if tt.grpcClientProvider != nil {
