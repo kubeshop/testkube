@@ -239,8 +239,12 @@ func TestGetExecutionTransitions_Integration(t *testing.T) {
 	paused := seedExecution(t, db, ctx, "running", now, now)
 	seedExecution(t, db, ctx, "running", now, now) // stays running, must not appear
 
-	require.NoError(t, queries.CancelExecutionRunningResult(ctx, canceled))
-	require.NoError(t, queries.AbortExecutionRunningResult(ctx, aborted))
+	updated, err := queries.CancelExecutionRunningResult(ctx, canceled)
+	require.NoError(t, err)
+	require.Equal(t, int64(1), updated)
+	updated, err = queries.AbortExecutionRunningResult(ctx, aborted)
+	require.NoError(t, err)
+	require.Equal(t, int64(1), updated)
 	require.NoError(t, queries.PauseExecutionResult(ctx, paused))
 
 	rows, err := queries.GetExecutionTransitions(ctx, []string{"pausing", "resuming", "stopping"})

@@ -69,7 +69,7 @@ func (q *Queries) AbortExecutionRunning(ctx context.Context, arg AbortExecutionR
 	return err
 }
 
-const abortExecutionRunningResult = `-- name: AbortExecutionRunningResult :exec
+const abortExecutionRunningResult = `-- name: AbortExecutionRunningResult :execrows
 UPDATE test_workflow_results 
 SET 
     status = 'stopping',
@@ -78,9 +78,12 @@ WHERE execution_id = $1
   AND status IN ('starting', 'scheduling', 'running', 'paused', 'resuming')
 `
 
-func (q *Queries) AbortExecutionRunningResult(ctx context.Context, executionID string) error {
-	_, err := q.db.Exec(ctx, abortExecutionRunningResult, executionID)
-	return err
+func (q *Queries) AbortExecutionRunningResult(ctx context.Context, executionID string) (int64, error) {
+	result, err := q.db.Exec(ctx, abortExecutionRunningResult, executionID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const cancelExecutionQueued = `-- name: CancelExecutionQueued :exec
@@ -141,7 +144,7 @@ func (q *Queries) CancelExecutionRunning(ctx context.Context, arg CancelExecutio
 	return err
 }
 
-const cancelExecutionRunningResult = `-- name: CancelExecutionRunningResult :exec
+const cancelExecutionRunningResult = `-- name: CancelExecutionRunningResult :execrows
 UPDATE test_workflow_results 
 SET 
     status = 'stopping',
@@ -150,9 +153,12 @@ WHERE execution_id = $1
   AND status IN ('starting', 'scheduling', 'running', 'paused', 'resuming')
 `
 
-func (q *Queries) CancelExecutionRunningResult(ctx context.Context, executionID string) error {
-	_, err := q.db.Exec(ctx, cancelExecutionRunningResult, executionID)
-	return err
+func (q *Queries) CancelExecutionRunningResult(ctx context.Context, executionID string) (int64, error) {
+	result, err := q.db.Exec(ctx, cancelExecutionRunningResult, executionID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const claimExecutionsToStart = `-- name: ClaimExecutionsToStart :many

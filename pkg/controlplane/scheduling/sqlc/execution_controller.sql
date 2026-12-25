@@ -48,7 +48,7 @@ WHERE test_workflow_executions.id = @execution_id
   AND test_workflow_executions.id = r.execution_id
   AND r.status IN ('starting', 'scheduling', 'running', 'paused', 'resuming');
 
--- name: AbortExecutionRunningResult :exec
+-- name: AbortExecutionRunningResult :execrows
 UPDATE test_workflow_results 
 SET 
     status = 'stopping',
@@ -81,7 +81,7 @@ WHERE test_workflow_executions.id = @execution_id
   AND test_workflow_executions.id = r.execution_id
   AND r.status IN ('starting', 'scheduling', 'running', 'paused', 'resuming');
 
--- name: CancelExecutionRunningResult :exec
+-- name: CancelExecutionRunningResult :execrows
 UPDATE test_workflow_results 
 SET 
     status = 'stopping',

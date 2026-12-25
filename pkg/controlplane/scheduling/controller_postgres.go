@@ -148,13 +148,8 @@ func (a PostgresExecutionController) ResumeExecution(ctx context.Context, execut
 	return tx.Commit(ctx)
 }
 
-// AbortExecution marks an execution that is currently in an executing state that it
-// should be aborted.
-// If no execution can be found that matches the passed ID, and is assigned to the passed
-// runner ID, and is in an appropriate state, then no error will be emitted and no action will
-// have been taken.
-// Executions can only be aborted if they are currently in a Starting, Running, Paused, or
-// Resuming state.
+// AbortExecution finishes queued or assigned executions as aborted.
+// Executions already in progress move to stopping for the runner to finish.
 func (a PostgresExecutionController) AbortExecution(ctx context.Context, executionId string) error {
 	// Start a transaction for atomic operations
 	tx, err := a.db.Pool.Begin(ctx)
@@ -171,23 +166,21 @@ func (a PostgresExecutionController) AbortExecution(ctx context.Context, executi
 		ExecutionID: executionId,
 		StatusAt:    pgtype.Timestamptz{Time: now, Valid: true},
 	})
-
-	var runningUpdated bool
-	if err == nil {
-		// Update result status for running execution
-		err = qtx.AbortExecutionRunningResult(ctx, executionId)
-		if err == nil {
-			runningUpdated = true
-		}
+	if err != nil {
+		return fmt.Errorf("failed to update running execution status_at: %w", err)
 	}
 
-	// If no running execution was found, try to abort queued execution
-	if !runningUpdated {
+	updated, err := qtx.AbortExecutionRunningResult(ctx, executionId)
+	if err != nil {
+		return fmt.Errorf("failed to update running execution result status: %w", err)
+	}
+
+	if updated == 0 {
 		err = qtx.AbortExecutionQueued(ctx, sqlc.AbortExecutionQueuedParams{
 			ExecutionID: executionId,
 			StatusAt:    pgtype.Timestamptz{Time: now, Valid: true},
 		})
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		if err != nil {
 			return fmt.Errorf("failed to update queued execution status_at: %w", err)
 		}
 
@@ -196,7 +189,7 @@ func (a PostgresExecutionController) AbortExecution(ctx context.Context, executi
 			ExecutionID: executionId,
 			FinishedAt:  pgtype.Timestamptz{Time: now, Valid: true},
 		})
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		if err != nil {
 			return fmt.Errorf("failed to update queued execution result status: %w", err)
 		}
 	}
@@ -204,13 +197,8 @@ func (a PostgresExecutionController) AbortExecution(ctx context.Context, executi
 	return tx.Commit(ctx)
 }
 
-// CancelExecution marks an execution that is currently in an executing state that it
-// should be cancelled.
-// If no execution can be found that matches the passed ID, and is assigned to the passed
-// runner ID, and is in an appropriate state, then no error will be emitted and no action will
-// have been taken.
-// Executions can only be cancelled if they are currently in a Starting, Running, Paused, or
-// Resuming state.
+// CancelExecution finishes queued or assigned executions as canceled.
+// Executions already in progress move to stopping for the runner to finish.
 func (a PostgresExecutionController) CancelExecution(ctx context.Context, executionId string) error {
 	// Start a transaction for atomic operations
 	tx, err := a.db.Pool.Begin(ctx)
@@ -227,23 +215,21 @@ func (a PostgresExecutionController) CancelExecution(ctx context.Context, execut
 		ExecutionID: executionId,
 		StatusAt:    pgtype.Timestamptz{Time: now, Valid: true},
 	})
-
-	var runningUpdated bool
-	if err == nil {
-		// Update result status for running execution
-		err = qtx.CancelExecutionRunningResult(ctx, executionId)
-		if err == nil {
-			runningUpdated = true
-		}
+	if err != nil {
+		return fmt.Errorf("failed to update running execution status_at: %w", err)
 	}
 
-	// If no running execution was found, try to cancel queued execution
-	if !runningUpdated {
+	updated, err := qtx.CancelExecutionRunningResult(ctx, executionId)
+	if err != nil {
+		return fmt.Errorf("failed to update running execution result status: %w", err)
+	}
+
+	if updated == 0 {
 		err = qtx.CancelExecutionQueued(ctx, sqlc.CancelExecutionQueuedParams{
 			ExecutionID: executionId,
 			StatusAt:    pgtype.Timestamptz{Time: now, Valid: true},
 		})
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		if err != nil {
 			return fmt.Errorf("failed to update queued execution status_at: %w", err)
 		}
 
@@ -252,7 +238,7 @@ func (a PostgresExecutionController) CancelExecution(ctx context.Context, execut
 			ExecutionID: executionId,
 			FinishedAt:  pgtype.Timestamptz{Time: now, Valid: true},
 		})
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		if err != nil {
 			return fmt.Errorf("failed to update queued execution result status: %w", err)
 		}
 	}
