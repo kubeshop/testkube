@@ -26,20 +26,19 @@ func (l *WebsocketLoader) Load() (listeners common.Listeners, err error) {
 	return common.Listeners{l.Listener}, nil
 }
 
-func (l *WebsocketLoader) Add(conn *websocket.Conn) chan bool {
-	end := make(chan bool, 1)
-	id := uuid.NewString()
-
-	conn.SetCloseHandler(func(code int, text string) error {
-		l.Listener.RemoveWebsocket(id)
-
-		end <- true
-		return nil
-	})
-
-	ws := &Websocket{Id: id, Conn: conn, Events: testkube.AllEventTypes}
+// Serve sends the events to the connection and blocks until the client disconnects.
+func (l *WebsocketLoader) Serve(conn *websocket.Conn) {
+	ws := &Websocket{Id: uuid.NewString(), Conn: conn, Events: testkube.AllEventTypes}
 	l.Listener.AddWebsocket(ws)
+	defer ws.close()
+	defer l.Listener.RemoveWebsocket(ws.Id)
 
-	_ = ws.SendJSON(map[string]string{"message": "connected to Testkube Events", "id": id})
-	return end
+	_ = ws.SendJSON(map[string]string{"message": "connected to Testkube Events", "id": ws.Id})
+
+	// The library reports a close frame or a closed connection only from a read.
+	for {
+		if _, _, err := conn.NextReader(); err != nil {
+			return
+		}
+	}
 }

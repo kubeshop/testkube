@@ -14,9 +14,7 @@ func (s *TestkubeAPI) EventsStreamHandler() fiber.Handler {
 	return websocket.New(func(c *websocket.Conn) {
 		s.Log.Debugw("handling websocket connection", "id", c.Params("id"), "remoteAddr", c.RemoteAddr(), "localAddr", c.LocalAddr())
 
-		// wait for disconnect
-		// WebsocketLoader will add WebsocketListener which will send data to `c`
-		<-s.WebsocketLoader.Add(c)
+		s.WebsocketLoader.Serve(c)
 
 		s.Log.Debugw("websocket closed", "id", c.Params("id"))
 	})
