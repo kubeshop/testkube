@@ -119,6 +119,7 @@ func TestWorkflowExecutionExecutorController(t *testing.T) {
 					Spec: testworkflowsv1.TestWorkflowExecutionSpec{
 						TestWorkflow: &v1.LocalObjectReference{Name: "test-workflow"},
 						ExecutionRequest: &testworkflowsv1.TestWorkflowExecutionRequest{
+							Name: "release-42",
 							Target: &commonv1.Target{
 								SchedulerPolicy: commonv1.SchedulerPolicyOnlyWhenMatches,
 								Match: map[string][]string{
@@ -143,7 +144,8 @@ func TestWorkflowExecutionExecutorController(t *testing.T) {
 			},
 			expect: &cloud.ScheduleRequest{
 				Executions: []*cloud.ScheduleExecution{{
-					Selector: &cloud.ScheduleResourceSelector{Name: "test-workflow"},
+					Selector:      &cloud.ScheduleResourceSelector{Name: "test-workflow"},
+					ExecutionName: "release-42",
 					Targets: []*cloud.ExecutionTarget{{
 						SchedulerPolicy: string(commonv1.SchedulerPolicyOnlyWhenMatches),
 						Match: map[string]*cloud.ExecutionTargetLabels{

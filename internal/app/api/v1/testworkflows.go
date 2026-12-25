@@ -492,7 +492,7 @@ func (s *TestkubeAPI) ExecuteTestWorkflowHandler() fiber.Handler {
 
 		runningContext, user := testworkflowexecutor.GetNewRunningContext(request.RunningContext, request.ParentExecutionIds)
 
-		var scheduleExecution cloud.ScheduleExecution
+		scheduleExecution := cloud.ScheduleExecution{ExecutionName: request.Name}
 		if request.Target != nil {
 			target := commonmapper.MapTargetApiToGrpc(request.Target)
 			if request.Target.Match != nil {

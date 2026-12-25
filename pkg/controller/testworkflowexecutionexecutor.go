@@ -81,7 +81,7 @@ func testWorkflowExecutionExecutor(client client.Client, recorder events.EventRe
 		}
 		rc, user := testworkflowexecutor.GetNewRunningContext(runningContext, nil)
 
-		var scheduleExecution cloud.ScheduleExecution
+		scheduleExecution := cloud.ScheduleExecution{ExecutionName: twe.Spec.ExecutionRequest.Name}
 		if twe.Spec.ExecutionRequest.Target != nil {
 			target := &cloud.ExecutionTarget{
 				Replicate:       twe.Spec.ExecutionRequest.Target.Replicate,
