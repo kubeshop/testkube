@@ -576,3 +576,91 @@ func TestTestWorkflowResult_Clone(t *testing.T) {
 		})
 	}
 }
+
+func TestTestWorkflowResult_HealStatus_Groups(t *testing.T) {
+	const (
+		passed  = PASSED_TestWorkflowStepStatus
+		failed  = FAILED_TestWorkflowStepStatus
+		skipped = SKIPPED_TestWorkflowStepStatus
+		aborted = ABORTED_TestWorkflowStepStatus
+	)
+	leaf := func(ref string) TestWorkflowSignature { return TestWorkflowSignature{Ref: ref} }
+	group := func(ref string, children ...TestWorkflowSignature) TestWorkflowSignature {
+		return TestWorkflowSignature{Ref: ref, Children: children}
+	}
+	optional := func(sig TestWorkflowSignature) TestWorkflowSignature { sig.Optional = true; return sig }
+	negative := func(sig TestWorkflowSignature) TestWorkflowSignature { sig.Negative = true; return sig }
+
+	tests := []struct {
+		name      string
+		signature []TestWorkflowSignature
+		steps     map[string]TestWorkflowStepStatus
+		want      TestWorkflowStatus
+	}{
+		{
+			name:      "a failed step of an optional group does not fail the workflow",
+			signature: []TestWorkflowSignature{optional(group("lint", leaf("run"), leaf("artifacts"))), leaf("tests")},
+			steps:     map[string]TestWorkflowStepStatus{"lint": failed, "run": failed, "artifacts": passed, "tests": passed},
+			want:      PASSED_TestWorkflowStatus,
+		},
+		{
+			name:      "a failed step deeper in an optional group does not fail the workflow",
+			signature: []TestWorkflowSignature{optional(group("lint", group("inner", leaf("run"), leaf("next")))), leaf("tests")},
+			steps:     map[string]TestWorkflowStepStatus{"lint": failed, "inner": failed, "run": failed, "next": skipped, "tests": passed},
+			want:      PASSED_TestWorkflowStatus,
+		},
+		{
+			name:      "a failed step of a negative group that passed does not fail the workflow",
+			signature: []TestWorkflowSignature{negative(group("negative", leaf("run"), leaf("artifacts"))), leaf("tests")},
+			steps:     map[string]TestWorkflowStepStatus{"negative": passed, "run": failed, "artifacts": passed, "tests": passed},
+			want:      PASSED_TestWorkflowStatus,
+		},
+		{
+			name:      "a negative group that failed fails the workflow",
+			signature: []TestWorkflowSignature{negative(group("negative", leaf("run"), leaf("artifacts"))), leaf("tests")},
+			steps:     map[string]TestWorkflowStepStatus{"negative": failed, "run": passed, "artifacts": passed, "tests": skipped},
+			want:      FAILED_TestWorkflowStatus,
+		},
+		{
+			name:      "a failed step of a required group fails the workflow",
+			signature: []TestWorkflowSignature{group("lint", leaf("run"), leaf("artifacts")), leaf("tests")},
+			steps:     map[string]TestWorkflowStepStatus{"lint": failed, "run": failed, "artifacts": passed, "tests": skipped},
+			want:      FAILED_TestWorkflowStatus,
+		},
+		{
+			name:      "a failed step after an optional group fails the workflow",
+			signature: []TestWorkflowSignature{optional(group("lint", leaf("run"), leaf("artifacts"))), leaf("tests")},
+			steps:     map[string]TestWorkflowStepStatus{"lint": failed, "run": failed, "artifacts": passed, "tests": failed},
+			want:      FAILED_TestWorkflowStatus,
+		},
+		{
+			name:      "an aborted step of an optional group aborts the workflow",
+			signature: []TestWorkflowSignature{optional(group("lint", leaf("run"), leaf("artifacts"))), leaf("tests")},
+			steps:     map[string]TestWorkflowStepStatus{"lint": aborted, "run": aborted, "artifacts": skipped, "tests": skipped},
+			want:      ABORTED_TestWorkflowStatus,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var sigSequence []TestWorkflowSignature
+			for i := range tt.signature {
+				sigSequence = append(sigSequence, tt.signature[i].Sequence()...)
+			}
+			now := time.Date(2025, 3, 1, 10, 0, 0, 0, time.UTC)
+			r := &TestWorkflowResult{
+				StartedAt:      now,
+				FinishedAt:     now.Add(time.Minute),
+				Initialization: &TestWorkflowStepResult{Status: common.Ptr(passed)},
+				Steps:          map[string]TestWorkflowStepResult{},
+			}
+			for ref, status := range tt.steps {
+				r.Steps[ref] = TestWorkflowStepResult{Status: common.Ptr(status)}
+			}
+
+			r.HealStatus(sigSequence)
+
+			assert.Equal(t, tt.want, *r.Status)
+		})
+	}
+}
