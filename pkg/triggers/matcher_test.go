@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"testing"
+	"testing/synctest"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -1835,6 +1836,77 @@ func TestService_matchBlockedTriggerSkipsOnlyItself(t *testing.T) {
 			}
 
 			assert.Equal(t, events, started)
+		})
+	}
+}
+
+type httpClientFunc func(*http.Request) (*http.Response, error)
+
+func (f httpClientFunc) Do(req *http.Request) (*http.Response, error) { return f(req) }
+
+func TestService_match_WaitStopsWithContext(t *testing.T) {
+	const longSeconds = 60
+
+	tests := []struct {
+		name    string
+		probes  bool
+		timeout int32
+		cancel  bool
+		wantErr error
+	}{
+		{name: "conditions, caller cancels", timeout: longSeconds, cancel: true, wantErr: ErrConditionTimeout},
+		{name: "conditions, timeout is shorter than the delay", timeout: 1, wantErr: ErrConditionTimeout},
+		{name: "probes, caller cancels", probes: true, timeout: longSeconds, cancel: true, wantErr: ErrProbeTimeout},
+		{name: "probes, timeout is shorter than the delay", probes: true, timeout: 1, wantErr: ErrProbeTimeout},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				check := func() {
+					if tt.cancel {
+						cancel()
+					}
+				}
+
+				trigger := &internalTrigger{Name: "trigger", Namespace: "testkube", ResourceKind: "deployment", Events: []string{"modified"}}
+				if tt.probes {
+					trigger.Probes = &internalWaitProbes{Items: []internalProbe{{Host: "service"}}, Timeout: tt.timeout, Delay: longSeconds}
+				} else {
+					trigger.Conditions = &internalWaitConditions{Items: []internalCondition{{Type: "Available"}}, Timeout: tt.timeout, Delay: longSeconds}
+				}
+				s := &Service{
+					triggerExecutor: func(context.Context, *watcherEvent, *internalTrigger) error {
+						t.Error("the trigger must not start")
+						return nil
+					},
+					triggerStatus: map[statusKey]*triggerStatus{
+						newStatusKey(triggerSourceV1, "testkube", "trigger"): {trigger: trigger},
+					},
+					httpClient: httpClientFunc(func(*http.Request) (*http.Response, error) {
+						check()
+						return nil, errors.New("connection refused")
+					}),
+					logger:  log.DefaultLogger,
+					metrics: metrics.NewMetrics(),
+				}
+
+				// This context ends long after the timeout of the trigger and long before its delay.
+				limit, stop := context.WithTimeout(t.Context(), 10*defaultConditionsCheckBackoff)
+				defer stop()
+				err := s.match(ctx, &watcherEvent{
+					resource: "deployment", name: "test-deployment", Namespace: "testkube", eventType: "modified",
+					conditionsGetter: func() ([]testtriggersv1.TestTriggerCondition, error) {
+						check()
+						return nil, nil
+					},
+				})
+
+				require.ErrorIs(t, err, tt.wantErr)
+				assert.NoError(t, limit.Err(), "the wait must end with the context, not after the delay")
+			})
 		})
 	}
 }

@@ -17,6 +17,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"sync"
 	"testing"
 	"time"
 
@@ -38,6 +39,7 @@ import (
 type MockRegistry struct {
 	workers map[int64]*MockWorker
 	count   int64
+	mu      sync.Mutex
 }
 
 type MockWorker struct {
@@ -52,6 +54,8 @@ func NewMockRegistry() *MockRegistry {
 }
 
 func (r *MockRegistry) SetStatus(index int64, status *testkube.TestWorkflowStatus) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	if _, exists := r.workers[index]; !exists {
 		r.workers[index] = &MockWorker{}
 		r.count++
@@ -60,6 +64,8 @@ func (r *MockRegistry) SetStatus(index int64, status *testkube.TestWorkflowStatu
 }
 
 func (r *MockRegistry) SetAddress(index int64, address string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	if _, exists := r.workers[index]; !exists {
 		r.workers[index] = &MockWorker{}
 		r.count++
@@ -68,10 +74,14 @@ func (r *MockRegistry) SetAddress(index int64, address string) {
 }
 
 func (r *MockRegistry) Count() int64 {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	return r.count
 }
 
 func (r *MockRegistry) AllPaused() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	if r.count == 0 {
 		return false
 	}
@@ -84,6 +94,8 @@ func (r *MockRegistry) AllPaused() bool {
 }
 
 func (r *MockRegistry) Destroy(index int64) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	if _, exists := r.workers[index]; exists {
 		delete(r.workers, index)
 		r.count--
@@ -91,6 +103,8 @@ func (r *MockRegistry) Destroy(index int64) {
 }
 
 func (r *MockRegistry) Indexes() []int64 {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	indexes := make([]int64, 0, len(r.workers))
 	for idx := range r.workers {
 		indexes = append(indexes, idx)

@@ -24,6 +24,7 @@ import (
 	"github.com/kubeshop/testkube/pkg/mapper/services"
 	"github.com/kubeshop/testkube/pkg/mapper/statefulsets"
 	"github.com/kubeshop/testkube/pkg/operator/validation/tests/v1/testtrigger"
+	"github.com/kubeshop/testkube/pkg/retry"
 	"github.com/kubeshop/testkube/pkg/utils"
 )
 
@@ -243,7 +244,9 @@ outerLoop:
 				break outerLoop
 			}
 
-			time.Sleep(delay)
+			if err := retry.Sleep(ctx, delay); err != nil {
+				return "", err
+			}
 		}
 	}
 
