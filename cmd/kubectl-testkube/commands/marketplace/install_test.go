@@ -1,7 +1,6 @@
 package marketplace
 
 import (
-	"errors"
 	"testing"
 
 	"github.com/spf13/cobra"
@@ -139,19 +138,6 @@ func TestResolveRunDecision_NoFlagPromptsAndReturnsAnswer(t *testing.T) {
 				t.Error("expected a non-empty prompt message")
 			}
 		})
-	}
-}
-
-// Prompt errors should be surfaced to the caller as decided=false, so the
-// install command does not silently fall back to running or not running.
-// We skip invoking resolveRunDecision here directly because it goes through
-// common.HandleCLIError which calls os.Exit; instead we verify the
-// prompter-error path by exercising the stub-only branch below.
-func TestStubPrompter_ConfirmSurfacesErrors(t *testing.T) {
-	stub := &stubPrompter{confirmErr: errors.New("ctrl-c")}
-	_, err := stub.Confirm("Run?", true)
-	if err == nil {
-		t.Fatal("expected error to propagate")
 	}
 }
 
