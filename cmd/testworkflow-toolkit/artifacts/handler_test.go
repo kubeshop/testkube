@@ -4,8 +4,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	gomock "go.uber.org/mock/gomock"
 
 	"github.com/kubeshop/testkube/pkg/controlplaneclient"
@@ -151,4 +154,24 @@ func TestHandler_CloudUploader(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestHandler_NoFiles(t *testing.T) {
+	cachePath := filepath.Join(t.TempDir(), "cache")
+	tests := map[string]Processor{
+		"direct processor":     NewDirectProcessor(),
+		"tar processor":        NewTarProcessor("artifacts.tar.gz"),
+		"tar cached processor": NewTarCachedProcessor("artifacts.tar.gz", cachePath),
+	}
+
+	for name, processor := range tests {
+		t.Run(name, func(t *testing.T) {
+			// The client has no expectations, so an upload fails the test.
+			client := controlplaneclient.NewMockClient(gomock.NewController(t))
+			handler := NewHandler(NewCloudUploader(client, "env123", "exec123", "workflow123", "step123"), processor)
+			require.NoError(t, handler.Start())
+			assert.NoError(t, handler.End())
+		})
+	}
+	assert.NoFileExists(t, cachePath)
 }
