@@ -1,6 +1,9 @@
 package event
 
 import (
+	"slices"
+	"sync"
+
 	"go.uber.org/zap"
 
 	"github.com/kubeshop/testkube/pkg/event/kind/common"
@@ -18,17 +21,24 @@ func NewLoader() *loader {
 type loader struct {
 	Log     *zap.SugaredLogger
 	Loaders []common.ListenerLoader
+	mu      sync.Mutex
 }
 
-// RegisterLoader registers new loader
+// RegisterLoader registers a new loader. It is safe to call while the reconcile loop runs.
 func (s *loader) RegisterLoader(loader common.ListenerLoader) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.Loaders = append(s.Loaders, loader)
 }
 
 // Reconcile loop for reconciling listeners from different sources
 func (s *loader) Reconcile() (listeners common.Listeners) {
+	s.mu.Lock()
+	loaders := slices.Clone(s.Loaders)
+	s.mu.Unlock()
+
 	listeners = make(common.Listeners, 0)
-	for _, loader := range s.Loaders {
+	for _, loader := range loaders {
 		l, err := loader.Load()
 		log.Tracef(s.Log, "Got listeners from loader %T %+v\n", loader, l)
 
