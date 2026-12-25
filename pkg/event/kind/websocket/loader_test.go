@@ -1,6 +1,7 @@
 package websocket
 
 import (
+	"errors"
 	"net"
 	"testing"
 	"time"
@@ -14,7 +15,7 @@ import (
 
 const testTimeout = 10 * time.Second
 
-func TestLoader_Add(t *testing.T) {
+func TestLoader_Serve(t *testing.T) {
 	t.Run("adds connection to websockets pool", func(t *testing.T) {
 		l := NewWebsocketLoader()
 		url, _ := serveLoader(t, l)
@@ -34,6 +35,7 @@ func TestLoader_Add(t *testing.T) {
 		url, ended := serveLoader(t, l)
 		closed := connect(t, url)
 		open := connect(t, url)
+		snapshot := l.Listener.SnapshotWebsockets()
 
 		require.NoError(t, closed.WriteControl(fastwebsocket.CloseMessage,
 			fastwebsocket.FormatCloseMessage(fastwebsocket.CloseNormalClosure, ""), time.Now().Add(testTimeout)))
@@ -46,6 +48,23 @@ func TestLoader_Add(t *testing.T) {
 		websockets := l.Listener.SnapshotWebsockets()
 		require.Len(t, websockets, 1)
 		assert.Equal(t, open.id, websockets[0].Id)
+		assert.ErrorIs(t, snapshot[0].SendJSON("late event"), net.ErrClosed)
+	})
+
+	t.Run("ignores the messages of the client", func(t *testing.T) {
+		l := NewWebsocketLoader()
+		url, _ := serveLoader(t, l)
+		client := connect(t, url)
+		errPong := errors.New("pong")
+		client.SetPongHandler(func(string) error { return errPong })
+
+		require.NoError(t, client.WriteMessage(fastwebsocket.TextMessage, []byte("ignored")))
+		require.NoError(t, client.WriteControl(fastwebsocket.PingMessage, nil, time.Now().Add(testTimeout)))
+
+		// The server reads the frames in order, so the pong shows that it read past the message.
+		_, _, err := client.ReadMessage()
+		require.ErrorIs(t, err, errPong)
+		assert.Len(t, l.Listener.SnapshotWebsockets(), 1)
 	})
 }
 
@@ -76,26 +95,16 @@ func connect(t *testing.T, url string) testClient {
 	return testClient{Conn: conn, id: greeting.Id}
 }
 
-// serveLoader starts a server that adds each connection to the loader. The ended
-// channel receives a value when the loader reports the end of a connection.
+// serveLoader starts a server that serves each connection with the loader. The ended
+// channel receives a value when Serve returns.
 func serveLoader(t *testing.T, l *WebsocketLoader) (url string, ended <-chan bool) {
 	t.Helper()
 
 	ends := make(chan bool, 10)
 	app := fiber.New(fiber.Config{DisableStartupMessage: true})
 	app.Get("/", websocket.New(func(c *websocket.Conn) {
-		end := l.Add(c)
-		// The connection calls the close handler only while something reads from it.
-		for {
-			if _, _, err := c.ReadMessage(); err != nil {
-				break
-			}
-		}
-		select {
-		case v := <-end:
-			ends <- v
-		default:
-		}
+		l.Serve(c)
+		ends <- true
 	}))
 
 	var listenConfig net.ListenConfig
