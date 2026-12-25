@@ -17,7 +17,6 @@ import (
 func TestTestWorkflowTemplateFetcher_ConcurrentAccess(t *testing.T) {
 	// Create mock controller
 	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
 
 	// Create mock client
 	mockClient := testworkflowtemplateclient.NewMockTestWorkflowTemplateClient(ctrl)

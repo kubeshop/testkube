@@ -22,11 +22,8 @@ var aiToolEnvVars = []string{
 func clearAIToolEnv(t *testing.T) {
 	t.Helper()
 	for _, key := range aiToolEnvVars {
-		if orig, ok := os.LookupEnv(key); ok {
-			t.Cleanup(func() { os.Setenv(key, orig) })
-		} else {
-			t.Cleanup(func() { os.Unsetenv(key) })
-		}
+		// t.Setenv registers the cleanup that restores the variable.
+		t.Setenv(key, "")
 		os.Unsetenv(key)
 	}
 }

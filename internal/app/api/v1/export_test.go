@@ -129,7 +129,7 @@ func TestWriteTarEntry_GzipCompression(t *testing.T) {
 
 // --- Handler integration tests ---
 
-func setupExportTestServer(t *testing.T, maxSize int) (*fiber.App, *gomock.Controller, *testworkflow2.MockRepository, *testworkflow2.MockOutputRepository) {
+func setupExportTestServer(t *testing.T, maxSize int) (*fiber.App, *testworkflow2.MockRepository, *testworkflow2.MockOutputRepository) {
 	t.Helper()
 	ctrl := gomock.NewController(t)
 	mockRepo := testworkflow2.NewMockRepository(ctrl)
@@ -145,12 +145,11 @@ func setupExportTestServer(t *testing.T, maxSize int) (*fiber.App, *gomock.Contr
 	app := fiber.New()
 	app.Get("/export", s.ExportExecutionsHandler())
 
-	return app, ctrl, mockRepo, mockOutput
+	return app, mockRepo, mockOutput
 }
 
 func TestExportExecutionsHandler_InvalidSinceDate(t *testing.T) {
-	app, ctrl, _, _ := setupExportTestServer(t, 100*1024*1024)
-	defer ctrl.Finish()
+	app, _, _ := setupExportTestServer(t, 100*1024*1024)
 
 	req := httptest.NewRequestWithContext(context.Background(), "GET", "/export?since=not-a-date", nil)
 	resp, err := app.Test(req)
@@ -162,8 +161,7 @@ func TestExportExecutionsHandler_InvalidSinceDate(t *testing.T) {
 }
 
 func TestExportExecutionsHandler_EmptyExport(t *testing.T) {
-	app, ctrl, mockRepo, _ := setupExportTestServer(t, 100*1024*1024)
-	defer ctrl.Finish()
+	app, mockRepo, _ := setupExportTestServer(t, 100*1024*1024)
 
 	mockRepo.EXPECT().GetExecutions(gomock.Any(), gomock.Any()).Return(nil, nil)
 
@@ -194,8 +192,7 @@ func TestExportExecutionsHandler_EmptyExport(t *testing.T) {
 }
 
 func TestExportExecutionsHandler_WithExecutions(t *testing.T) {
-	app, ctrl, mockRepo, mockOutput := setupExportTestServer(t, 100*1024*1024)
-	defer ctrl.Finish()
+	app, mockRepo, mockOutput := setupExportTestServer(t, 100*1024*1024)
 
 	executions := []testkube.TestWorkflowExecution{
 		{
@@ -260,8 +257,7 @@ func TestExportExecutionsHandler_SizeLimitExceeded(t *testing.T) {
 	// Use a tiny limit so even a small execution exceeds it.
 	// With maxSize=10 the budget is exhausted after writing the execution
 	// JSON metadata, so the log read is skipped (capped by remaining budget).
-	app, ctrl, mockRepo, _ := setupExportTestServer(t, 10)
-	defer ctrl.Finish()
+	app, mockRepo, _ := setupExportTestServer(t, 10)
 
 	executions := []testkube.TestWorkflowExecution{
 		{
@@ -283,8 +279,7 @@ func TestExportExecutionsHandler_SizeLimitExceeded(t *testing.T) {
 
 func TestExportExecutionsHandler_SizeLimitFallback(t *testing.T) {
 	// exportArchiveMaxSize=0 should fall back to 100 MB
-	app, ctrl, mockRepo, _ := setupExportTestServer(t, 0)
-	defer ctrl.Finish()
+	app, mockRepo, _ := setupExportTestServer(t, 0)
 
 	mockRepo.EXPECT().GetExecutions(gomock.Any(), gomock.Any()).Return(nil, nil)
 
@@ -296,8 +291,7 @@ func TestExportExecutionsHandler_SizeLimitFallback(t *testing.T) {
 }
 
 func TestExportExecutionsHandler_ValidSinceDate(t *testing.T) {
-	app, ctrl, mockRepo, _ := setupExportTestServer(t, 100*1024*1024)
-	defer ctrl.Finish()
+	app, mockRepo, _ := setupExportTestServer(t, 100*1024*1024)
 
 	mockRepo.EXPECT().GetExecutions(gomock.Any(), gomock.Any()).Return(nil, nil)
 
@@ -309,8 +303,7 @@ func TestExportExecutionsHandler_ValidSinceDate(t *testing.T) {
 }
 
 func TestExportExecutionsHandler_ValidSinceDateRFC3339(t *testing.T) {
-	app, ctrl, mockRepo, _ := setupExportTestServer(t, 100*1024*1024)
-	defer ctrl.Finish()
+	app, mockRepo, _ := setupExportTestServer(t, 100*1024*1024)
 
 	mockRepo.EXPECT().GetExecutions(gomock.Any(), gomock.Any()).Return(nil, nil)
 
@@ -324,8 +317,7 @@ func TestExportExecutionsHandler_ValidSinceDateRFC3339(t *testing.T) {
 func TestExportExecutionsHandler_LogReadFailure(t *testing.T) {
 	// When log reading fails, the execution JSON should still be present in
 	// the archive but no log entry should be written.
-	app, ctrl, mockRepo, mockOutput := setupExportTestServer(t, 100*1024*1024)
-	defer ctrl.Finish()
+	app, mockRepo, mockOutput := setupExportTestServer(t, 100*1024*1024)
 
 	executions := []testkube.TestWorkflowExecution{
 		{
@@ -376,8 +368,7 @@ func TestExportExecutionsHandler_LogReadFailure(t *testing.T) {
 func TestExportExecutionsHandler_MultipleWorkflowSequences(t *testing.T) {
 	// Verify that sequences.json correctly tracks the highest execution number
 	// across multiple workflows.
-	app, ctrl, mockRepo, mockOutput := setupExportTestServer(t, 100*1024*1024)
-	defer ctrl.Finish()
+	app, mockRepo, mockOutput := setupExportTestServer(t, 100*1024*1024)
 
 	executions := []testkube.TestWorkflowExecution{
 		{Id: "exec-a1", Number: 3, Workflow: &testkube.TestWorkflow{Name: "workflow-a"}},
@@ -438,8 +429,7 @@ func TestExportExecutionsHandler_BudgetCappedLogRead(t *testing.T) {
 	// capped to remaining+1 bytes via LimitReader — when that capped
 	// data is written to the tar archive, buf.Len() exceeds maxSize
 	// and 413 is returned.
-	app, ctrl, mockRepo, mockOutput := setupExportTestServer(t, 300)
-	defer ctrl.Finish()
+	app, mockRepo, mockOutput := setupExportTestServer(t, 300)
 
 	executions := []testkube.TestWorkflowExecution{
 		{
@@ -467,8 +457,7 @@ func TestExportExecutionsHandler_BudgetCappedLogRead(t *testing.T) {
 
 func TestExportExecutionsHandler_GetExecutionsError(t *testing.T) {
 	// When GetExecutions returns an error, the handler should return 500.
-	app, ctrl, mockRepo, _ := setupExportTestServer(t, 100*1024*1024)
-	defer ctrl.Finish()
+	app, mockRepo, _ := setupExportTestServer(t, 100*1024*1024)
 
 	mockRepo.EXPECT().GetExecutions(gomock.Any(), gomock.Any()).
 		Return(nil, fmt.Errorf("database connection lost"))
@@ -482,8 +471,7 @@ func TestExportExecutionsHandler_GetExecutionsError(t *testing.T) {
 func TestExportExecutionsHandler_NoWorkflow(t *testing.T) {
 	// Executions without a Workflow set should not trigger log reads
 	// or sequence tracking, and should still be included in the archive.
-	app, ctrl, mockRepo, _ := setupExportTestServer(t, 100*1024*1024)
-	defer ctrl.Finish()
+	app, mockRepo, _ := setupExportTestServer(t, 100*1024*1024)
 
 	executions := []testkube.TestWorkflowExecution{
 		{
@@ -532,8 +520,7 @@ func TestExportExecutionsHandler_PostGzipCloseRecheck(t *testing.T) {
 	// Set limit that is large enough for mid-write check but will be
 	// exceeded after gzip finalization (Close() flushes remaining data).
 	// We use a moderate limit and a payload designed to be right at the edge.
-	app, ctrl, mockRepo, mockOutput := setupExportTestServer(t, 200)
-	defer ctrl.Finish()
+	app, mockRepo, mockOutput := setupExportTestServer(t, 200)
 
 	// Create execution data that compresses to roughly the limit
 	executions := []testkube.TestWorkflowExecution{

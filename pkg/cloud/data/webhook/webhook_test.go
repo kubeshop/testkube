@@ -13,7 +13,6 @@ import (
 
 func TestCloudRepository_CollectExecutionResult(t *testing.T) {
 	mockCtrl := gomock.NewController(t)
-	defer mockCtrl.Finish()
 
 	mockExecutor := executor.NewMockExecutor(mockCtrl)
 	repo := &CloudRepository{mockExecutor}

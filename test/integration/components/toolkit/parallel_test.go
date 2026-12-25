@@ -83,19 +83,9 @@ func setupTestWithControlPlane(t *testing.T, namespace string) (*mockControlPlan
 	require.NoError(t, err, "Failed to start mock control plane")
 
 	// Update TK_CFG to use this control plane
-	oldTkCfg := os.Getenv("TK_CFG")
-	configureTKConfigForNamespace(namespace, port)
+	configureTKConfigForNamespace(t, namespace, port)
 
-	cleanup := func() {
-		cp.stop()
-		if oldTkCfg != "" {
-			os.Setenv("TK_CFG", oldTkCfg)
-		} else {
-			os.Unsetenv("TK_CFG")
-		}
-	}
-
-	return cp, port, cleanup
+	return cp, port, cp.stop
 }
 
 func TestParallelSimpleCountDistribution_Integration(t *testing.T) {
@@ -688,7 +678,7 @@ func createNamespaceInCluster(t *testing.T, name string) *corev1.Namespace {
 }
 
 // configureTKConfigForNamespace updates the TK_CFG environment variable
-func configureTKConfigForNamespace(namespace string, port int) {
+func configureTKConfigForNamespace(t *testing.T, namespace string, port int) {
 	config := fmt.Sprintf(`{
 		"w": {"n": "test"},
 		"r": {"i": "test", "r": "test-root", "f": "test"},
@@ -697,7 +687,7 @@ func configureTKConfigForNamespace(namespace string, port int) {
 		"W": {"n": "%s"}
 	}`, time.Now().Format(time.RFC3339), port, namespace)
 
-	os.Setenv("TK_CFG", config)
+	t.Setenv("TK_CFG", config)
 }
 
 // waitForNamespaceReady waits for the namespace to be active

@@ -17,7 +17,6 @@ import (
 
 func TestJUnitPostProcessor_Add(t *testing.T) {
 	mockCtrl := gomock.NewController(t)
-	defer mockCtrl.Finish()
 
 	tests := []struct {
 		name  string
@@ -68,7 +67,6 @@ func TestJUnitPostProcessor_Add(t *testing.T) {
 
 func TestJUnitPostProcessor_Add_WithPathPrefix(t *testing.T) {
 	mockCtrl := gomock.NewController(t)
-	defer mockCtrl.Finish()
 
 	mockFS := filesystem.NewMockFileSystem(mockCtrl)
 	mockClient := controlplaneclient.NewMockClient(mockCtrl)
@@ -138,9 +136,6 @@ func TestIsXMLFile(t *testing.T) {
 }
 
 func TestIsJUnitReport(t *testing.T) {
-	mockCtrl := gomock.NewController(t)
-	defer mockCtrl.Finish()
-
 	tests := []struct {
 		name string
 		file fs.File
