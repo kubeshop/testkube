@@ -14,10 +14,10 @@ import (
 	"github.com/kubeshop/testkube/pkg/api/v1/testkube"
 	"github.com/kubeshop/testkube/pkg/cloud"
 	"github.com/kubeshop/testkube/pkg/event"
-	"github.com/kubeshop/testkube/pkg/event/bus"
 	"github.com/kubeshop/testkube/pkg/newclients/testworkflowclient"
 	"github.com/kubeshop/testkube/pkg/newclients/testworkflowtemplateclient"
 	"github.com/kubeshop/testkube/pkg/repository/testworkflow"
+	"github.com/kubeshop/testkube/pkg/test/eventbus"
 )
 
 func TestEnqueuerExecuteFetchesWorkflowOnceByName(t *testing.T) {
@@ -25,7 +25,7 @@ func TestEnqueuerExecuteFetchesWorkflowOnceByName(t *testing.T) {
 	workflowRepo := testworkflowclient.NewMockTestWorkflowClient(ctrl)
 	templateRepo := testworkflowtemplateclient.NewMockTestWorkflowTemplateClient(ctrl)
 	executionRepo := testworkflow.NewMockRepository(ctrl)
-	emitter := event.NewEmitter(bus.NewEventBusMock(), nil, "agentevents", "", event.DefaultEventTTL, event.DefaultEventCacheCapacity)
+	emitter := event.NewEmitter(eventbus.NewEventBusMock(), nil, "agentevents", "", event.DefaultEventTTL, event.DefaultEventCacheCapacity)
 
 	wf := &testkube.TestWorkflow{
 		Name: "wf-one",
@@ -58,7 +58,7 @@ func TestEnqueuerExecuteDoesNotRefetchWorkflowsAfterList(t *testing.T) {
 	workflowRepo := testworkflowclient.NewMockTestWorkflowClient(ctrl)
 	templateRepo := testworkflowtemplateclient.NewMockTestWorkflowTemplateClient(ctrl)
 	executionRepo := testworkflow.NewMockRepository(ctrl)
-	emitter := event.NewEmitter(bus.NewEventBusMock(), nil, "agentevents", "", event.DefaultEventTTL, event.DefaultEventCacheCapacity)
+	emitter := event.NewEmitter(eventbus.NewEventBusMock(), nil, "agentevents", "", event.DefaultEventTTL, event.DefaultEventCacheCapacity)
 
 	labels := map[string]string{"app": "probe"}
 	workflows := []testkube.TestWorkflow{

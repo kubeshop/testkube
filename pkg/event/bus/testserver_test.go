@@ -9,7 +9,7 @@ import (
 
 func TestServerRestart(t *testing.T) {
 	// given NATS server
-	s, nc := TestServerWithConnection(t)
+	s, nc := runTestNATSServer(t)
 	defer s.Shutdown()
 
 	// and NATS Subscription

@@ -1,17 +1,50 @@
 package bus
 
 import (
+	"os"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/nats-io/nats-server/v2/server"
+	natsserver "github.com/nats-io/nats-server/v2/test"
 	"github.com/nats-io/nats.go"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/kubeshop/testkube/pkg/api/v1/testkube"
 )
+
+func runTestNATSServer(t *testing.T) (*server.Server, *nats.Conn) {
+	t.Helper()
+
+	opts := &natsserver.DefaultTestOptions
+	opts.JetStream = true
+	opts.Port = -1
+	opts.Debug = true
+
+	dir, err := os.MkdirTemp("", "nats-*")
+	if err != nil {
+		panic(err)
+	}
+	t.Cleanup(func() {
+		_ = os.RemoveAll(dir)
+	})
+	opts.StoreDir = dir
+
+	ns := natsserver.RunServer(opts)
+	ns.EnableJetStream(&server.JetStreamConfig{
+		StoreDir: dir,
+	})
+
+	nc, err := nats.Connect(ns.ClientURL())
+	if err != nil {
+		panic(err)
+	}
+
+	return ns, nc
+}
 
 // makeTestBus starts an embedded NATS server and returns a NATSBus whose
 // ConnectionConfig points at that server (so reconnect() can create a new
@@ -21,7 +54,7 @@ import (
 func makeTestBus(t *testing.T) (*NATSBus, *nats.Conn) {
 	t.Helper()
 
-	ns, nc := TestServerWithConnection(t)
+	ns, nc := runTestNATSServer(t)
 	t.Cleanup(func() { ns.Shutdown() })
 
 	ec, err := nats.NewEncodedConn(nc, nats.JSON_ENCODER) //nolint:staticcheck

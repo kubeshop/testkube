@@ -22,11 +22,11 @@ import (
 	"github.com/kubeshop/testkube/internal/app/api/metrics"
 	intconfig "github.com/kubeshop/testkube/internal/config"
 	"github.com/kubeshop/testkube/pkg/api/v1/testkube"
-	"github.com/kubeshop/testkube/pkg/event/bus"
 	"github.com/kubeshop/testkube/pkg/log"
 	"github.com/kubeshop/testkube/pkg/newclients/testtriggerclient"
 	"github.com/kubeshop/testkube/pkg/newclients/workflowtriggerclient"
 	faketestkube "github.com/kubeshop/testkube/pkg/operator/clientset/versioned/fake"
+	"github.com/kubeshop/testkube/pkg/test/eventbus"
 )
 
 func newWatcherTestService(clientset *fake.Clientset, testKubeClientset *faketestkube.Clientset, namespace string) *Service {
@@ -35,7 +35,7 @@ func newWatcherTestService(clientset *fake.Clientset, testKubeClientset *faketes
 		clientset:         clientset,
 		testKubeClientset: testKubeClientset,
 		logger:            log.DefaultLogger,
-		eventsBus:         &bus.EventBusMock{},
+		eventsBus:         &eventbus.EventBusMock{},
 		metrics:           metrics.NewMetrics(),
 		proContext:        &intconfig.ProContext{},
 		testkubeNamespace: namespace,
@@ -149,7 +149,7 @@ func TestService_startCloudTestTriggerWatchPreservesResourceRef(t *testing.T) {
 		triggerStatus:      make(map[statusKey]*triggerStatus),
 		testTriggersClient: testTriggersClient,
 		logger:             log.DefaultLogger,
-		eventsBus:          &bus.EventBusMock{},
+		eventsBus:          &eventbus.EventBusMock{},
 		metrics:            metrics.NewMetrics(),
 		proContext:         &intconfig.ProContext{EnvID: "env-1"},
 		testkubeNamespace:  namespace,
@@ -208,7 +208,7 @@ func TestService_startCloudTestTriggerWatch_UsesWatcherNamespaces(t *testing.T) 
 		triggerStatus:      make(map[statusKey]*triggerStatus),
 		testTriggersClient: testTriggersClient,
 		logger:             log.DefaultLogger,
-		eventsBus:          &bus.EventBusMock{},
+		eventsBus:          &eventbus.EventBusMock{},
 		metrics:            metrics.NewMetrics(),
 		proContext:         &intconfig.ProContext{EnvID: "env-1"},
 		scraperInterval:    time.Hour,
@@ -254,7 +254,7 @@ func TestService_startCloudTestTriggerWatch_PreservesContentSelector(t *testing.
 		triggerStatus:      make(map[statusKey]*triggerStatus),
 		testTriggersClient: testTriggersClient,
 		logger:             log.DefaultLogger,
-		eventsBus:          &bus.EventBusMock{},
+		eventsBus:          &eventbus.EventBusMock{},
 		metrics:            metrics.NewMetrics(),
 		proContext:         &intconfig.ProContext{EnvID: "env-1"},
 		scraperInterval:    time.Hour,
@@ -302,7 +302,7 @@ func TestService_startCloudWorkflowTriggerWatch_UsesWatcherNamespaces(t *testing
 		triggerStatus:          make(map[statusKey]*triggerStatus),
 		workflowTriggersClient: workflowClient,
 		logger:                 log.DefaultLogger,
-		eventsBus:              &bus.EventBusMock{},
+		eventsBus:              &eventbus.EventBusMock{},
 		metrics:                metrics.NewMetrics(),
 		proContext:             &intconfig.ProContext{EnvID: "env-1"},
 		scraperInterval:        time.Hour,
@@ -359,7 +359,7 @@ func TestService_startCloudTestTriggerWatch_PreservesFailedNamespaceSnapshot(t *
 		triggerStatus:      make(map[statusKey]*triggerStatus),
 		testTriggersClient: testTriggersClient,
 		logger:             log.DefaultLogger,
-		eventsBus:          &bus.EventBusMock{},
+		eventsBus:          &eventbus.EventBusMock{},
 		metrics:            metrics.NewMetrics(),
 		proContext:         &intconfig.ProContext{EnvID: "env-1"},
 		scraperInterval:    20 * time.Millisecond,
@@ -415,7 +415,7 @@ func TestService_startCloudWorkflowTriggerWatch_PreservesFailedNamespaceSnapshot
 		triggerStatus:          make(map[statusKey]*triggerStatus),
 		workflowTriggersClient: workflowClient,
 		logger:                 log.DefaultLogger,
-		eventsBus:              &bus.EventBusMock{},
+		eventsBus:              &eventbus.EventBusMock{},
 		metrics:                metrics.NewMetrics(),
 		proContext:             &intconfig.ProContext{EnvID: "env-1"},
 		scraperInterval:        20 * time.Millisecond,
@@ -487,7 +487,7 @@ func TestService_startCloudTestTriggerWatch_DoesNotOverwriteWildcardDataOnNamesp
 		triggerStatus:      make(map[statusKey]*triggerStatus),
 		testTriggersClient: testTriggersClient,
 		logger:             log.DefaultLogger,
-		eventsBus:          &bus.EventBusMock{},
+		eventsBus:          &eventbus.EventBusMock{},
 		metrics:            metrics.NewMetrics(),
 		proContext:         &intconfig.ProContext{EnvID: "env-1"},
 		scraperInterval:    20 * time.Millisecond,
@@ -539,7 +539,7 @@ func TestService_startCloudWorkflowTriggerWatch_DoesNotOverwriteWildcardDataOnNa
 		triggerStatus:          make(map[statusKey]*triggerStatus),
 		workflowTriggersClient: workflowClient,
 		logger:                 log.DefaultLogger,
-		eventsBus:              &bus.EventBusMock{},
+		eventsBus:              &eventbus.EventBusMock{},
 		metrics:                metrics.NewMetrics(),
 		proContext:             &intconfig.ProContext{EnvID: "env-1"},
 		scraperInterval:        20 * time.Millisecond,
@@ -631,7 +631,7 @@ func TestService_eventHandlers_deleteTombstone(t *testing.T) {
 	namespace := "testkube"
 	clientset := fake.NewClientset()
 	testKubeClientset := faketestkube.NewSimpleClientset()
-	eventsBus := bus.NewEventBusMock()
+	eventsBus := eventbus.NewEventBusMock()
 	published := make(chan testkube.Event, 10)
 	require.NoError(t, eventsBus.Subscribe("test-queue", func(e testkube.Event) error {
 		published <- e

@@ -15,11 +15,11 @@ import (
 	"k8s.io/client-go/kubernetes/fake"
 
 	"github.com/kubeshop/testkube/pkg/api/v1/testkube"
-	"github.com/kubeshop/testkube/pkg/event/bus"
 	"github.com/kubeshop/testkube/pkg/event/kind/common"
 	"github.com/kubeshop/testkube/pkg/event/kind/dummy"
 	"github.com/kubeshop/testkube/pkg/event/kind/k8sevent"
 	"github.com/kubeshop/testkube/pkg/repository/leasebackend"
+	"github.com/kubeshop/testkube/pkg/test/eventbus"
 )
 
 func init() {
@@ -50,7 +50,7 @@ func startListening(t *testing.T, emitter *Emitter) {
 func TestEmitter_Register(t *testing.T) {
 	t.Run("Register adds new listener", func(t *testing.T) {
 		// given
-		eventBus := bus.NewEventBusMock()
+		eventBus := eventbus.NewEventBusMock()
 		mockCtrl := gomock.NewController(t)
 		defer mockCtrl.Finish()
 		mockLeaseRepository := leasebackend.NewMockRepository(mockCtrl)
@@ -69,7 +69,7 @@ func TestEmitter_Register(t *testing.T) {
 func TestEmitter_Listen(t *testing.T) {
 	t.Run("listener handles only given events based on selectors", inBubble(func(t *testing.T) {
 		// given
-		eventBus := bus.NewEventBusMock()
+		eventBus := eventbus.NewEventBusMock()
 		mockCtrl := gomock.NewController(t)
 		defer mockCtrl.Finish()
 		mockLeaseRepository := leasebackend.NewMockRepository(mockCtrl)
@@ -109,7 +109,7 @@ func TestEmitter_Listen(t *testing.T) {
 func TestEmitter_Notify(t *testing.T) {
 	t.Run("notifies listeners in queue groups", inBubble(func(t *testing.T) {
 		// given
-		eventBus := bus.NewEventBusMock()
+		eventBus := eventbus.NewEventBusMock()
 		mockCtrl := gomock.NewController(t)
 		defer mockCtrl.Finish()
 		mockLeaseRepository := leasebackend.NewMockRepository(mockCtrl)
@@ -142,7 +142,7 @@ func TestEmitter_Notify(t *testing.T) {
 func TestEmitter_NotifyBecome(t *testing.T) {
 	t.Run("notifies listeners in queue groups for become events", inBubble(func(t *testing.T) {
 		// given
-		eventBus := bus.NewEventBusMock()
+		eventBus := eventbus.NewEventBusMock()
 		mockCtrl := gomock.NewController(t)
 		defer mockCtrl.Finish()
 		mockLeaseRepository := leasebackend.NewMockRepository(mockCtrl)
@@ -178,7 +178,7 @@ func TestEmitter_NotifyBecome(t *testing.T) {
 
 func TestEmitter_GroupedListenersReceiveQueuedAndStartedWorkflowEvents(t *testing.T) {
 	t.Run("grouped listeners match queue and start workflow events", inBubble(func(t *testing.T) {
-		eventBus := bus.NewEventBusMock()
+		eventBus := eventbus.NewEventBusMock()
 		mockCtrl := gomock.NewController(t)
 		defer mockCtrl.Finish()
 		mockLeaseRepository := leasebackend.NewMockRepository(mockCtrl)
@@ -235,7 +235,7 @@ func TestEmitter_Listen_reconciliation(t *testing.T) {
 	const reconcileInterval = 100 * time.Millisecond
 
 	t.Run("emitter refresh listeners in reconcile loop", inBubble(func(t *testing.T) {
-		eventBus := bus.NewEventBusMock()
+		eventBus := eventbus.NewEventBusMock()
 		mockCtrl := gomock.NewController(t)
 		defer mockCtrl.Finish()
 		mockLeaseRepository := leasebackend.NewMockRepository(mockCtrl)
@@ -262,7 +262,7 @@ func TestEmitter_Listen_reconciliation(t *testing.T) {
 	}))
 
 	t.Run("emitter updates listeners in reconcile loop", inBubble(func(t *testing.T) {
-		eventBus := bus.NewEventBusMock()
+		eventBus := eventbus.NewEventBusMock()
 		mockCtrl := gomock.NewController(t)
 		defer mockCtrl.Finish()
 		mockLeaseRepository := leasebackend.NewMockRepository(mockCtrl)
@@ -293,7 +293,7 @@ func TestEmitter_Listen_reconciliation(t *testing.T) {
 	}))
 
 	t.Run("emitter remove listeners in reconcile loop", inBubble(func(t *testing.T) {
-		eventBus := bus.NewEventBusMock()
+		eventBus := eventbus.NewEventBusMock()
 		mockCtrl := gomock.NewController(t)
 		defer mockCtrl.Finish()
 		mockLeaseRepository := leasebackend.NewMockRepository(mockCtrl)
@@ -332,7 +332,7 @@ func TestEmitterCreatesK8sEvents(t *testing.T) {
 	t.Parallel()
 
 	synctest.Test(t, func(t *testing.T) {
-		eventBus := bus.NewEventBusMock()
+		eventBus := eventbus.NewEventBusMock()
 		mockCtrl := gomock.NewController(t)
 		defer mockCtrl.Finish()
 		mockLeaseRepository := leasebackend.NewMockRepository(mockCtrl)
@@ -463,7 +463,7 @@ func TestEmitter_eventTopic(t *testing.T) {
 func TestEmitter_Idempotency(t *testing.T) {
 	t.Run("should process event with same ID only once", inBubble(func(t *testing.T) {
 		// given
-		eventBus := bus.NewEventBusMock()
+		eventBus := eventbus.NewEventBusMock()
 		mockCtrl := gomock.NewController(t)
 		defer mockCtrl.Finish()
 		mockLeaseRepository := leasebackend.NewMockRepository(mockCtrl)
@@ -496,7 +496,7 @@ func TestEmitter_Idempotency(t *testing.T) {
 
 	t.Run("should process events with different IDs", inBubble(func(t *testing.T) {
 		// given
-		eventBus := bus.NewEventBusMock()
+		eventBus := eventbus.NewEventBusMock()
 		mockCtrl := gomock.NewController(t)
 		defer mockCtrl.Finish()
 		mockLeaseRepository := leasebackend.NewMockRepository(mockCtrl)
@@ -525,7 +525,7 @@ func TestEmitter_Idempotency(t *testing.T) {
 
 	t.Run("should process event without ID normally", inBubble(func(t *testing.T) {
 		// given
-		eventBus := bus.NewEventBusMock()
+		eventBus := eventbus.NewEventBusMock()
 		mockCtrl := gomock.NewController(t)
 		defer mockCtrl.Finish()
 		mockLeaseRepository := leasebackend.NewMockRepository(mockCtrl)
@@ -562,7 +562,7 @@ func TestEmitter_MultipleWebhooksWithDifferentEventTypes(t *testing.T) {
 		// where webhooks don't send events when multiple webhooks with different event types are configured
 
 		// given
-		eventBus := bus.NewEventBusMock()
+		eventBus := eventbus.NewEventBusMock()
 		mockCtrl := gomock.NewController(t)
 		defer mockCtrl.Finish()
 		mockLeaseRepository := leasebackend.NewMockRepository(mockCtrl)
@@ -641,7 +641,7 @@ func TestEmitter_ThreeWebhooksRealScenario(t *testing.T) {
 		// where three webhooks are configured and an end-testworkflow-success event fires
 
 		// given
-		eventBus := bus.NewEventBusMock()
+		eventBus := eventbus.NewEventBusMock()
 		mockCtrl := gomock.NewController(t)
 		defer mockCtrl.Finish()
 		mockLeaseRepository := leasebackend.NewMockRepository(mockCtrl)
@@ -742,7 +742,7 @@ func TestEmitter_ThreeWebhooksRealScenario(t *testing.T) {
 
 func TestEmitterLeaseClusterID(t *testing.T) {
 	t.Run("default lease cluster ID", func(t *testing.T) {
-		eventBus := bus.NewEventBusMock()
+		eventBus := eventbus.NewEventBusMock()
 		mockCtrl := gomock.NewController(t)
 		defer mockCtrl.Finish()
 		mockLeaseRepo := leasebackend.NewMockRepository(mockCtrl)
@@ -752,7 +752,7 @@ func TestEmitterLeaseClusterID(t *testing.T) {
 	})
 
 	t.Run("WithLeaseClusterID overrides default", func(t *testing.T) {
-		eventBus := bus.NewEventBusMock()
+		eventBus := eventbus.NewEventBusMock()
 		mockCtrl := gomock.NewController(t)
 		defer mockCtrl.Finish()
 		mockLeaseRepo := leasebackend.NewMockRepository(mockCtrl)
@@ -762,7 +762,7 @@ func TestEmitterLeaseClusterID(t *testing.T) {
 	})
 
 	t.Run("WithLeaseClusterID empty string does not override", func(t *testing.T) {
-		eventBus := bus.NewEventBusMock()
+		eventBus := eventbus.NewEventBusMock()
 		mockCtrl := gomock.NewController(t)
 		defer mockCtrl.Finish()
 		mockLeaseRepo := leasebackend.NewMockRepository(mockCtrl)
@@ -772,7 +772,7 @@ func TestEmitterLeaseClusterID(t *testing.T) {
 	})
 
 	t.Run("SetLeaseClusterID overrides after construction", func(t *testing.T) {
-		eventBus := bus.NewEventBusMock()
+		eventBus := eventbus.NewEventBusMock()
 		mockCtrl := gomock.NewController(t)
 		defer mockCtrl.Finish()
 		mockLeaseRepo := leasebackend.NewMockRepository(mockCtrl)
@@ -783,7 +783,7 @@ func TestEmitterLeaseClusterID(t *testing.T) {
 	})
 
 	t.Run("SetLeaseClusterID empty string does not override", func(t *testing.T) {
-		eventBus := bus.NewEventBusMock()
+		eventBus := eventbus.NewEventBusMock()
 		mockCtrl := gomock.NewController(t)
 		defer mockCtrl.Finish()
 		mockLeaseRepo := leasebackend.NewMockRepository(mockCtrl)
@@ -794,7 +794,7 @@ func TestEmitterLeaseClusterID(t *testing.T) {
 	})
 
 	t.Run("leaseCheck uses overridden lease cluster ID in TryAcquire", func(t *testing.T) {
-		eventBus := bus.NewEventBusMock()
+		eventBus := eventbus.NewEventBusMock()
 		mockCtrl := gomock.NewController(t)
 		defer mockCtrl.Finish()
 		mockLeaseRepo := leasebackend.NewMockRepository(mockCtrl)
@@ -813,7 +813,7 @@ func TestEmitterLeaseClusterID(t *testing.T) {
 
 func TestEmitterReconcileInterval(t *testing.T) {
 	t.Run("default reconcile interval", func(t *testing.T) {
-		eventBus := bus.NewEventBusMock()
+		eventBus := eventbus.NewEventBusMock()
 		mockCtrl := gomock.NewController(t)
 		defer mockCtrl.Finish()
 		mockLeaseRepo := leasebackend.NewMockRepository(mockCtrl)
@@ -823,7 +823,7 @@ func TestEmitterReconcileInterval(t *testing.T) {
 	})
 
 	t.Run("WithReconcileInterval overrides default", func(t *testing.T) {
-		eventBus := bus.NewEventBusMock()
+		eventBus := eventbus.NewEventBusMock()
 		mockCtrl := gomock.NewController(t)
 		defer mockCtrl.Finish()
 		mockLeaseRepo := leasebackend.NewMockRepository(mockCtrl)
@@ -833,7 +833,7 @@ func TestEmitterReconcileInterval(t *testing.T) {
 	})
 
 	t.Run("WithReconcileInterval non-positive does not override", func(t *testing.T) {
-		eventBus := bus.NewEventBusMock()
+		eventBus := eventbus.NewEventBusMock()
 		mockCtrl := gomock.NewController(t)
 		defer mockCtrl.Finish()
 		mockLeaseRepo := leasebackend.NewMockRepository(mockCtrl)
@@ -874,7 +874,7 @@ func TestEmitter_CauseEvents(t *testing.T) {
 
 	listeners := make([]*dummy.DummyListener, len(tests))
 	synctest.Test(t, func(t *testing.T) {
-		eventBus := bus.NewEventBusMock()
+		eventBus := eventbus.NewEventBusMock()
 		mockCtrl := gomock.NewController(t)
 		t.Cleanup(mockCtrl.Finish)
 		mockLeaseRepository := leasebackend.NewMockRepository(mockCtrl)
