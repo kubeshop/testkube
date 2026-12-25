@@ -14,8 +14,6 @@ metadata:
   annotations:
     testkube.io/description: "Quality-loop check of testkube-cloud-api: checks that the unit tests of the web dashboard pass."
 spec:
-  system:
-    pureByDefault: true
   config:
     revision:
       description: Git ref to clone (branch, tag, or SHA). Quality Loop injects the
@@ -34,39 +32,78 @@ spec:
   container:
     workingDir: /data/repo/js
     image: node:24-bookworm
-    env:
-    - name: npm_config_cache
-      value: /root/.npm
     resources:
-      limits:
-        # Above the request so test peaks can use spare node CPU.
-        cpu: 6
-        memory: 6Gi
       requests:
-        cpu: 4
-        memory: 4Gi
+        cpu: 256m
+        memory: 256Mi
   job:
     activeDeadlineSeconds: 1200
   steps:
-  - name: Install
-    shell: corepack enable npm && npm ci --prefer-offline
-    cache:
-      key: cloud-web-unit-v1-npm-{{hash_files("/data/repo/js/package-lock.json")}}
-      restoreKeys:
-      - cloud-web-unit-v1-npm-
-      paths:
-      - /root/.npm/_cacache
   - name: Test
+    parallel:
+      description: 'Shard {{ index + 1 }}/{{ count }}'
+      count: 4
+      # All shards test the same commit, also when the revision is a branch that moves.
+      # The parent needs this checkout too: hash_files() in a cache key of a shard reads
+      # the files of the parent.
+      transfer:
+      - from: /data/repo/js
+      fetch:
+      - from: /data/logs
+        to: /data/logs/{{ index + 1 }}
+      # A shard does not inherit the system settings of the workflow.
+      system:
+        pureByDefault: true
+      container:
+        resources:
+          limits:
+            # Above the request so test peaks can use spare node CPU.
+            cpu: 6
+            memory: 6Gi
+          requests:
+            cpu: 4
+            memory: 4Gi
+      steps:
+      - name: Install
+        shell: |
+          if test -f node_modules/.package-lock.json; then
+            echo "node_modules is from the cache"
+          else
+            corepack enable npm && npm ci -w @testkube/web
+          fi
+        cache:
+          # No restoreKeys: the install step keeps restored modules, also those of another lock file.
+          # Increase the version in the key when the install command changes.
+          key: cloud-web-unit-v1-node-modules-{{hash_files("/data/repo/js/package-lock.json")}}
+          paths:
+          - /data/repo/js/node_modules
+          - /data/repo/js/packages/web/node_modules
+      - name: Test
+        # One vitest worker for each requested CPU.
+        shell: |
+          set -o pipefail
+          mkdir -p /data/artifacts /data/logs
+          npm test -w @testkube/web -- \
+            --shard={{ index + 1 }}/{{ count }} \
+            --maxWorkers=4 \
+            --reporter=default \
+            --reporter=junit \
+            --outputFile.junit=/data/artifacts/junit.xml \
+            2>&1 | tee /data/logs/vitest.log
+        artifacts:
+          workingDir: /data/artifacts
+          paths:
+          - '**/*'
+  - name: Print the failed tests
+    condition: failed
+    # The execution log does not contain the output of the shards. A reader of that log
+    # needs the names and the errors of the failed tests.
     shell: |
-      mkdir -p /data/artifacts
-      npm test -w @testkube/web -- \
-        --reporter=default \
-        --reporter=junit \
-        --outputFile.junit=/data/artifacts/junit.xml
-    artifacts:
-      workingDir: /data/artifacts
-      paths:
-      - '**/*'
+      awk '
+        FNR == 1 { show = 0 }
+        / (Failed Tests|Failed Suites|Unhandled Errors) / { show = 1 }
+        show
+      ' /data/logs/*/vitest.log
 ---
 kind: TestWorkflow
 apiVersion: testworkflows.testkube.io/v1
