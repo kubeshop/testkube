@@ -111,11 +111,15 @@ func (s *executionSaver) watchResultUpdates() {
 			// its outputs, so outputs that only land on completion are invisible to
 			// exactly the readers that need them. End() still saves and blocks when
 			// this did not get through.
-			if !s.outputSaved.Load() {
-				if err := s.saveOutput(s.ctx); err == nil {
-					s.outputSaved.Store(true)
+			// The lock keeps End() from reading the flag before this save is over.
+			s.saveMu.Lock()
+			// Set before the save, so an output appended during the save still counts as unsaved.
+			if !s.outputSaved.Swap(true) {
+				if err := s.saveOutput(s.ctx); err != nil {
+					s.outputSaved.Store(false)
 				}
 			}
+			s.saveMu.Unlock()
 		}
 	}
 }
