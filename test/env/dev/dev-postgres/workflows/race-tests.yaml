@@ -1,0 +1,337 @@
+kind: TestWorkflow
+apiVersion: testworkflows.testkube.io/v1
+metadata:
+  name: oss-unit-tests-race
+  labels:
+    category: unit-component-testing
+    core-tests: testkube-oss
+    artifacts: "true"
+    junit: "true"
+    tool: go
+  annotations:
+    testkube.io/description: "Scheduled check of testkube: runs the unit tests with the race detector and in a random order."
+spec:
+  config:
+    revision:
+      type: string
+      default: main
+  content:
+    git:
+      uri: https://github.com/kubeshop/testkube.git
+      revision: '{{config.revision}}'
+      verbosity: quiet
+  container:
+    workingDir: /data/repo
+    image: golang:1.27.3-bookworm
+    env:
+    # The build step and the test step are different containers, and /data is the volume that they share.
+    - name: GOMODCACHE
+      value: /data/go/mod
+    - name: GOCACHE
+      value: /data/go/build
+    - name: GOPROXY
+      value: https://proxy.golang.org,direct
+    resources:
+      limits:
+        cpu: 4
+        memory: 10Gi
+      requests:
+        cpu: 3
+        memory: 6Gi
+  job:
+    activeDeadlineSeconds: 1800
+  steps:
+  - name: Build with the race detector
+    # A step saves its cache only when it passes, so the build has its own step: a race
+    # that the tests find does not make the next run compile everything again.
+    cache:
+      # Keyed on the modules and the image's Go, never the sources, and without restoreKeys,
+      # so the storage does not grow with each run.
+      key: oss-unit-tests-race-v1-golang-1.27.3-{{hash_files("/data/repo/go.mod", "/data/repo/go.sum")}}
+      paths:
+      - /data/go/mod/cache/download
+      - /data/go/build
+      scope: workflow
+    shell: go build -race -buildvcs=false ./cmd/... ./internal/... ./pkg/...
+  - name: Run unit tests
+    shell: |
+      git config --global --add safe.directory /data/repo
+      # The summary prints the seed of each failed package; -shuffle=<seed> repeats its order.
+      go run gotest.tools/gotestsum@v1.12.3 --format pkgname --hide-summary skipped \
+        --junitfile /data/artifacts/junit.xml \
+        -- -race -shuffle=on -count=1 ./cmd/... ./internal/... ./pkg/...
+    artifacts:
+      paths:
+      - /data/artifacts/**
+---
+kind: TestWorkflow
+apiVersion: testworkflows.testkube.io/v1
+metadata:
+  name: cloud-test-app-race
+  labels:
+    category: api-testing
+    core-tests: cloud-api
+    artifacts: "true"
+    junit: "true"
+    tool: go
+  annotations:
+    testkube.io/description: "Scheduled check of testkube-cloud-api: runs the Go tests with the race detector and in a random order, against the same services as cloud-test-app."
+spec:
+  config:
+    revision:
+      type: string
+      default: main
+  content:
+    git:
+      uri: https://github.com/kubeshop/testkube-cloud-api.git
+      revision: '{{config.revision}}'
+      authType: github
+      verbosity: quiet
+  container:
+    workingDir: /data/repo
+    image: golang:1.26.12-bookworm
+    env:
+    # The build step and the test step are different containers, and /data is the volume that they share.
+    - name: GOMODCACHE
+      value: /data/go/mod
+    - name: GOCACHE
+      value: /data/go/build
+    - name: GOPROXY
+      value: https://proxy.golang.org,direct
+    - name: E2E
+      value: "y"
+    - name: INTEGRATION
+      value: "y"
+    - name: VAULT_ADDR
+      value: http://127.0.0.1:8200
+    - name: VAULT_TOKEN
+      value: root
+    - name: API_POSTGRES_URL
+      value: postgres://postgres:postgres@127.0.0.1:5432/testkube_users_test?sslmode=disable
+    - name: OAUTH_ISSUER_URL
+      value: https://api.testkube.dev/idp
+    - name: API_ADDRESS
+      value: https://api.testkube.dev/idp
+    - name: DASHBOARD_ADDRESS
+      value: https://app.testkube.dev
+    - name: STORAGE_EMULATOR_HOST
+      value: http://127.0.0.1:4443
+    - name: GOOGLE_CLOUD_PROJECT
+      value: test
+    resources:
+      limits:
+        cpu: 4
+        memory: 12Gi
+      requests:
+        cpu: 3
+        memory: 8Gi
+  job:
+    activeDeadlineSeconds: 3600
+  services:
+    gcs:
+      logs: always
+      timeout: 180s
+      image: fsouza/fake-gcs-server:1.52.2
+      resources:
+        requests:
+          cpu: 250m
+          memory: 512Mi
+        limits:
+          cpu: 1
+          memory: 1Gi
+      args:
+      - -scheme
+      - http
+      - -port
+      - "4443"
+      - -public-host
+      - 127.0.0.1:4443
+      - -backend
+      - memory
+      readinessProbe:
+        tcpSocket:
+          port: 4443
+        periodSeconds: 1
+    minio:
+      logs: always
+      timeout: 180s
+      image: bitnamilegacy/minio:2025.5.24@sha256:451fe6858cb770cc9d0e77ba811ce287420f781c7c1b806a386f6896471a349c
+      resources:
+        requests:
+          cpu: 250m
+          memory: 512Mi
+        limits:
+          cpu: 1
+          memory: 1Gi
+      env:
+      - name: MINIO_ROOT_USER
+        value: minio99
+      - name: MINIO_ROOT_PASSWORD
+        value: minio123
+      - name: MINIO_DEFAULT_BUCKETS
+        value: test-bucket
+      - name: MINIO_SKIP_CLIENT
+        value: "yes"
+      readinessProbe:
+        httpGet:
+          path: /minio/health/ready
+          port: 9000
+        periodSeconds: 2
+    mongo:
+      logs: always
+      timeout: 180s
+      image: mongo:6.0.27
+      resources:
+        requests:
+          cpu: 500m
+          memory: 1Gi
+        limits:
+          cpu: 2
+          memory: 2Gi
+      readinessProbe:
+        tcpSocket:
+          port: 27017
+        periodSeconds: 1
+    nats:
+      logs: always
+      timeout: 180s
+      image: kubeshop/testkube-nats:2.14.9
+      resources:
+        requests:
+          cpu: 100m
+          memory: 128Mi
+        limits:
+          cpu: 500m
+          memory: 512Mi
+      readinessProbe:
+        tcpSocket:
+          port: 4222
+        periodSeconds: 1
+    postgres:
+      logs: always
+      timeout: 180s
+      image: postgres:18.4
+      args:
+      - -c
+      - fsync=off
+      - -c
+      - synchronous_commit=off
+      - -c
+      - full_page_writes=off
+      # go test runs packages in parallel, and each database test opens its own connection pools.
+      - -c
+      - max_connections=300
+      # The data is disposable, so it stays in memory. The size limit is below the memory
+      # limit: a full volume gives an error in the Postgres log and not an OOM kill.
+      pod:
+        volumes:
+        - name: data
+          emptyDir:
+            medium: Memory
+            sizeLimit: 2Gi
+      volumeMounts:
+      # The image keeps PGDATA in a version directory under this path.
+      - name: data
+        mountPath: /var/lib/postgresql
+      resources:
+        requests:
+          cpu: 1
+          memory: 1536Mi
+        limits:
+          cpu: 4
+          memory: 4Gi
+      env:
+      - name: POSTGRES_USER
+        value: postgres
+      - name: POSTGRES_PASSWORD
+        value: postgres
+      - name: POSTGRES_DB
+        value: testkube_users_test
+      readinessProbe:
+        tcpSocket:
+          port: 5432
+        periodSeconds: 1
+    smtp:
+      logs: always
+      timeout: 180s
+      image: rnwood/smtp4dev:v3.18
+      resources:
+        requests:
+          cpu: 100m
+          memory: 128Mi
+        limits:
+          cpu: 500m
+          memory: 512Mi
+      readinessProbe:
+        tcpSocket:
+          port: 25
+        periodSeconds: 1
+    vault:
+      logs: always
+      timeout: 180s
+      image: hashicorp/vault:2.0.1
+      resources:
+        requests:
+          cpu: 100m
+          memory: 128Mi
+        limits:
+          cpu: 500m
+          memory: 512Mi
+      env:
+      - name: VAULT_DEV_ROOT_TOKEN_ID
+        value: root
+      - name: VAULT_DEV_LISTEN_ADDRESS
+        value: 0.0.0.0:8200
+      securityContext:
+        capabilities:
+          add:
+          - IPC_LOCK
+      readinessProbe:
+        tcpSocket:
+          port: 8200
+        periodSeconds: 1
+  steps:
+  - name: Build with the race detector
+    cache:
+      key: cloud-test-app-race-v1-golang-1.26.12-{{hash_files("/data/repo/go.mod", "/data/repo/go.sum")}}
+      paths:
+      - /data/go/mod/cache/download
+      - /data/go/build
+      scope: workflow
+    shell: go build -race -buildvcs=false ./...
+  - name: Run tests
+    shell: |
+      set -euo pipefail
+      apt-get update -qq
+      apt-get install -y -qq socat curl
+      git config --global --add safe.directory /data/repo
+
+      forward() {
+        local port="$1" dest="$2"
+        socat TCP-LISTEN:${port},bind=127.0.0.1,fork,reuseaddr TCP:${dest} &
+      }
+      forward 27017 "{{services.mongo.0.ip}}:27017"
+      forward 4222 "{{services.nats.0.ip}}:4222"
+      forward 9000 "{{services.minio.0.ip}}:9000"
+      forward 5432 "{{services.postgres.0.ip}}:5432"
+      forward 8200 "{{services.vault.0.ip}}:8200"
+      forward 2525 "{{services.smtp.0.ip}}:25"
+      forward 4443 "{{services.gcs.0.ip}}:4443"
+      sleep 1
+
+      curl -sS -X POST "http://127.0.0.1:4443/storage/v1/b?project=test" \
+        -H "Content-Type: application/json" \
+        -d '{"name":"testkube_integration_tests"}' \
+        || true
+
+      set +e
+      go tool gotestsum --format pkgname --hide-summary skipped \
+        --junitfile /data/artifacts/junit.xml \
+        -- -race -shuffle=on -count=1 ./...
+      code=$?
+      kill $(jobs -p) 2>/dev/null
+      wait
+      exit "$code"
+    artifacts:
+      paths:
+      - /data/artifacts/**
