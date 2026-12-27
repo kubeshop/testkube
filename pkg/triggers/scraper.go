@@ -3,6 +3,7 @@ package triggers
 import (
 	"context"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -51,7 +52,7 @@ func (s *Service) checkForRunningTestWorkflowExecutions(ctx context.Context, sta
 			s.logger.Errorf("trigger service: execution scraper component: error fetching testworkflow execution result: %v", err)
 			continue
 		}
-		if execution.Result != nil && (!execution.Result.IsRunning() && !execution.Result.IsQueued() && !execution.Result.IsPaused()) {
+		if execution.Result != nil && execution.Result.Status != nil && execution.Result.Status.Finished() {
 			s.logger.Debugf("trigger service: execution scraper component: testworkflow execution %s is finished", id)
 			status.removeTestWorkflowExecutionID(id)
 		}
@@ -81,7 +82,7 @@ func (s *Service) abortRunningTestWorkflowExecutions(ctx context.Context, status
 			s.logger.Errorf("trigger service: execution scraper component: error fetching testworkflow execution result: %v", err)
 			continue
 		}
-		if execution.Result != nil && (execution.Result.IsRunning() || execution.Result.IsQueued() || execution.Result.IsPaused()) {
+		if execution.Result != nil && (execution.Result.Status == nil || slices.Contains(testkube.TestWorkflowStoppableStatus, *execution.Result.Status)) {
 			// Pro edition only (tcl protected code)
 			// Obtain the controller
 			err = s.executionWorkerClient.Abort(ctx, execution.Id, executionworkertypes.DestroyOptions{
