@@ -229,11 +229,11 @@ func CompileTemplate(tpl string) (Expression, error) {
 		}
 		v, err := parse(tokens)
 		if err != nil {
-			return nil, fmt.Errorf("parser error: %v", e)
+			return nil, fmt.Errorf("parser error: %w", err)
 		}
 		v, err = v.Resolve()
 		if err != nil {
-			return nil, fmt.Errorf("expression error: %v", e)
+			return nil, fmt.Errorf("expression error: %w", err)
 		}
 		e = newMath(operatorAdd, e, CastToString(v))
 	}

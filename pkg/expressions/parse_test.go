@@ -677,6 +677,15 @@ func TestCompileImmutableNone(t *testing.T) {
 	assert.Same(t, NewValue(noneValue), NewValue(noneValue))
 }
 
+func TestCompileTemplateReportsCause(t *testing.T) {
+	_, err := CompileTemplate(`{{ 1 / 0 }}`)
+	assert.ErrorContains(t, err, "expression error: ")
+	assert.ErrorContains(t, err, "cannot divide by zero")
+
+	_, err = CompileTemplate(`{{ 1 + }}`)
+	assert.ErrorContains(t, err, "parser error: premature end of expression")
+}
+
 func TestCompileEscapedTemplate(t *testing.T) {
 	input := `{{"{{"}}- with secret "internal/data/database/config" -}}{{"{{"}} .Data.data.username }}@{{"{{"}} .Data.data.password }}{{"{{"}}- end -}}`
 	output := `{{- with secret "internal/data/database/config" -}}{{ .Data.data.username }}@{{ .Data.data.password }}{{- end -}}`
