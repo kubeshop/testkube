@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"testing/synctest"
 
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
@@ -105,4 +106,63 @@ func TestExecutionSaverEnd_OutputSaveFailureBlocksFinalization(t *testing.T) {
 
 	err = saver.End(context.Background(), result)
 	require.ErrorContains(t, err, "database unavailable")
+}
+
+func TestExecutionSaverEnd_SavesOutputAppendedDuringSave(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		client := controlplaneclient.NewMockClient(gomock.NewController(t))
+		saver, err := NewExecutionSaver(t.Context(), client, "execution-id", "org-id", "env-id", "runner-id", &failingExecutionLogsWriter{})
+		require.NoError(t, err)
+		synctest.Wait() // the saver waits for updates
+
+		first := testkube.TestWorkflowOutput{Name: "first"}
+		second := testkube.TestWorkflowOutput{Name: "second"}
+		release := make(chan struct{})
+		gomock.InOrder(
+			client.EXPECT().UpdateExecutionResult(gomock.Any(), "env-id", "execution-id", gomock.Any()).Return(nil),
+			client.EXPECT().UpdateExecutionOutput(gomock.Any(), "env-id", "execution-id", []testkube.TestWorkflowOutput{first}).
+				DoAndReturn(func(context.Context, string, string, []testkube.TestWorkflowOutput) error {
+					<-release
+					return nil
+				}),
+			client.EXPECT().UpdateExecutionOutput(gomock.Any(), "env-id", "execution-id", []testkube.TestWorkflowOutput{first, second}).Return(nil),
+			client.EXPECT().FinishExecutionResult(gomock.Any(), "env-id", "execution-id", gomock.Any()).Return(nil),
+		)
+
+		saver.AppendOutput(first)
+		saver.UpdateResult(testkube.TestWorkflowResult{})
+		synctest.Wait() // the save of the first output is running
+		saver.AppendOutput(second)
+		close(release)
+		synctest.Wait() // the save of the first output is done
+
+		require.NoError(t, saver.End(t.Context(), testkube.TestWorkflowResult{}))
+	})
+}
+
+func TestExecutionSaverEnd_SavesOutputOfCanceledSave(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		client := controlplaneclient.NewMockClient(gomock.NewController(t))
+		saver, err := NewExecutionSaver(t.Context(), client, "execution-id", "org-id", "env-id", "runner-id", &failingExecutionLogsWriter{})
+		require.NoError(t, err)
+		synctest.Wait() // the saver waits for updates
+
+		output := testkube.TestWorkflowOutput{Name: "artifact"}
+		gomock.InOrder(
+			client.EXPECT().UpdateExecutionResult(gomock.Any(), "env-id", "execution-id", gomock.Any()).Return(nil),
+			client.EXPECT().UpdateExecutionOutput(gomock.Any(), "env-id", "execution-id", []testkube.TestWorkflowOutput{output}).
+				DoAndReturn(func(ctx context.Context, _, _ string, _ []testkube.TestWorkflowOutput) error {
+					<-ctx.Done()
+					return ctx.Err()
+				}),
+			client.EXPECT().UpdateExecutionOutput(gomock.Any(), "env-id", "execution-id", []testkube.TestWorkflowOutput{output}).Return(nil),
+			client.EXPECT().FinishExecutionResult(gomock.Any(), "env-id", "execution-id", gomock.Any()).Return(nil),
+		)
+
+		saver.AppendOutput(output)
+		saver.UpdateResult(testkube.TestWorkflowResult{})
+		synctest.Wait() // the save is running, and End cancels it
+
+		require.NoError(t, saver.End(t.Context(), testkube.TestWorkflowResult{}))
+	})
 }
