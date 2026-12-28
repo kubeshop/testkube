@@ -106,6 +106,17 @@ func (c *APIClient) GetVerification(ctx context.Context, taskID string) (tools.V
 	return verificationOf(&task), nil
 }
 
+// SupportsVerification reports whether the Control Plane offers the quality-loop target. Its Agent
+// Card is a 404 while the target is off, and the card route answers GET only, so a HEAD probe would fail.
+func (c *APIClient) SupportsVerification(ctx context.Context) bool {
+	_, err := c.makeRequest(ctx, APIRequest{
+		Method: http.MethodGet,
+		Path:   verificationAgentPath + "/.well-known/agent-card.json",
+		Scope:  ApiScopeOrgEnv,
+	})
+	return err == nil
+}
+
 func (c *APIClient) verificationCall(ctx context.Context, method string, params any) (json.RawMessage, error) {
 	body, err := c.makeRequest(ctx, APIRequest{
 		Method:  http.MethodPost,

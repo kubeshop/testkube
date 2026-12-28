@@ -111,8 +111,9 @@
 // Control Plane's quality-loop A2A target. run_quality_loop_verification returns a task ID while
 // the runs continue; get_quality_loop_verification reads the task, and with waitSeconds polls
 // with short requests until the state changes or the wait ends.
-// They register unconditionally and unprobed: a 404 (no target, or A2A off for the organization)
-// is worded as "not available here". The target accepts a person's sign-in only, so an API token
+// NewMCPServer leaves them out when the target's Agent Card is missing, which is how the Control
+// Plane answers while the target is turned off. A later 404 (A2A off for the organization) is
+// worded as "not available here". The target accepts a person's sign-in only, so an API token
 // gets a refusal that the tools pass on as it is. A result part that fails to decode is skipped
 // by the client, so a completed task without a verdict is reported as unreadable, not as running.
 package tools

@@ -53,6 +53,9 @@ func NewMCPServer(cfg MCPServerConfig, client tools.Client) (*server.MCPServer, 
 		if !apiClient.SupportsEndpoint(ctx, "/agent/test-workflow-executions/summaries") {
 			opts = append(opts, tools.WithSkipTools("query_executions"))
 		}
+		if !apiClient.SupportsVerification(ctx) {
+			opts = append(opts, tools.WithSkipTools("run_quality_loop_verification", "get_quality_loop_verification"))
+		}
 	}
 	mcpServer.AddTools(tools.NewTools(client, cfg.DashboardUrl, cfg.OrgId, cfg.EnvId, opts...)...)
 
