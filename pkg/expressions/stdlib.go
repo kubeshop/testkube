@@ -756,6 +756,8 @@ var stdFunctions = map[string]StdFunction{
 	},
 	"any": {
 		Handler: func(args []CallArgument) (Expression, bool, error) {
+			// A literal null is noneValue; a null read from data, like json(), is nil.
+			isNull := func(v interface{}) bool { return v == nil || isNone(v) }
 			resolved := true
 			for i := range args {
 				value := args[i].Static()
@@ -764,14 +766,19 @@ var stdFunctions = map[string]StdFunction{
 					continue
 				}
 				if !args[i].Spread {
+					if isNull(value.Value()) {
+						continue
+					}
 					return value, true, nil
 				}
 				items, err := value.SliceValue()
 				if err != nil {
 					return nil, true, fmt.Errorf("spread operator (...) used against non-list parameter: %s", value)
 				}
-				if len(items) > 0 {
-					return NewValue(items[0]), true, nil
+				for _, item := range items {
+					if !isNull(item) {
+						return NewValue(item), true, nil
+					}
 				}
 			}
 			if resolved {

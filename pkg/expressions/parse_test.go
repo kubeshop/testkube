@@ -773,3 +773,13 @@ func TestHashFramesArgumentsUnambiguously(t *testing.T) {
 	assert.Equal(t, hash("a", "b"), hash("a", "b"))
 	assert.Len(t, hash("a"), 64)
 }
+
+func TestCompileAnySkipsNull(t *testing.T) {
+	assert.Equal(t, `"default"`, MustCompile(`any(null, "default")`).String())
+	assert.Equal(t, `"default"`, MustCompile(`any(json("null"), "default")`).String())
+	assert.Equal(t, `"default"`, MustCompile(`any(at({"a":1}, "b"), "default")`).String())
+	assert.Equal(t, `20`, MustCompile(`any([null, 20]..., 10)`).String())
+	assert.Equal(t, `10`, MustCompile(`any([null]..., 10)`).String())
+	assert.Equal(t, `false`, MustCompile(`any(null, false, true)`).String())
+	assert.Equal(t, `null`, MustCompile(`any(null, null)`).String())
+}
