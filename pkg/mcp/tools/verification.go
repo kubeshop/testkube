@@ -93,10 +93,10 @@ func verificationError(action string, err error) *mcp.CallToolResult {
 	return mcp.NewToolResultError(fmt.Sprintf("Failed to %s: %v", action, err))
 }
 
-func VerifyChange(client VerificationStarter) (tool mcp.Tool, handler server.ToolHandlerFunc) {
-	tool = mcp.NewTool("verify_change",
+func RunQualityLoopVerification(client VerificationStarter) (tool mcp.Tool, handler server.ToolHandlerFunc) {
+	tool = mcp.NewTool("run_quality_loop_verification",
 		toolHints(false, true, false, true),
-		mcp.WithDescription(VerifyChangeDescription),
+		mcp.WithDescription(RunQualityLoopVerificationDescription),
 		mcp.WithString("repository", mcp.Required(), mcp.Description(VerifyRepositoryDescription)),
 		mcp.WithString("branch", mcp.Required(), mcp.Description(VerifyBranchDescription)),
 		mcp.WithString("commit", mcp.Required(), mcp.Description(VerifyCommitDescription)),
@@ -128,14 +128,14 @@ func VerifyChange(client VerificationStarter) (tool mcp.Tool, handler server.Too
 	return tool, handler
 }
 
-func GetVerification(client VerificationGetter) (tool mcp.Tool, handler server.ToolHandlerFunc) {
+func GetQualityLoopVerification(client VerificationGetter) (tool mcp.Tool, handler server.ToolHandlerFunc) {
 	return getVerification(client, defaultVerificationPollInterval, time.Second)
 }
 
 func getVerification(client VerificationGetter, interval, waitUnit time.Duration) (tool mcp.Tool, handler server.ToolHandlerFunc) {
-	tool = mcp.NewTool("get_verification",
+	tool = mcp.NewTool("get_quality_loop_verification",
 		readOnlyTool(),
-		mcp.WithDescription(GetVerificationDescription),
+		mcp.WithDescription(GetQualityLoopVerificationDescription),
 		mcp.WithString("taskId", mcp.Required(), mcp.Description(VerificationTaskIdDescription)),
 		mcp.WithString("waitSeconds", mcp.Description(VerificationWaitSecondsDescription)),
 	)
@@ -203,7 +203,7 @@ func formatVerification(v Verification) string {
 	case v.State == verificationFailed, v.State == verificationCanceled, v.State == verificationRejected:
 		fmt.Fprintf(&b, "The verification ended without a verdict (%s).\n", strings.ToLower(strings.TrimPrefix(v.State, "TASK_STATE_")))
 	default:
-		b.WriteString("Still running. Call get_verification again with the same taskId.\n")
+		b.WriteString("Still running. Call get_quality_loop_verification again with the same taskId.\n")
 	}
 	if v.Commit != "" {
 		fmt.Fprintf(&b, "Commit: %s\n", v.Commit)

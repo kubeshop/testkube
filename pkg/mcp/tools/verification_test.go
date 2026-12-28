@@ -44,12 +44,12 @@ func (f *fakeVerificationClient) GetVerification(ctx context.Context, _ string) 
 	return v, nil
 }
 
-func TestVerifyChange_RequiresRepositoryBranchAndCommit(t *testing.T) {
+func TestRunQualityLoopVerification_RequiresRepositoryBranchAndCommit(t *testing.T) {
 	full := map[string]any{"repository": "acme/shop", "branch": "feat", "commit": "abc"}
 	for _, missing := range []string{"repository", "branch", "commit"} {
 		t.Run(missing, func(t *testing.T) {
 			f := &fakeVerificationClient{}
-			_, handler := VerifyChange(f)
+			_, handler := RunQualityLoopVerification(f)
 			args := map[string]any{}
 			for k, v := range full {
 				if k != missing {
@@ -64,9 +64,9 @@ func TestVerifyChange_RequiresRepositoryBranchAndCommit(t *testing.T) {
 	}
 }
 
-func TestVerifyChange_StartsAndSaysItIsRunning(t *testing.T) {
+func TestRunQualityLoopVerification_StartsAndSaysItIsRunning(t *testing.T) {
 	f := &fakeVerificationClient{}
-	_, handler := VerifyChange(f)
+	_, handler := RunQualityLoopVerification(f)
 	result := callTool(t, handler, map[string]any{"repository": "acme/shop", "branch": "feat", "commit": "abc", "prompt": "check login"})
 	require.False(t, result.IsError, resultText(t, result))
 	assert.Equal(t, []VerificationRequest{{Repository: "acme/shop", Branch: "feat", Commit: "abc", Prompt: "check login"}}, f.started)
@@ -74,23 +74,23 @@ func TestVerifyChange_StartsAndSaysItIsRunning(t *testing.T) {
 	assert.Contains(t, resultText(t, result), "Still running")
 }
 
-func TestVerifyChange_PassesRefusalOn(t *testing.T) {
+func TestRunQualityLoopVerification_PassesRefusalOn(t *testing.T) {
 	f := &fakeVerificationClient{startErr: fmt.Errorf("%w: push the branch first", ErrVerificationRefused)}
-	_, handler := VerifyChange(f)
+	_, handler := RunQualityLoopVerification(f)
 	result := callTool(t, handler, map[string]any{"repository": "r", "branch": "b", "commit": "c"})
 	assert.True(t, result.IsError)
 	assert.Equal(t, "push the branch first", resultText(t, result))
 }
 
-func TestVerifyChange_UnavailableKeepsServerDetail(t *testing.T) {
+func TestRunQualityLoopVerification_UnavailableKeepsServerDetail(t *testing.T) {
 	f := &fakeVerificationClient{startErr: fmt.Errorf("%w: 404 not found", ErrVerificationUnavailable)}
-	_, handler := VerifyChange(f)
+	_, handler := RunQualityLoopVerification(f)
 	result := callTool(t, handler, map[string]any{"repository": "r", "branch": "b", "commit": "c"})
 	assert.True(t, result.IsError)
 	assert.Equal(t, "Verification is not available here: 404 not found", resultText(t, result))
 }
 
-func TestGetVerification_FormatsFinalVerdict(t *testing.T) {
+func TestGetQualityLoopVerification_FormatsFinalVerdict(t *testing.T) {
 	f := &fakeVerificationClient{reads: []Verification{{
 		TaskID: "t1", State: "TASK_STATE_COMPLETED", Verdict: "failed", Commit: "abc",
 		Runs:     []VerificationRun{{Workflow: "e2e", ExecutionID: "e1", Status: "failed", ExecutionURL: "https://x/e1"}},
@@ -105,7 +105,7 @@ func TestGetVerification_FormatsFinalVerdict(t *testing.T) {
 	assert.NotContains(t, text, "Still running")
 }
 
-func TestGetVerification_CompletedWithoutVerdictIsNotRunning(t *testing.T) {
+func TestGetQualityLoopVerification_CompletedWithoutVerdictIsNotRunning(t *testing.T) {
 	f := &fakeVerificationClient{reads: []Verification{{TaskID: "t1", State: "TASK_STATE_COMPLETED"}}}
 	_, handler := getVerification(f, time.Nanosecond, time.Second)
 	text := resultText(t, callTool(t, handler, map[string]any{"taskId": "t1"}))
@@ -113,7 +113,7 @@ func TestGetVerification_CompletedWithoutVerdictIsNotRunning(t *testing.T) {
 	assert.NotContains(t, text, "Still running")
 }
 
-func TestGetVerification_PollsUntilStateChanges(t *testing.T) {
+func TestGetQualityLoopVerification_PollsUntilStateChanges(t *testing.T) {
 	f := &fakeVerificationClient{reads: []Verification{
 		{TaskID: "t1", State: "TASK_STATE_WORKING"},
 		{TaskID: "t1", State: "TASK_STATE_WORKING"},
@@ -125,7 +125,7 @@ func TestGetVerification_PollsUntilStateChanges(t *testing.T) {
 	assert.Contains(t, text, "Verdict: passed")
 }
 
-func TestGetVerification_StopsOnNonFinalStateChange(t *testing.T) {
+func TestGetQualityLoopVerification_StopsOnNonFinalStateChange(t *testing.T) {
 	f := &fakeVerificationClient{reads: []Verification{
 		{TaskID: "t1", State: "TASK_STATE_WORKING"},
 		{TaskID: "t1", State: "TASK_STATE_INPUT_REQUIRED"},
@@ -136,7 +136,7 @@ func TestGetVerification_StopsOnNonFinalStateChange(t *testing.T) {
 	assert.Equal(t, 2, f.calls)
 }
 
-func TestGetVerification_ZeroWaitReadsOnce(t *testing.T) {
+func TestGetQualityLoopVerification_ZeroWaitReadsOnce(t *testing.T) {
 	f := &fakeVerificationClient{reads: []Verification{{TaskID: "t1", State: "TASK_STATE_WORKING"}}}
 	_, handler := getVerification(f, time.Nanosecond, time.Second)
 	text := resultText(t, callTool(t, handler, map[string]any{"taskId": "t1", "waitSeconds": "0"}))
@@ -144,7 +144,7 @@ func TestGetVerification_ZeroWaitReadsOnce(t *testing.T) {
 	assert.Contains(t, text, "Still running")
 }
 
-func TestGetVerification_RejectsBadWaitAndMissingTask(t *testing.T) {
+func TestGetQualityLoopVerification_RejectsBadWaitAndMissingTask(t *testing.T) {
 	f := &fakeVerificationClient{reads: []Verification{{State: "TASK_STATE_WORKING"}}}
 	_, handler := getVerification(f, time.Nanosecond, time.Second)
 	for _, wait := range []any{"-1", "301", "soon"} {
@@ -155,7 +155,7 @@ func TestGetVerification_RejectsBadWaitAndMissingTask(t *testing.T) {
 	assert.Zero(t, f.calls)
 }
 
-func TestGetVerification_PassesRefusalOn(t *testing.T) {
+func TestGetQualityLoopVerification_PassesRefusalOn(t *testing.T) {
 	f := &fakeVerificationClient{readErr: fmt.Errorf("%w: task not found", ErrVerificationRefused)}
 	_, handler := getVerification(f, time.Nanosecond, time.Second)
 	result := callTool(t, handler, map[string]any{"taskId": "t1"})
@@ -163,7 +163,7 @@ func TestGetVerification_PassesRefusalOn(t *testing.T) {
 	assert.Equal(t, "task not found", resultText(t, result))
 }
 
-func TestGetVerification_WaitEndingReportsLastState(t *testing.T) {
+func TestGetQualityLoopVerification_WaitEndingReportsLastState(t *testing.T) {
 	working := []Verification{{TaskID: "t1", State: "TASK_STATE_WORKING"}}
 	tests := map[string]struct {
 		f        *fakeVerificationClient
