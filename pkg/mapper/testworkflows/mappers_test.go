@@ -562,6 +562,24 @@ func TestMapStepParallelRoundTripsParallelism(t *testing.T) {
 	}
 }
 
+func TestMapStepParallelRoundTripsServices(t *testing.T) {
+	database := testworkflowsv1.IndependentServiceSpec{
+		StepRun: testworkflowsv1.StepRun{ContainerConfig: testworkflowsv1.ContainerConfig{Image: "postgres:17"}},
+	}
+
+	services := map[string]testworkflowsv1.ServiceSpec{"db": {IndependentServiceSpec: database}}
+	api := MapStepParallelKubeToAPI(testworkflowsv1.StepParallel{Services: services})
+	assert.Equal(t, "postgres:17", api.Services["db"].Image)
+	assert.Equal(t, services, MapStepParallelAPIToKube(api).Services)
+
+	independentServices := map[string]testworkflowsv1.IndependentServiceSpec{"db": database}
+	independentAPI := MapIndependentStepParallelKubeToAPI(testworkflowsv1.IndependentStepParallel{
+		TestWorkflowTemplateSpec: testworkflowsv1.TestWorkflowTemplateSpec{Services: independentServices},
+	})
+	assert.Equal(t, "postgres:17", independentAPI.Services["db"].Image)
+	assert.Equal(t, independentServices, MapIndependentStepParallelAPIToKube(independentAPI).Services)
+}
+
 func TestMapPodConfigResourcesRoundTrip(t *testing.T) {
 	tests := []struct {
 		name      string
