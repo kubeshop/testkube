@@ -229,14 +229,12 @@ func TestActionDispatcher_handleContainerTransition(t *testing.T) {
 }
 
 // initializeOrchestration loads the global setup from the given variables. The setup
-// replaces the environment and the working directory of the process, so the cleanup
-// restores both.
+// replaces the environment and the working directory of the process, so the test must
+// restore both.
 func initializeOrchestration(t *testing.T, env map[string]string) {
 	t.Helper()
 
 	environ := os.Environ()
-	cwd, err := os.Getwd()
-	require.NoError(t, err)
 	original := orchestration.Setup
 	t.Cleanup(func() {
 		orchestration.Setup = original
@@ -245,9 +243,9 @@ func initializeOrchestration(t *testing.T, env map[string]string) {
 			key, value, _ := strings.Cut(item, "=")
 			_ = os.Setenv(key, value)
 		}
-		assert.NoError(t, os.Chdir(cwd))
 	})
 
+	t.Chdir(t.TempDir())
 	for key, value := range env {
 		t.Setenv(key, value)
 	}
