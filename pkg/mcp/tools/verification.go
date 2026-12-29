@@ -49,6 +49,9 @@ type Verification struct {
 	Findings        []json.RawMessage
 	ExecutionStatus string
 	ExecutionURL    string
+	// StatusMessage is why the task is in its state; Answer is its text when no result could be read.
+	StatusMessage string
+	Answer        string
 }
 
 // VerificationStarter starts a verification and returns while it is still running.
@@ -205,10 +208,16 @@ func formatVerification(v Verification) string {
 		if v.Reason != "" {
 			fmt.Fprintf(&b, "Reason: %s\n", v.Reason)
 		}
-	case v.State == verificationCompleted:
+	case v.State == verificationCompleted && v.StatusMessage == "":
 		b.WriteString("The verification finished, but its result could not be read.\n")
-	case v.State == verificationFailed, v.State == verificationCanceled, v.State == verificationRejected:
+		if v.Answer != "" {
+			fmt.Fprintf(&b, "%s\n", v.Answer)
+		}
+	case verificationFinished(v.State):
 		fmt.Fprintf(&b, "The verification ended without a verdict (%s).\n", strings.ToLower(strings.TrimPrefix(v.State, "TASK_STATE_")))
+		if v.StatusMessage != "" {
+			fmt.Fprintf(&b, "%s\n", v.StatusMessage)
+		}
 	default:
 		b.WriteString("Still running. Call get_commit_verification again with the same taskId.\n")
 	}
