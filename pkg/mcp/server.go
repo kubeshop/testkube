@@ -44,13 +44,13 @@ func NewMCPServer(cfg MCPServerConfig, client tools.Client) (*server.MCPServer, 
 		client = NewAPIClient(&cfg, httpClient)
 	}
 
-	var opts []tools.Option
+	opts := []tools.Option{tools.WithOnlyTools(cfg.Tools...)}
 	if apiClient, ok := client.(*APIClient); ok && !cfg.SkipEndpointChecks {
 		ctx := context.Background()
-		if !apiClient.SupportsEndpoint(ctx, "/agent/test-workflows/definitions") {
+		if tools.Wants("query_workflows", opts...) && !apiClient.SupportsEndpoint(ctx, "/agent/test-workflows/definitions") {
 			opts = append(opts, tools.WithSkipTools("query_workflows"))
 		}
-		if !apiClient.SupportsEndpoint(ctx, "/agent/test-workflow-executions/summaries") {
+		if tools.Wants("query_executions", opts...) && !apiClient.SupportsEndpoint(ctx, "/agent/test-workflow-executions/summaries") {
 			opts = append(opts, tools.WithSkipTools("query_executions"))
 		}
 	}

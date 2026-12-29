@@ -5,6 +5,9 @@ import (
 	"os"
 	"regexp"
 	"strconv"
+	"strings"
+
+	"github.com/kubeshop/testkube/pkg/mcp/tools"
 )
 
 // TransportType defines the transport protocol for the MCP server
@@ -50,6 +53,9 @@ type MCPServerConfig struct {
 	// SkipEndpointChecks skips backwards-compatibility endpoint checks and registers all tools.
 	// Used by the MCP bridge when spawned for metadata-only listing with dummy credentials.
 	SkipEndpointChecks bool
+
+	// Tools limits the server to the named tools; empty offers all of them.
+	Tools []string
 
 	// SkipTLS disables TLS certificate verification for the control-plane HTTP client.
 	SkipTLS bool
@@ -130,6 +136,10 @@ func LoadConfigFromEnv() MCPServerConfig {
 
 // Validate checks if all required configuration is present
 func (c *MCPServerConfig) Validate() error {
+	if err := validateToolNames(c.Tools); err != nil {
+		return err
+	}
+
 	if c.AccessToken == "" {
 		return fmt.Errorf("TK_ACCESS_TOKEN is required")
 	}
@@ -151,6 +161,27 @@ func (c *MCPServerConfig) Validate() error {
 		}
 	}
 
+	return nil
+}
+
+// A misspelt name would otherwise start a server that silently lacks the tool.
+func validateToolNames(names []string) error {
+	if len(names) == 0 {
+		return nil
+	}
+	known := map[string]bool{}
+	for _, t := range tools.NewTools(nil, "", "", "") {
+		known[t.Tool.Name] = true
+	}
+	var unknown []string
+	for _, name := range names {
+		if !known[name] {
+			unknown = append(unknown, strconv.Quote(name))
+		}
+	}
+	if len(unknown) > 0 {
+		return fmt.Errorf("unknown MCP tool name in --tools or TK_MCP_TOOLS: %s", strings.Join(unknown, ", "))
+	}
 	return nil
 }
 

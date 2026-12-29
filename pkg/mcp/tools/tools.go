@@ -7,6 +7,11 @@ import (
 
 type options struct {
 	skip map[string]bool
+	only map[string]bool
+}
+
+func (o options) wants(name string) bool {
+	return !o.skip[name] && (o.only == nil || o.only[name])
 }
 
 // Option customises NewTools.
@@ -21,16 +26,38 @@ func WithSkipTools(names ...string) Option {
 	}
 }
 
-// NewTools returns every tool the CLI MCP server offers, in registration order.
-func NewTools(client Client, dashboardURL, organizationID, environmentID string, opts ...Option) []server.ServerTool {
+// WithOnlyTools leaves out every tool but the named ones; no names keeps all, and repeated calls add up.
+func WithOnlyTools(names ...string) Option {
+	return func(o *options) {
+		for _, name := range names {
+			if o.only == nil {
+				o.only = map[string]bool{}
+			}
+			o.only[name] = true
+		}
+	}
+}
+
+// Wants reports whether NewTools with opts would offer the named tool.
+func Wants(name string, opts ...Option) bool {
+	return newOptions(opts).wants(name)
+}
+
+func newOptions(opts []Option) options {
 	o := options{skip: map[string]bool{}}
 	for _, opt := range opts {
 		opt(&o)
 	}
+	return o
+}
+
+// NewTools returns every tool the CLI MCP server offers, in registration order.
+func NewTools(client Client, dashboardURL, organizationID, environmentID string, opts ...Option) []server.ServerTool {
+	o := newOptions(opts)
 
 	var list []server.ServerTool
 	add := func(tool mcp.Tool, handler server.ToolHandlerFunc) {
-		if o.skip[tool.Name] {
+		if !o.wants(tool.Name) {
 			return
 		}
 		list = append(list, server.ServerTool{Tool: tool, Handler: handler})

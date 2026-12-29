@@ -50,6 +50,7 @@ func NewMcpServeCmd() *cobra.Command {
 	var shttpTLS bool
 	var shttpCertFile string
 	var shttpKeyFile string
+	var toolList string
 
 	cmd := &cobra.Command{
 		Use:   "serve",
@@ -79,10 +80,15 @@ Configuration Examples: https://docs.testkube.io/articles/mcp-configuration`,
 			// Check for environment variable mode (for Docker deployment)
 			envMode := os.Getenv("TK_MCP_ENV_MODE") == "true"
 
+			if !cmd.Flags().Changed("tools") {
+				toolList = os.Getenv("TK_MCP_TOOLS")
+			}
+			toolNames := splitToolNames(toolList)
+
 			if envMode {
-				return runEnvironmentMode(cmd, debug, transport, shttpHost, shttpPort, shttpTLS, shttpCertFile, shttpKeyFile)
+				return runEnvironmentMode(cmd, debug, transport, shttpHost, shttpPort, shttpTLS, shttpCertFile, shttpKeyFile, toolNames)
 			} else {
-				return runDefaultMode(cmd, debug, transport, shttpHost, shttpPort, shttpTLS, shttpCertFile, shttpKeyFile)
+				return runDefaultMode(cmd, debug, transport, shttpHost, shttpPort, shttpTLS, shttpCertFile, shttpKeyFile, toolNames)
 			}
 		},
 	}
@@ -95,8 +101,19 @@ Configuration Examples: https://docs.testkube.io/articles/mcp-configuration`,
 	cmd.Flags().BoolVar(&shttpTLS, "shttp-tls", false, "Enable TLS for SHTTP server")
 	cmd.Flags().StringVar(&shttpCertFile, "shttp-cert-file", "", "TLS certificate file for SHTTP server")
 	cmd.Flags().StringVar(&shttpKeyFile, "shttp-key-file", "", "TLS private key file for SHTTP server")
+	cmd.Flags().StringVar(&toolList, "tools", "", "Comma-separated names of the only tools to offer, instead of all of them (env: TK_MCP_TOOLS)")
 
 	return cmd
+}
+
+func splitToolNames(list string) []string {
+	var names []string
+	for _, name := range strings.Split(list, ",") {
+		if name = strings.TrimSpace(name); name != "" {
+			names = append(names, name)
+		}
+	}
+	return names
 }
 
 // parseEnvironmentVariables validates and parses required environment variables
@@ -158,7 +175,7 @@ func validateCloudContext(cfg config.Data) error {
 }
 
 // runEnvironmentMode handles the environment variable mode logic
-func runEnvironmentMode(cmd *cobra.Command, debug bool, transport, shttpHost string, shttpPort int, shttpTLS bool, shttpCertFile, shttpKeyFile string) error {
+func runEnvironmentMode(cmd *cobra.Command, debug bool, transport, shttpHost string, shttpPort int, shttpTLS bool, shttpCertFile, shttpKeyFile string, toolNames []string) error {
 	// Parse environment variables
 	accessToken, orgID, envID, baseURL, dashboardURL, err := parseEnvironmentVariables()
 	if err != nil {
@@ -191,11 +208,11 @@ func runEnvironmentMode(cmd *cobra.Command, debug bool, transport, shttpHost str
 	displayConfiguration(configData, "environment variable")
 
 	// Start the MCP server
-	return startMCPServer(common.ResolveSkipTLS(cmd, nil), accessToken, orgID, envID, baseURL, dashboardURL, debug, transport, shttpHost, shttpPort, shttpTLS, shttpCertFile, shttpKeyFile, "cli-env")
+	return startMCPServer(common.ResolveSkipTLS(cmd, nil), accessToken, orgID, envID, baseURL, dashboardURL, debug, transport, shttpHost, shttpPort, shttpTLS, shttpCertFile, shttpKeyFile, "cli-env", toolNames)
 }
 
 // runDefaultMode handles the default mode logic (OAuth + config file)
-func runDefaultMode(cmd *cobra.Command, debug bool, transport, shttpHost string, shttpPort int, shttpTLS bool, shttpCertFile, shttpKeyFile string) error {
+func runDefaultMode(cmd *cobra.Command, debug bool, transport, shttpHost string, shttpPort int, shttpTLS bool, shttpCertFile, shttpKeyFile string, toolNames []string) error {
 	// Load configuration
 	cfg, err := config.Load()
 	if err != nil {
@@ -236,10 +253,10 @@ func runDefaultMode(cmd *cobra.Command, debug bool, transport, shttpHost string,
 	displayConfiguration(configData, "default")
 
 	// Start the MCP server
-	return startMCPServer(common.ResolveSkipTLS(cmd, &cfg), accessToken, cfg.CloudContext.OrganizationId, cfg.CloudContext.EnvironmentId, cfg.CloudContext.ApiUri, cfg.CloudContext.UiUri, debug, transport, shttpHost, shttpPort, shttpTLS, shttpCertFile, shttpKeyFile, "cli-direct")
+	return startMCPServer(common.ResolveSkipTLS(cmd, &cfg), accessToken, cfg.CloudContext.OrganizationId, cfg.CloudContext.EnvironmentId, cfg.CloudContext.ApiUri, cfg.CloudContext.UiUri, debug, transport, shttpHost, shttpPort, shttpTLS, shttpCertFile, shttpKeyFile, "cli-direct", toolNames)
 }
 
-func startMCPServer(skipTLS bool, accessToken, orgID, envID, baseURL, dashboardURL string, debug bool, transport, shttpHost string, shttpPort int, shttpTLS bool, shttpCertFile, shttpKeyFile string, source string) error {
+func startMCPServer(skipTLS bool, accessToken, orgID, envID, baseURL, dashboardURL string, debug bool, transport, shttpHost string, shttpPort int, shttpTLS bool, shttpCertFile, shttpKeyFile string, source string, toolNames []string) error {
 	// Parse transport type
 	var transportType mcp.TransportType
 	switch transport {
@@ -261,6 +278,7 @@ func startMCPServer(skipTLS bool, accessToken, orgID, envID, baseURL, dashboardU
 		Debug:           debug,
 		Source:          source,
 		SkipTLS:         skipTLS,
+		Tools:           toolNames,
 		SHTTPConfig: mcp.SHTTPConfig{
 			AuthToken: os.Getenv("TK_MCP_SHTTP_AUTH_TOKEN"),
 			Host:      shttpHost,
