@@ -46,6 +46,16 @@ func startListening(t *testing.T, emitter *Emitter) {
 	synctest.Wait()
 }
 
+// newTestEmitter returns an emitter with a mock bus that always gets the leader lease.
+func newTestEmitter(t *testing.T, opts ...EmitterOption) *Emitter {
+	t.Helper()
+	leases := leasebackend.NewMockRepository(gomock.NewController(t))
+	leases.EXPECT().TryAcquire(gomock.Any(), gomock.Any(), gomock.Any()).Return(true, nil).AnyTimes()
+	emitter := NewEmitter(bus.NewEventBusMock(), leases, "agentevents", "", DefaultEventTTL, DefaultEventCacheCapacity, opts...)
+	t.Cleanup(emitter.eventCache.Stop)
+	return emitter
+}
+
 func TestEmitter_Register(t *testing.T) {
 	t.Run("Register adds new listener", func(t *testing.T) {
 		// given
@@ -68,15 +78,7 @@ func TestEmitter_Register(t *testing.T) {
 func TestEmitter_Listen(t *testing.T) {
 	t.Run("listener handles only given events based on selectors", inBubble(func(t *testing.T) {
 		// given
-		eventBus := bus.NewEventBusMock()
-		mockCtrl := gomock.NewController(t)
-		defer mockCtrl.Finish()
-		mockLeaseRepository := leasebackend.NewMockRepository(mockCtrl)
-		mockLeaseRepository.EXPECT().
-			TryAcquire(gomock.Any(), gomock.Any(), gomock.Any()).
-			Return(true, nil).AnyTimes()
-		emitter := NewEmitter(eventBus, mockLeaseRepository, "agentevents", "", DefaultEventTTL, DefaultEventCacheCapacity)
-		defer emitter.eventCache.Stop()
+		emitter := newTestEmitter(t)
 		// given listener with matching selector
 		listener1 := &dummy.DummyListener{Id: "l1", SelectorString: "type=listener1"}
 		// and listener with second matching selector
@@ -108,15 +110,7 @@ func TestEmitter_Listen(t *testing.T) {
 func TestEmitter_Notify(t *testing.T) {
 	t.Run("notifies listeners in queue groups", inBubble(func(t *testing.T) {
 		// given
-		eventBus := bus.NewEventBusMock()
-		mockCtrl := gomock.NewController(t)
-		defer mockCtrl.Finish()
-		mockLeaseRepository := leasebackend.NewMockRepository(mockCtrl)
-		mockLeaseRepository.EXPECT().
-			TryAcquire(gomock.Any(), gomock.Any(), gomock.Any()).
-			Return(true, nil).AnyTimes()
-		emitter := NewEmitter(eventBus, mockLeaseRepository, "agentevents", "", DefaultEventTTL, DefaultEventCacheCapacity)
-		defer emitter.eventCache.Stop()
+		emitter := newTestEmitter(t)
 		// and 2 listeners subscribed to the same queue
 		// * first on pod1
 		listener1 := &dummy.DummyListener{Id: "l3"}
@@ -141,15 +135,7 @@ func TestEmitter_Notify(t *testing.T) {
 func TestEmitter_NotifyBecome(t *testing.T) {
 	t.Run("notifies listeners in queue groups for become events", inBubble(func(t *testing.T) {
 		// given
-		eventBus := bus.NewEventBusMock()
-		mockCtrl := gomock.NewController(t)
-		defer mockCtrl.Finish()
-		mockLeaseRepository := leasebackend.NewMockRepository(mockCtrl)
-		mockLeaseRepository.EXPECT().
-			TryAcquire(gomock.Any(), gomock.Any(), gomock.Any()).
-			Return(true, nil).AnyTimes()
-		emitter := NewEmitter(eventBus, mockLeaseRepository, "agentevents", "", DefaultEventTTL, DefaultEventCacheCapacity)
-		defer emitter.eventCache.Stop()
+		emitter := newTestEmitter(t)
 		// and 2 listeners subscribed to the same queue
 		// * first on pod1
 		listener1 := &dummy.DummyListener{Id: "l5", Types: []testkube.EventType{
@@ -177,15 +163,7 @@ func TestEmitter_NotifyBecome(t *testing.T) {
 
 func TestEmitter_GroupedListenersReceiveQueuedAndStartedWorkflowEvents(t *testing.T) {
 	t.Run("grouped listeners match queue and start workflow events", inBubble(func(t *testing.T) {
-		eventBus := bus.NewEventBusMock()
-		mockCtrl := gomock.NewController(t)
-		defer mockCtrl.Finish()
-		mockLeaseRepository := leasebackend.NewMockRepository(mockCtrl)
-		mockLeaseRepository.EXPECT().
-			TryAcquire(gomock.Any(), gomock.Any(), gomock.Any()).
-			Return(true, nil).AnyTimes()
-		emitter := NewEmitter(eventBus, mockLeaseRepository, "agentevents", "", DefaultEventTTL, DefaultEventCacheCapacity)
-		defer emitter.eventCache.Stop()
+		emitter := newTestEmitter(t)
 
 		listener := &dummy.DummyListener{
 			Id:          "grouped",
@@ -221,15 +199,7 @@ func TestEmitter_Listen_reconciliation(t *testing.T) {
 	const reconcileInterval = 100 * time.Millisecond
 
 	t.Run("emitter refresh listeners in reconcile loop", inBubble(func(t *testing.T) {
-		eventBus := bus.NewEventBusMock()
-		mockCtrl := gomock.NewController(t)
-		defer mockCtrl.Finish()
-		mockLeaseRepository := leasebackend.NewMockRepository(mockCtrl)
-		mockLeaseRepository.EXPECT().
-			TryAcquire(gomock.Any(), gomock.Any(), gomock.Any()).
-			Return(true, nil).AnyTimes()
-		emitter := NewEmitter(eventBus, mockLeaseRepository, "agentevents", "", DefaultEventTTL, DefaultEventCacheCapacity, WithReconcileInterval(reconcileInterval))
-		defer emitter.eventCache.Stop()
+		emitter := newTestEmitter(t, WithReconcileInterval(reconcileInterval))
 		emitter.RegisterLoader(&dummy.DummyLoader{IdPrefix: "dummy1"})
 		emitter.RegisterLoader(&dummy.DummyLoader{IdPrefix: "dummy2"})
 
@@ -248,15 +218,7 @@ func TestEmitter_Listen_reconciliation(t *testing.T) {
 	}))
 
 	t.Run("emitter updates listeners in reconcile loop", inBubble(func(t *testing.T) {
-		eventBus := bus.NewEventBusMock()
-		mockCtrl := gomock.NewController(t)
-		defer mockCtrl.Finish()
-		mockLeaseRepository := leasebackend.NewMockRepository(mockCtrl)
-		mockLeaseRepository.EXPECT().
-			TryAcquire(gomock.Any(), gomock.Any(), gomock.Any()).
-			Return(true, nil).AnyTimes()
-		emitter := NewEmitter(eventBus, mockLeaseRepository, "agentevents", "", DefaultEventTTL, DefaultEventCacheCapacity, WithReconcileInterval(reconcileInterval))
-		defer emitter.eventCache.Stop()
+		emitter := newTestEmitter(t, WithReconcileInterval(reconcileInterval))
 		registeredListener := &dummy.DummyListener{Id: "registered", Types: []testkube.EventType{
 			testkube.BECOME_TESTWORKFLOW_UP_EventType,
 		}}
@@ -279,15 +241,7 @@ func TestEmitter_Listen_reconciliation(t *testing.T) {
 	}))
 
 	t.Run("emitter remove listeners in reconcile loop", inBubble(func(t *testing.T) {
-		eventBus := bus.NewEventBusMock()
-		mockCtrl := gomock.NewController(t)
-		defer mockCtrl.Finish()
-		mockLeaseRepository := leasebackend.NewMockRepository(mockCtrl)
-		mockLeaseRepository.EXPECT().
-			TryAcquire(gomock.Any(), gomock.Any(), gomock.Any()).
-			Return(true, nil).AnyTimes()
-		emitter := NewEmitter(eventBus, mockLeaseRepository, "agentevents", "", DefaultEventTTL, DefaultEventCacheCapacity, WithReconcileInterval(reconcileInterval))
-		defer emitter.eventCache.Stop()
+		emitter := newTestEmitter(t, WithReconcileInterval(reconcileInterval))
 		loader := &dummy.DummyLoader{IdPrefix: "dummy1", SelectorString: "v1"}
 		registeredListener := &dummy.DummyListener{Id: "registered", Types: []testkube.EventType{
 			testkube.BECOME_TESTWORKFLOW_UP_EventType,
@@ -317,20 +271,11 @@ func TestEmitterCreatesK8sEvents(t *testing.T) {
 	t.Parallel()
 
 	synctest.Test(t, func(t *testing.T) {
-		eventBus := bus.NewEventBusMock()
-		mockCtrl := gomock.NewController(t)
-		defer mockCtrl.Finish()
-		mockLeaseRepository := leasebackend.NewMockRepository(mockCtrl)
-		mockLeaseRepository.EXPECT().
-			TryAcquire(gomock.Any(), gomock.Any(), gomock.Any()).
-			Return(true, nil).AnyTimes()
-
 		clientset := fake.NewClientset()
 		listener := k8sevent.NewK8sEventListener("k8sevent", "", "tk-dev",
 			[]testkube.EventType{*testkube.EventStartTestWorkflow}, clientset)
 
-		emitter := NewEmitter(eventBus, mockLeaseRepository, "agentevents", "", DefaultEventTTL, DefaultEventCacheCapacity)
-		defer emitter.eventCache.Stop()
+		emitter := newTestEmitter(t)
 		emitter.Register(listener)
 
 		startListening(t, emitter)
@@ -448,15 +393,7 @@ func TestEmitter_eventTopic(t *testing.T) {
 func TestEmitter_Idempotency(t *testing.T) {
 	t.Run("should process event with same ID only once", inBubble(func(t *testing.T) {
 		// given
-		eventBus := bus.NewEventBusMock()
-		mockCtrl := gomock.NewController(t)
-		defer mockCtrl.Finish()
-		mockLeaseRepository := leasebackend.NewMockRepository(mockCtrl)
-		mockLeaseRepository.EXPECT().
-			TryAcquire(gomock.Any(), gomock.Any(), gomock.Any()).
-			Return(true, nil).AnyTimes()
-		emitter := NewEmitter(eventBus, mockLeaseRepository, "agentevents", "", DefaultEventTTL, DefaultEventCacheCapacity)
-		defer emitter.eventCache.Stop()
+		emitter := newTestEmitter(t)
 
 		listener := &dummy.DummyListener{Id: "l1"}
 		emitter.Register(listener)
@@ -481,15 +418,7 @@ func TestEmitter_Idempotency(t *testing.T) {
 
 	t.Run("should process events with different IDs", inBubble(func(t *testing.T) {
 		// given
-		eventBus := bus.NewEventBusMock()
-		mockCtrl := gomock.NewController(t)
-		defer mockCtrl.Finish()
-		mockLeaseRepository := leasebackend.NewMockRepository(mockCtrl)
-		mockLeaseRepository.EXPECT().
-			TryAcquire(gomock.Any(), gomock.Any(), gomock.Any()).
-			Return(true, nil).AnyTimes()
-		emitter := NewEmitter(eventBus, mockLeaseRepository, "agentevents", "", DefaultEventTTL, DefaultEventCacheCapacity)
-		defer emitter.eventCache.Stop()
+		emitter := newTestEmitter(t)
 
 		listener := &dummy.DummyListener{Id: "l1"}
 		emitter.Register(listener)
@@ -510,15 +439,7 @@ func TestEmitter_Idempotency(t *testing.T) {
 
 	t.Run("should process event without ID normally", inBubble(func(t *testing.T) {
 		// given
-		eventBus := bus.NewEventBusMock()
-		mockCtrl := gomock.NewController(t)
-		defer mockCtrl.Finish()
-		mockLeaseRepository := leasebackend.NewMockRepository(mockCtrl)
-		mockLeaseRepository.EXPECT().
-			TryAcquire(gomock.Any(), gomock.Any(), gomock.Any()).
-			Return(true, nil).AnyTimes()
-		emitter := NewEmitter(eventBus, mockLeaseRepository, "agentevents", "", DefaultEventTTL, DefaultEventCacheCapacity)
-		defer emitter.eventCache.Stop()
+		emitter := newTestEmitter(t)
 
 		listener := &dummy.DummyListener{Id: "l1"}
 		emitter.Register(listener)
@@ -547,15 +468,7 @@ func TestEmitter_MultipleWebhooksWithDifferentEventTypes(t *testing.T) {
 		// where webhooks don't send events when multiple webhooks with different event types are configured
 
 		// given
-		eventBus := bus.NewEventBusMock()
-		mockCtrl := gomock.NewController(t)
-		defer mockCtrl.Finish()
-		mockLeaseRepository := leasebackend.NewMockRepository(mockCtrl)
-		mockLeaseRepository.EXPECT().
-			TryAcquire(gomock.Any(), gomock.Any(), gomock.Any()).
-			Return(true, nil).AnyTimes()
-		emitter := NewEmitter(eventBus, mockLeaseRepository, "agentevents", "", DefaultEventTTL, DefaultEventCacheCapacity)
-		defer emitter.eventCache.Stop()
+		emitter := newTestEmitter(t)
 
 		// Create listeners that match the issue scenario:
 		// 1. Webhook for become-testworkflow-up (matches with selector)
@@ -626,15 +539,7 @@ func TestEmitter_ThreeWebhooksRealScenario(t *testing.T) {
 		// where three webhooks are configured and an end-testworkflow-success event fires
 
 		// given
-		eventBus := bus.NewEventBusMock()
-		mockCtrl := gomock.NewController(t)
-		defer mockCtrl.Finish()
-		mockLeaseRepository := leasebackend.NewMockRepository(mockCtrl)
-		mockLeaseRepository.EXPECT().
-			TryAcquire(gomock.Any(), gomock.Any(), gomock.Any()).
-			Return(true, nil).AnyTimes()
-		emitter := NewEmitter(eventBus, mockLeaseRepository, "agentevents", "", DefaultEventTTL, DefaultEventCacheCapacity)
-		defer emitter.eventCache.Stop()
+		emitter := newTestEmitter(t)
 
 		// Webhook 1: "failed" - become-testworkflow-failed with selector
 		failedWebhook := &dummy.DummyListener{
