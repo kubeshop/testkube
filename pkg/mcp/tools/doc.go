@@ -111,9 +111,9 @@
 // quality-loop A2A target. verify_commit returns a task ID while the runs continue;
 // get_commit_verification reads the task, and with waitSeconds polls with short requests until
 // the state changes or the wait ends.
-// NewMCPServer leaves them out when the target's Agent Card is missing, which is how the Control
-// Plane answers while the target is turned off. A later 404 (A2A off for the organization) is
-// worded as "not available here". The target accepts a person's sign-in only, so an API token
-// gets a refusal that the tools pass on as it is. A result part that fails to decode is skipped
-// by the client, so a completed task without a verdict is reported as unreadable, not as running.
+// NewMCPServer always registers them, so that a Control Plane without verification answers with a
+// reason instead of the tools being absent: a 404 is worded as a refusal that names its likely
+// causes. The target accepts a person's sign-in only, so an API token gets a refusal that the
+// tools pass on as it is. A result part that fails to decode is skipped by the client, so a
+// completed task without a verdict is reported as unreadable, not as running.
 package tools

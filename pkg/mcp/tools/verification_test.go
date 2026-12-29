@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -82,12 +83,21 @@ func TestVerifyCommit_PassesRefusalOn(t *testing.T) {
 	assert.Equal(t, "push the branch first", resultText(t, result))
 }
 
-func TestVerifyCommit_UnavailableKeepsServerDetail(t *testing.T) {
-	f := &fakeVerificationClient{startErr: fmt.Errorf("%w: 404 not found", ErrVerificationUnavailable)}
-	_, handler := VerifyCommit(f)
-	result := callTool(t, handler, map[string]any{"repository": "r", "branch": "b", "commit": "c"})
-	assert.True(t, result.IsError)
-	assert.Equal(t, "Verification is not available here: 404 not found", resultText(t, result))
+func TestVerificationTools_UnavailableNamesCausesAndKeepsServerDetail(t *testing.T) {
+	unavailable := fmt.Errorf("%w: 404 not found", ErrVerificationUnavailable)
+	f := &fakeVerificationClient{startErr: unavailable, readErr: unavailable}
+	_, start := VerifyCommit(f)
+	_, get := getVerification(f, time.Nanosecond, time.Second)
+	results := map[string]*mcp.CallToolResult{
+		"verify_commit":           callTool(t, start, map[string]any{"repository": "r", "branch": "b", "commit": "c"}),
+		"get_commit_verification": callTool(t, get, map[string]any{"taskId": "t1"}),
+	}
+	for name, result := range results {
+		assert.True(t, result.IsError, name)
+		assert.Equal(t, "Verification isn't available here: it's off for this Testkube deployment or Organization, "+
+			"or the CLI points at the wrong Organization/Environment (check testkube get context).\n404 not found",
+			resultText(t, result), name)
+	}
 }
 
 func TestGetCommitVerification_FormatsFinalVerdict(t *testing.T) {

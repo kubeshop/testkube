@@ -252,37 +252,25 @@ func TestSHTTPLifecycle(t *testing.T) {
 	require.Error(t, serveSHTTP(t.Context(), cfg, nil))
 }
 
-// TestNewMCPServerToolNamesFollowEndpointProbes guards that tools whose Control Plane endpoint is
-// missing are left out: the query tools on a failed HEAD probe, and the verification tools when the
-// quality-loop Agent Card (GET only, a 404 while the target is off) is missing.
+// TestNewMCPServerToolNamesFollowEndpointProbes guards that only the query tools are left out when
+// their HEAD probe fails. The verification tools stay listed on a Control Plane that answers 404, so
+// that calling one says why it is refused.
 func TestNewMCPServerToolNamesFollowEndpointProbes(t *testing.T) {
 	queryTools := []string{"query_workflows", "query_executions"}
-	verificationTools := []string{"verify_commit", "get_commit_verification"}
 
 	tests := []struct {
-		name             string
-		skipProbes       bool
-		probeCode        int
-		cardCode         int
-		wantQuery        bool
-		wantVerification bool
+		name       string
+		skipProbes bool
+		probeCode  int
+		wantQuery  bool
 	}{
-		{name: "probes off", skipProbes: true, wantQuery: true, wantVerification: true},
-		{name: "probes on, endpoints answer", probeCode: http.StatusOK, cardCode: http.StatusOK, wantQuery: true, wantVerification: true},
-		{name: "probes on, endpoints missing", probeCode: http.StatusNotFound, cardCode: http.StatusNotFound},
-		{name: "probes on, quality-loop target off", probeCode: http.StatusOK, cardCode: http.StatusNotFound, wantQuery: true},
+		{name: "probes off", skipProbes: true, wantQuery: true},
+		{name: "probes on, endpoints answer", probeCode: http.StatusOK, wantQuery: true},
+		{name: "probes on, endpoints missing", probeCode: http.StatusNotFound},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			controlPlane := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if strings.HasSuffix(r.URL.Path, "/a2a/agents/quality-loop/.well-known/agent-card.json") {
-					if r.Method != http.MethodGet {
-						w.WriteHeader(http.StatusMethodNotAllowed)
-						return
-					}
-					w.WriteHeader(tt.cardCode)
-					return
-				}
 				w.WriteHeader(tt.probeCode)
 			}))
 			t.Cleanup(controlPlane.Close)
@@ -298,9 +286,6 @@ func TestNewMCPServerToolNamesFollowEndpointProbes(t *testing.T) {
 			want := make([]string, 0, len(expectedToolHints))
 			for name := range expectedToolHints {
 				if !tt.wantQuery && slices.Contains(queryTools, name) {
-					continue
-				}
-				if !tt.wantVerification && slices.Contains(verificationTools, name) {
 					continue
 				}
 				want = append(want, name)

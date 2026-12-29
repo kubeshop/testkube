@@ -67,6 +67,10 @@ const (
 	maxVerificationWaitSeconds      = 300
 )
 
+// A 404 has several causes the client can't tell apart, so the message names each of them.
+const verificationUnavailableMessage = "Verification isn't available here: it's off for this Testkube deployment or Organization, " +
+	"or the CLI points at the wrong Organization/Environment (check testkube get context)."
+
 const (
 	verificationCompleted = "TASK_STATE_COMPLETED"
 	verificationFailed    = "TASK_STATE_FAILED"
@@ -84,8 +88,11 @@ func verificationFinished(state string) bool {
 
 func verificationError(action string, err error) *mcp.CallToolResult {
 	if errors.Is(err, ErrVerificationUnavailable) {
-		detail := strings.TrimPrefix(err.Error(), ErrVerificationUnavailable.Error())
-		return mcp.NewToolResultError("Verification is not available here" + detail)
+		message := verificationUnavailableMessage
+		if detail, ok := strings.CutPrefix(err.Error(), ErrVerificationUnavailable.Error()+": "); ok {
+			message += "\n" + detail
+		}
+		return mcp.NewToolResultError(message)
 	}
 	if errors.Is(err, ErrVerificationRefused) {
 		return mcp.NewToolResultError(strings.TrimPrefix(err.Error(), ErrVerificationRefused.Error()+": "))
