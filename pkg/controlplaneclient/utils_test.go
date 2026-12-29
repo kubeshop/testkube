@@ -4,6 +4,7 @@ import (
 	"context"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -105,28 +106,31 @@ func TestCallWithRetry_GivesUpAfterBudgetAndKeepsCode(t *testing.T) {
 // A canceled context during backoff must abort immediately, not wait out
 // the retry delay. This keeps the poll responsive to shutdown.
 func TestCallWithRetry_RespectsContextCancellationDuringBackoff(t *testing.T) {
-	old := callRetryBaseDelay
-	callRetryBaseDelay = 500 * time.Millisecond
-	t.Cleanup(func() { callRetryBaseDelay = old })
+	synctest.Test(t, func(t *testing.T) {
+		old := callRetryBaseDelay
+		callRetryBaseDelay = 500 * time.Millisecond
+		t.Cleanup(func() { callRetryBaseDelay = old })
 
-	var calls int32
-	fn := func(_ context.Context, _ struct{}, _ ...grpc.CallOption) (string, error) {
-		atomic.AddInt32(&calls, 1)
-		return "", status.Error(codes.Unavailable, "no healthy upstream")
-	}
+		var calls int32
+		fn := func(_ context.Context, _ struct{}, _ ...grpc.CallOption) (string, error) {
+			atomic.AddInt32(&calls, 1)
+			return "", status.Error(codes.Unavailable, "no healthy upstream")
+		}
 
-	ctx, cancel := context.WithCancel(context.Background())
-	go func() {
-		time.Sleep(50 * time.Millisecond)
-		cancel()
-	}()
+		ctx, cancel := context.WithCancel(context.Background())
+		go func() {
+			// Wait returns when the first backoff blocks.
+			synctest.Wait()
+			cancel()
+		}()
 
-	start := time.Now()
-	_, err := callWithRetry(ctx, metadata.MD{}, fn, struct{}{})
-	elapsed := time.Since(start)
+		start := time.Now()
+		_, err := callWithRetry(ctx, metadata.MD{}, fn, struct{}{})
+		elapsed := time.Since(start)
 
-	assert.Error(t, err)
-	assert.ErrorIs(t, err, context.Canceled)
-	assert.Less(t, elapsed, 400*time.Millisecond, "must not wait out the full backoff after cancel")
-	assert.LessOrEqual(t, atomic.LoadInt32(&calls), int32(2))
+		assert.Error(t, err)
+		assert.ErrorIs(t, err, context.Canceled)
+		assert.Zero(t, elapsed, "must not wait out the backoff after cancel")
+		assert.Equal(t, int32(1), atomic.LoadInt32(&calls))
+	})
 }

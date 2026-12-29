@@ -3,10 +3,9 @@ package runner
 import (
 	"context"
 	"testing"
-	"time"
+	"testing/synctest"
 
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 
 	"github.com/kubeshop/testkube/cmd/testworkflow-init/orchestration"
 )
@@ -36,22 +35,19 @@ func TestSetupAbortHandler(t *testing.T) {
 			orchestration.Executions.ClearAbortedStatus()
 			t.Cleanup(orchestration.Executions.ClearAbortedStatus)
 
-			ctx, cancel := context.WithCancel(context.Background())
-			stop := setupAbortHandler(ctx)
-			if tt.detach {
-				assert.True(t, stop(), "handler should detach before the context ends")
-			} else {
-				defer stop()
-			}
-			cancel()
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(context.Background())
+				stop := setupAbortHandler(ctx)
+				if tt.detach {
+					assert.True(t, stop(), "handler should detach before the context ends")
+				} else {
+					defer stop()
+				}
+				cancel()
+				synctest.Wait()
 
-			if tt.wantAborted {
-				require.Eventually(t, orchestration.Executions.IsAborted, time.Second, 5*time.Millisecond)
-			} else {
-				time.Sleep(50 * time.Millisecond)
-				assert.False(t, orchestration.Executions.IsAborted(),
-					"a detached handler must not abort a subsequent run")
-			}
+				assert.Equal(t, tt.wantAborted, orchestration.Executions.IsAborted())
+			})
 		})
 	}
 }

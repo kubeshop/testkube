@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/require"
 )
 
 // freePort reserves a port and immediately releases it, so Start can bind the
@@ -31,20 +33,18 @@ func get(t *testing.T, port int, path string) *http.Response {
 	url := fmt.Sprintf("http://127.0.0.1:%d%s", port, path)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	for {
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	require.NoError(t, err)
+	var resp *http.Response
+	require.Eventually(t, func() bool {
+		r, err := http.DefaultClient.Do(req)
 		if err != nil {
-			t.Fatalf("cannot build request for %s: %v", path, err)
+			return false
 		}
-		resp, err := http.DefaultClient.Do(req)
-		if err == nil {
-			return resp
-		}
-		if ctx.Err() != nil {
-			t.Fatalf("GET %s never succeeded: %v", path, err)
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+		resp = r
+		return true
+	}, 5*time.Second, 10*time.Millisecond, "GET %s never succeeded", path)
+	return resp
 }
 
 // listen opens a listener tied to the test's lifetime.
@@ -126,9 +126,6 @@ func TestStopBeforeTheListenerBinds(t *testing.T) {
 		t.Fatal("stopping the startup health server hung")
 	}
 
-	// Give a late ListenAndServe a chance to bind after Shutdown, which is the
-	// failure this guards against.
-	time.Sleep(200 * time.Millisecond)
 	if err := bind(t, port); err != nil {
 		t.Fatalf("API port held after an immediate stop: %v", err)
 	}

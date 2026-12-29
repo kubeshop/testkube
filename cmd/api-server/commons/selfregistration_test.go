@@ -6,6 +6,7 @@ import (
 	"net"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -169,16 +170,19 @@ func TestPersistSelfRegistrationSecret_StopsOnContextCancel(t *testing.T) {
 }
 
 func TestPersistSelfRegistrationSecret_CancelDuringBackoff(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	sm := &fakeSecretWriter{onCreate: func(context.Context, int) error {
-		go func() { time.Sleep(10 * time.Millisecond); cancel() }()
-		return errSecretConnReset
-	}}
-	err := PersistSelfRegistrationSecret(ctx, &countingLogger{}, sm, "ns", "self-registration", testSecretData,
-		SelfRegistrationOptions{Backoff: []time.Duration{time.Hour, time.Hour}})
-	require.ErrorIs(t, err, context.Canceled)
-	assert.Equal(t, 1, sm.creates)
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		sm := &fakeSecretWriter{onCreate: func(context.Context, int) error {
+			// Wait returns when the backoff blocks, so the cancel always comes during the backoff.
+			go func() { synctest.Wait(); cancel() }()
+			return errSecretConnReset
+		}}
+		err := PersistSelfRegistrationSecret(ctx, &countingLogger{}, sm, "ns", "self-registration", testSecretData,
+			SelfRegistrationOptions{Backoff: []time.Duration{time.Hour, time.Hour}})
+		require.ErrorIs(t, err, context.Canceled)
+		assert.Equal(t, 1, sm.creates)
+	})
 }
 
 func TestPersistSelfRegistrationSecret_PerAttemptTimeoutIsRetried(t *testing.T) {

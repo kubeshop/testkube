@@ -42,7 +42,9 @@ func Start(port int) func() {
 		Handler:           mux,
 		ReadHeaderTimeout: 5 * time.Second,
 	}
+	done := make(chan struct{})
 	go func() {
+		defer close(done)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			log.DefaultLogger.Warnw("startup health server stopped", "error", err)
 		}
@@ -54,5 +56,7 @@ func Start(port int) func() {
 		if err := srv.Shutdown(shutdownCtx); err != nil {
 			log.DefaultLogger.Warnw("cannot shut down startup health server", "error", err)
 		}
+		// ListenAndServe can bind after Shutdown, and it then releases the port before it returns.
+		<-done
 	}
 }

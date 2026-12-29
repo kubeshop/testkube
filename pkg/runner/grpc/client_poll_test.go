@@ -87,23 +87,11 @@ func runUntil(t *testing.T, c *Client, recorder *sleepRecorder, n int) []time.Du
 		_ = c.Start(ctx, "env-1")
 	}()
 
-	deadline := time.After(10 * time.Second)
-	for {
-		if len(recorder.recorded()) >= n {
-			cancel()
-			<-done
-			return recorder.recorded()
-		}
-		select {
-		case <-deadline:
-			cancel()
-			<-done
-			t.Fatalf("only %d backoffs recorded, wanted %d", len(recorder.recorded()), n)
-			return nil
-		default:
-			time.Sleep(time.Millisecond)
-		}
-	}
+	require.Eventually(t, func() bool { return len(recorder.recorded()) >= n },
+		10*time.Second, time.Millisecond, "fewer than %d backoffs recorded", n)
+	cancel()
+	<-done
+	return recorder.recorded()
 }
 
 // Duration() advances the attempt counter, so it must be called exactly once per
@@ -162,6 +150,7 @@ func TestStart_ResetsBackoffAfterSuccess(t *testing.T) {
 	c := newPollClient(t, stub, recorder, time.Hour)
 
 	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -170,17 +159,9 @@ func TestStart_ResetsBackoffAfterSuccess(t *testing.T) {
 
 	// Wait for the five failures, the success, and then one more failure... there
 	// is none, so instead wait until a poll has succeeded.
-	deadline := time.After(10 * time.Second)
-	for c.LastSuccessfulPoll().Before(time.Now().Add(-time.Hour)) || stub.callCount() <= 5 {
-		select {
-		case <-deadline:
-			cancel()
-			<-done
-			t.Fatal("no successful poll observed")
-		default:
-			time.Sleep(time.Millisecond)
-		}
-	}
+	require.Eventually(t, func() bool {
+		return c.LastSuccessfulPoll().After(time.Now().Add(-time.Hour)) && stub.callCount() > 5
+	}, 10*time.Second, time.Millisecond, "no successful poll observed")
 	cancel()
 	<-done
 
@@ -198,7 +179,9 @@ func TestStart_ResetsBackoffAfterSuccess(t *testing.T) {
 func TestStart_ReturnsPromptlyDuringBackoff(t *testing.T) {
 	stub := &stubUpdatesClient{failUntil: -1}
 	// A sleep that never fires, standing in for a long backoff.
+	inBackoff := make(chan struct{})
 	blocking := func(ctx context.Context, _ time.Duration) error {
+		close(inBackoff)
 		<-ctx.Done()
 		return ctx.Err()
 	}
@@ -218,9 +201,7 @@ func TestStart_ReturnsPromptlyDuringBackoff(t *testing.T) {
 	go func() { errCh <- c.Start(ctx, "env-1") }()
 
 	// Let the first poll fail and enter the backoff.
-	for stub.callCount() == 0 {
-		time.Sleep(time.Millisecond)
-	}
+	<-inBackoff
 	cancel()
 
 	select {

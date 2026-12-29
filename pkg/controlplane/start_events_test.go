@@ -135,7 +135,7 @@ func TestStartEventDispatcher_DrainsQueuedEventsOnShutdown(t *testing.T) {
 	// Stop the workers first, then queue: this is the shutdown ordering that
 	// used to strand ids in the channel.
 	cancel()
-	time.Sleep(50 * time.Millisecond)
+	d.workers.Wait()
 	d.ids <- "queued-1"
 	d.ids <- "queued-2"
 

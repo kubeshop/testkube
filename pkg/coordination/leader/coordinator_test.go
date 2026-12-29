@@ -7,6 +7,13 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/require"
+)
+
+const (
+	waitLimit = 5 * time.Second
+	waitTick  = 5 * time.Millisecond
 )
 
 type leaseResponse struct {
@@ -68,10 +75,10 @@ func TestCoordinatorStartsTasksWhenLeaseAcquired(t *testing.T) {
 		close(done)
 	}()
 
-	waitFor(func() bool { return started.Load() > 0 }, 200*time.Millisecond, t)
+	require.Eventually(t, func() bool { return started.Load() > 0 }, waitLimit, waitTick)
 
 	cancel()
-	waitFor(func() bool { return isClosed(done) }, 200*time.Millisecond, t)
+	require.Eventually(t, func() bool { return isClosed(done) }, waitLimit, waitTick)
 
 	if got := started.Load(); got != 1 {
 		t.Fatalf("expected task to start once, got %d", got)
@@ -104,7 +111,7 @@ func TestCoordinatorStopsTasksWhenLeaseLost(t *testing.T) {
 		_ = coord.Run(ctx)
 	}()
 
-	waitFor(func() bool { return isClosed(stopped) }, 500*time.Millisecond, t)
+	require.Eventually(t, func() bool { return isClosed(stopped) }, waitLimit, waitTick)
 }
 
 func TestCoordinatorRestartsTasksAfterReacquire(t *testing.T) {
@@ -145,14 +152,14 @@ func TestCoordinatorRestartsTasksAfterReacquire(t *testing.T) {
 		close(done)
 	}()
 
-	waitFor(func() bool {
+	require.Eventually(t, func() bool {
 		mu.Lock()
 		defer mu.Unlock()
 		return startCount >= 2 && stopCount >= 1
-	}, 500*time.Millisecond, t)
+	}, waitLimit, waitTick)
 
 	cancel()
-	waitFor(func() bool { return isClosed(done) }, 200*time.Millisecond, t)
+	require.Eventually(t, func() bool { return isClosed(done) }, waitLimit, waitTick)
 
 	mu.Lock()
 	defer mu.Unlock()
@@ -189,7 +196,7 @@ func TestCoordinatorTreatsErrorsAsLeaseLoss(t *testing.T) {
 		_ = coord.Run(ctx)
 	}()
 
-	waitFor(func() bool { return isClosed(stopped) }, 500*time.Millisecond, t)
+	require.Eventually(t, func() bool { return isClosed(stopped) }, waitLimit, waitTick)
 }
 
 func TestCoordinatorDisabledRunsTasksWithoutLease(t *testing.T) {
@@ -222,32 +229,17 @@ func TestCoordinatorDisabledRunsTasksWithoutLease(t *testing.T) {
 	}()
 
 	// The task runs immediately, without any lease coordination.
-	waitFor(func() bool { return started.Load() == 1 }, 200*time.Millisecond, t)
+	require.Eventually(t, func() bool { return started.Load() == 1 }, waitLimit, waitTick)
 
 	if got := backend.calls.Load(); got != 0 {
 		t.Fatalf("expected lease backend to never be called when election is disabled, got %d calls", got)
 	}
 
 	cancel()
-	waitFor(func() bool { return isClosed(done) }, 200*time.Millisecond, t)
+	require.Eventually(t, func() bool { return isClosed(done) }, waitLimit, waitTick)
 
 	if got := started.Load(); got != 1 {
 		t.Fatalf("expected task to start exactly once, got %d", got)
-	}
-}
-
-func waitFor(cond func() bool, timeout time.Duration, t *testing.T) {
-	t.Helper()
-
-	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
-		if cond() {
-			return
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	if !cond() {
-		t.Fatalf("condition not met within %s", timeout.String())
 	}
 }
 

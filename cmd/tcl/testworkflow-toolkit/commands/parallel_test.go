@@ -321,36 +321,6 @@ func TestWorkerOrchestration(t *testing.T) {
 }
 
 func TestTransferServer(t *testing.T) {
-	// Helper for server readiness checks
-	waitForServer := func(t *testing.T, url string, method string, body io.Reader) (*http.Response, error) {
-		t.Helper()
-
-		var resp *http.Response
-		var err error
-
-		for i := 0; i < 5; i++ {
-			var req *http.Request
-			switch method {
-			case "GET":
-				req, err = http.NewRequestWithContext(context.Background(), http.MethodGet, url, nil)
-			case "POST":
-				req, err = http.NewRequestWithContext(context.Background(), http.MethodPost, url, body)
-			}
-			if err == nil {
-				resp, err = http.DefaultClient.Do(req)
-			}
-
-			if err == nil {
-				return resp, nil
-			}
-
-			// Exponential backoff: 1ms, 2ms, 4ms, 8ms, 16ms
-			time.Sleep(time.Duration(1<<uint(i)) * time.Millisecond)
-		}
-
-		return nil, err
-	}
-
 	t.Run("server-lifecycle", func(t *testing.T) {
 		// Test empty server doesn't start
 		server := transfer.NewServer("/tmp", "127.0.0.1", 0)
@@ -389,7 +359,9 @@ func TestTransferServer(t *testing.T) {
 		err = StartTransferServer(server)
 		require.NoError(t, err)
 
-		resp, err := waitForServer(t, entry.Url, "GET", nil)
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, entry.Url, nil)
+		require.NoError(t, err)
+		resp, err := http.DefaultClient.Do(req)
 		require.NoError(t, err)
 		defer resp.Body.Close()
 
