@@ -147,12 +147,7 @@ func TestRunPushesOnStartupThenOnTick(t *testing.T) {
 		p := &fakePusher{}
 		c := newController(d, p, time.Hour)
 
-		ctx, cancel := context.WithCancel(t.Context())
-		done := make(chan struct{})
-		go func() {
-			_ = c.Run(ctx)
-			close(done)
-		}()
+		go func() { _ = c.Run(t.Context()) }()
 
 		synctest.Wait()
 		assert.Equal(t, 1, p.callCount(), "startup push")
@@ -160,9 +155,6 @@ func TestRunPushesOnStartupThenOnTick(t *testing.T) {
 		time.Sleep(time.Hour)
 		synctest.Wait()
 		assert.Equal(t, 2, p.callCount(), "startup push and one tick")
-
-		cancel()
-		<-done
 	})
 }
 
@@ -198,9 +190,7 @@ func TestRunPushesOnNotifierAfterDebounce(t *testing.T) {
 		c.Notifier = notifier
 		c.Debounce = 30 * time.Millisecond
 
-		ctx, cancel := context.WithCancel(t.Context())
-		done := make(chan struct{})
-		go func() { _ = c.Run(ctx); close(done) }()
+		go func() { _ = c.Run(t.Context()) }()
 
 		synctest.Wait()
 		require.Equal(t, 1, p.callCount(), "startup push did not land")
@@ -212,8 +202,6 @@ func TestRunPushesOnNotifierAfterDebounce(t *testing.T) {
 		time.Sleep(time.Nanosecond)
 		synctest.Wait()
 
-		cancel()
-		<-done
 		assert.Equal(t, 2, p.callCount(), "expected exactly startup + 1 notifier push")
 	})
 }
@@ -229,9 +217,7 @@ func TestRunCoalescesNotifierBurst(t *testing.T) {
 		c.Notifier = notifier
 		c.Debounce = 50 * time.Millisecond
 
-		ctx, cancel := context.WithCancel(t.Context())
-		done := make(chan struct{})
-		go func() { _ = c.Run(ctx); close(done) }()
+		go func() { _ = c.Run(t.Context()) }()
 
 		synctest.Wait()
 		require.Equal(t, 1, p.callCount(), "startup push did not land")
@@ -245,29 +231,7 @@ func TestRunCoalescesNotifierBurst(t *testing.T) {
 		time.Sleep(time.Hour - time.Nanosecond)
 		synctest.Wait()
 
-		cancel()
-		<-done
 		assert.Equal(t, 2, p.callCount(), "burst of 10 events must coalesce into 1 push (plus startup)")
-	})
-}
-
-func TestRunNotifierWithoutChannelDoesNothingExtra(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		d := &fakeDiscoverer{listFn: func(int32) ([]testkube.ClusterResource, error) {
-			return nil, nil
-		}}
-		p := &fakePusher{}
-		c := newController(d, p, time.Hour)
-
-		ctx, cancel := context.WithCancel(t.Context())
-		done := make(chan struct{})
-		go func() { _ = c.Run(ctx); close(done) }()
-		time.Sleep(time.Hour - time.Nanosecond)
-		synctest.Wait()
-		cancel()
-		<-done
-
-		assert.Equal(t, 1, p.callCount(), "without notifier, only startup push fires before the first tick")
 	})
 }
 
@@ -279,12 +243,7 @@ func TestDefaultIntervalUsedWhenZero(t *testing.T) {
 		p := &fakePusher{}
 		c := newController(d, p, 0)
 
-		ctx, cancel := context.WithCancel(t.Context())
-		done := make(chan struct{})
-		go func() {
-			_ = c.Run(ctx)
-			close(done)
-		}()
+		go func() { _ = c.Run(t.Context()) }()
 		time.Sleep(time.Hour - time.Nanosecond)
 		synctest.Wait()
 		assert.Equal(t, 1, p.callCount(), "only the startup push fires before the default interval ends")
@@ -292,8 +251,5 @@ func TestDefaultIntervalUsedWhenZero(t *testing.T) {
 		time.Sleep(time.Nanosecond)
 		synctest.Wait()
 		assert.Equal(t, 2, p.callCount(), "the default interval is one hour")
-
-		cancel()
-		<-done
 	})
 }

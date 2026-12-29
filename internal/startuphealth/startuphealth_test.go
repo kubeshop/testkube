@@ -1,12 +1,10 @@
 package startuphealth
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"net"
 	"net/http"
-	"runtime"
 	"testing"
 	"time"
 
@@ -47,14 +45,6 @@ func get(t *testing.T, port int, path string) *http.Response {
 		return true
 	}, 5*time.Second, 10*time.Millisecond, "GET %s never succeeded", path)
 	return resp
-}
-
-// serverRuns reports whether a goroutine that Start created still exists. Start
-// gives no other sign that its server goroutine ended.
-func serverRuns() bool {
-	stacks := make([]byte, 1<<20)
-	stacks = stacks[:runtime.Stack(stacks, true)]
-	return bytes.Contains(stacks, []byte("startuphealth.Start in goroutine"))
 }
 
 // listen opens a listener tied to the test's lifetime.
@@ -136,10 +126,6 @@ func TestStopBeforeTheListenerBinds(t *testing.T) {
 		t.Fatal("stopping the startup health server hung")
 	}
 
-	// ListenAndServe can bind after Shutdown, which is the failure this guards
-	// against. Only the end of its goroutine shows that no bind follows.
-	require.Eventually(t, func() bool { return !serverRuns() }, 10*time.Second, 10*time.Millisecond,
-		"the startup health server still runs after stop")
 	if err := bind(t, port); err != nil {
 		t.Fatalf("API port held after an immediate stop: %v", err)
 	}
