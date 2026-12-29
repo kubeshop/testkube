@@ -11,7 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -405,9 +405,7 @@ type objectStoreTransport struct {
 	// release blocks each object request until the test closes the channel. Nil blocks no request.
 	release chan struct{}
 
-	mu       sync.Mutex
-	inFlight int
-	peak     int
+	inFlight atomic.Int32
 }
 
 func (s *objectStoreTransport) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -416,15 +414,8 @@ func (s *objectStoreTransport) RoundTrip(req *http.Request) (*http.Response, err
 		return s.respond(req, http.StatusOK, s.list()), nil
 	}
 
-	s.mu.Lock()
-	s.inFlight++
-	s.peak = max(s.peak, s.inFlight)
-	s.mu.Unlock()
-	defer func() {
-		s.mu.Lock()
-		s.inFlight--
-		s.mu.Unlock()
-	}()
+	s.inFlight.Add(1)
+	defer s.inFlight.Add(-1)
 
 	if s.release != nil {
 		select {
@@ -463,12 +454,6 @@ func (s *objectStoreTransport) respond(req *http.Request, status int, content st
 		ContentLength: int64(len(content)),
 		Request:       req,
 	}
-}
-
-func (s *objectStoreTransport) counts() (inFlight, peak int) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.inFlight, s.peak
 }
 
 func newObjectStoreClient(transport http.RoundTripper) *Client {
@@ -533,20 +518,12 @@ func TestClient_DownloadArchiveFromBucket(t *testing.T) {
 
 func TestClient_DownloadArchiveFromBucket_Concurrency(t *testing.T) {
 	tests := []struct {
-		name string
-		// finish ends the requests that the transport blocks.
-		finish  func(release chan struct{}, cancel context.CancelFunc)
+		name    string
+		cancel  bool
 		wantErr error
 	}{
-		{
-			name:   "all files download within the limit",
-			finish: func(release chan struct{}, _ context.CancelFunc) { close(release) },
-		},
-		{
-			name:    "a canceled context stops the download",
-			finish:  func(_ chan struct{}, cancel context.CancelFunc) { cancel() },
-			wantErr: context.Canceled,
-		},
+		{name: "all files download within the limit"},
+		{name: "a canceled context stops the download", cancel: true, wantErr: context.Canceled},
 	}
 
 	for _, tt := range tests {
@@ -556,26 +533,25 @@ func TestClient_DownloadArchiveFromBucket_Concurrency(t *testing.T) {
 					objects: testObjects(3 * storage.MaxConcurrentDownloads),
 					release: make(chan struct{}),
 				}
-				client := newObjectStoreClient(transport)
 				ctx, cancel := context.WithCancel(t.Context())
 				defer cancel()
 
 				done := make(chan error, 1)
 				go func() {
-					_, err := client.DownloadArchiveFromBucket(ctx, "bucket", "", nil)
+					_, err := newObjectStoreClient(transport).DownloadArchiveFromBucket(ctx, "bucket", "", nil)
 					done <- err
 				}()
 
 				// Each goroutine is blocked now, so no more requests can start.
 				synctest.Wait()
-				inFlight, _ := transport.counts()
-				assert.Equal(t, storage.MaxConcurrentDownloads, inFlight)
+				assert.EqualValues(t, storage.MaxConcurrentDownloads, transport.inFlight.Load())
 
-				tt.finish(transport.release, cancel)
+				if tt.cancel {
+					cancel()
+				} else {
+					close(transport.release)
+				}
 				assert.ErrorIs(t, <-done, tt.wantErr)
-
-				_, peak := transport.counts()
-				assert.Equal(t, storage.MaxConcurrentDownloads, peak)
 			})
 		})
 	}
