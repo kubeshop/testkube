@@ -221,40 +221,28 @@ func TestEventsWatcher_Retry(t *testing.T) {
 }
 
 // closingEventsClient answers every watch with a watch that is already closed, as a proxy that drops
-// each connection does. Each watch sends its start time and waits until the test receives it.
+// each connection does, and records the start time of each watch.
 type closingEventsClient struct {
 	fakeEventsClient
-	watchedAt chan time.Time
+	watchedAt []time.Time
 }
 
-func (c *closingEventsClient) Watch(ctx context.Context, _ metav1.ListOptions) (watch.Interface, error) {
-	select {
-	case c.watchedAt <- time.Now():
-		return watch.NewEmptyWatch(), nil
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	}
+func (c *closingEventsClient) Watch(_ context.Context, _ metav1.ListOptions) (watch.Interface, error) {
+	c.watchedAt = append(c.watchedAt, time.Now())
+	return watch.NewEmptyWatch(), nil
 }
 
 func TestEventsWatcher_ClosedWatchWaits(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		ctx, cancel := context.WithCancel(context.Background())
-		t.Cleanup(cancel)
-		client := &closingEventsClient{watchedAt: make(chan time.Time)}
-		watcher := NewEventsWatcher(ctx, client, metav1.ListOptions{}, nil, (&eventRecorder{}).listen)
+		client := &closingEventsClient{}
+		start := time.Now()
+		NewEventsWatcher(t.Context(), client, metav1.ListOptions{}, nil, (&eventRecorder{}).listen)
 
-		var watches []time.Time
-		for len(watches) < 3 {
-			select {
-			case at := <-client.watchedAt:
-				watches = append(watches, at)
-			case <-watcher.Done():
-				t.Fatalf("the watcher stopped after %d watches: %v", len(watches), watcher.Err())
-			}
-		}
+		time.Sleep(3 * eventsRetryDelay)
+		synctest.Wait()
 
-		assert.Equal(t, eventsRetryDelay, watches[1].Sub(watches[0]), "a watch that closes with no event waits for the retry delay")
-		assert.Equal(t, 2*eventsRetryDelay, watches[2].Sub(watches[1]), "the delay doubles after each error in a row")
+		// The delay doubles after each error in a row.
+		assert.Equal(t, []time.Time{start, start.Add(eventsRetryDelay), start.Add(3 * eventsRetryDelay)}, client.watchedAt)
 	})
 }
 
