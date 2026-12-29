@@ -133,8 +133,6 @@ type Emitter struct {
 	reconcileInterval      time.Duration
 	leaderElectionDisabled bool
 	eventCache             *ttlcache.Cache[string, bool]
-	// notifications tracks the listener calls, because each one runs in its own goroutine.
-	notifications sync.WaitGroup
 }
 
 // uniqueListeners keeps a unique set of listeners by kind, group and name.
@@ -446,7 +444,7 @@ func (e *Emitter) leaderEventHandler(event testkube.Event) error {
 				"listener_name", l.Name(),
 				"listener_kind", l.Kind(),
 				"event_type", string(matchedEventTypes[i]))
-			e.notifications.Go(func() { notifyListener(logger, l, listenerEvent) })
+			go notifyListener(logger, l, listenerEvent)
 		}
 	}
 

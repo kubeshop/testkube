@@ -33,6 +33,7 @@ func (s *loader) RegisterLoader(loader common.ListenerLoader) {
 
 // Reconcile loop for reconciling listeners from different sources
 func (s *loader) Reconcile() (listeners common.Listeners) {
+	// Load can be slow, so it runs without the lock.
 	s.mu.Lock()
 	loaders := slices.Clone(s.Loaders)
 	s.mu.Unlock()
