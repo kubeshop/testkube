@@ -854,9 +854,8 @@ func TestAbortWorkerResult(t *testing.T) {
 
 			require.NotNil(t, tt.result.Status)
 			assert.Equal(t, testkube.ABORTED_TestWorkflowStatus, *tt.result.Status)
-			assert.False(t, tt.result.FinishedAt.IsZero())
+			assert.Equal(t, ts, tt.result.FinishedAt)
 			if tt.wantSteps == nil {
-				assert.Equal(t, ts, tt.result.FinishedAt)
 				assert.Empty(t, tt.result.Steps)
 				return
 			}
