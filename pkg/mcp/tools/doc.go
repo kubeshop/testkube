@@ -107,10 +107,10 @@
 //
 // # Verification tools
 //
-// run_quality_loop_verification and get_quality_loop_verification (verification.go) talk to the
-// Control Plane's quality-loop A2A target. run_quality_loop_verification returns a task ID while
-// the runs continue; get_quality_loop_verification reads the task, and with waitSeconds polls
-// with short requests until the state changes or the wait ends.
+// verify_commit and get_commit_verification (verification.go) talk to the Control Plane's
+// quality-loop A2A target. verify_commit returns a task ID while the runs continue;
+// get_commit_verification reads the task, and with waitSeconds polls with short requests until
+// the state changes or the wait ends.
 // NewMCPServer leaves them out when the target's Agent Card is missing, which is how the Control
 // Plane answers while the target is turned off. A later 404 (A2A off for the organization) is
 // worded as "not available here". The target accepts a person's sign-in only, so an API token

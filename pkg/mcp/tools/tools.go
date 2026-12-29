@@ -110,8 +110,8 @@ func NewTools(client Client, dashboardURL, organizationID, environmentID string,
 	add(ListQualityGateAttestations(client))
 	add(CreateQualityGateAttestation(client))
 
-	add(RunQualityLoopVerification(client))
-	add(GetQualityLoopVerification(client))
+	add(VerifyCommit(client))
+	add(GetCommitVerification(client))
 
 	return list
 }

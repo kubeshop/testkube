@@ -257,7 +257,7 @@ func TestSHTTPLifecycle(t *testing.T) {
 // quality-loop Agent Card (GET only, a 404 while the target is off) is missing.
 func TestNewMCPServerToolNamesFollowEndpointProbes(t *testing.T) {
 	queryTools := []string{"query_workflows", "query_executions"}
-	verificationTools := []string{"run_quality_loop_verification", "get_quality_loop_verification"}
+	verificationTools := []string{"verify_commit", "get_commit_verification"}
 
 	tests := []struct {
 		name             string

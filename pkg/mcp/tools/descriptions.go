@@ -280,16 +280,16 @@ The outcome is updated when an execution in the subject finishes and when an att
 - decisions: {"waive": [collaborators], "hold": [collaborators]}: who may waive or hold an evaluation, as {"kind": "user", "email": "..."}. Empty means nobody.
 - description: free text.`
 
-	RunQualityLoopVerificationDescription = `Verify a pushed commit by running the workflows its repository requires. Returns a taskId at once while the runs continue: call get_quality_loop_verification with it for the verdict.
+	VerifyCommitToolDescription = `Verify a pushed commit by running the workflows its repository requires. Returns a taskId at once while the runs continue: call get_commit_verification with it for the verdict.
 Needs a person's sign-in; an API token is refused. The branch must be pushed and the commit must be its tip.`
 
-	GetQualityLoopVerificationDescription = `Read a verification started by run_quality_loop_verification. Waits until its state changes or the wait ends, then shows the verdict, the commit it is for, each run with its link, and the findings. While the runs continue it says so: call again with the same taskId.`
+	GetCommitVerificationDescription = `Read a verification started by verify_commit. Waits until its state changes or the wait ends, then shows the verdict, the commit it is for, each run with its link, and the findings. While the runs continue it says so: call again with the same taskId.`
 
 	VerifyRepositoryDescription = "The repository, as owner/name (e.g., 'acme/shop')."
 	VerifyBranchDescription     = "The branch the commit is on. It must be pushed."
 	VerifyCommitDescription     = "The full SHA of the commit to verify. It must be the branch tip."
 	VerifyPromptDescription     = "Optional note for the verification, for example which behavior to check."
 
-	VerificationTaskIdDescription      = "The taskId run_quality_loop_verification returned."
+	VerificationTaskIdDescription      = "The taskId verify_commit returned."
 	VerificationWaitSecondsDescription = "Seconds to wait for the state to change (default: 60, max: 300). 0 reads once."
 )
