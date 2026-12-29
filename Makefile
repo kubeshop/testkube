@@ -375,6 +375,8 @@ test: unit-tests ## Run the unit tests (same as unit-tests)
 # Narrow unit-tests and integration-tests to some packages and tests, e.g.
 #   make unit-tests PKG=./pkg/mcp/... RUN='^TestName$'
 # RUN is a go test -run pattern; integration-tests defaults it to _Integration$.
+# Without PKG and RUN, integration-tests builds only the packages that declare an _Integration test.
+# A RUN pattern can name a test without that suffix, so RUN alone searches all the packages.
 PKG ?=
 RUN ?=
 
@@ -388,13 +390,14 @@ unit-tests: ## Run unit tests (narrow with PKG=, RUN=); writes unit-tests.xml, u
 .PHONY: integration-tests
 integration-tests: build-init build-toolkit ## Run *_Integration tests against their backing services (e.g. Postgres, MinIO; narrow with PKG=, RUN=); writes integration-tests.xml/.json and integration-coverage.out
 	@echo "Running integration tests (only tests ending with _Integration)..."
-	@INTEGRATION="true" \
+	@packages="$(or $(PKG),$(if $(value RUN),./internal/... ./pkg/...,$$(./scripts/integration-packages.sh)) ./test/integration/components/...)" && \
+		INTEGRATION="true" \
 		TESTKUBE_PROJECT_ROOT="$(PWD)" \
 		STORAGE_ACCESSKEYID=$(ROOT_MINIO_USER) \
 		STORAGE_SECRETACCESSKEY=$(ROOT_MINIO_PASSWORD) \
 		$(GOTESTSUM) --format short-verbose --junitfile integration-tests.xml --jsonfile integration-tests.json -- \
 		-coverprofile=integration-coverage.out -covermode=atomic -run '$(or $(value RUN),_Integration$$)' \
-		$(or $(PKG),./internal/... ./pkg/... ./test/integration/components/...)
+		$$packages
 
 .PHONY: cover
 cover: unit-tests ## Run unit tests, write coverage.html and open it in a browser

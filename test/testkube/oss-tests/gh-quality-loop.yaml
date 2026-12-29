@@ -486,6 +486,11 @@ spec:
           # GH uses Kind for that; skip them here — we are already on a cluster but
           # creating cluster-scoped namespaces needs extra RBAC we should not assume.
           make build-init build-toolkit
+          # The revision under test can be older than the script.
+          packages='./internal/... ./pkg/...'
+          if [ -f scripts/integration-packages.sh ]; then
+            packages=$(./scripts/integration-packages.sh)
+          fi
           # Testkube prepends `set -e`. Background socat children get SIGHUP when the
           # shell exits and ash/busybox then wait()s them; a 143 from socat would
           # overwrite gotestsum's 0. Capture the test status and ignore teardown.
@@ -494,7 +499,7 @@ spec:
             go run gotest.tools/gotestsum@v1.12.3 --format short-verbose \
               --junitfile integration-tests.xml --jsonfile integration-tests.json -- \
               -coverprofile=integration-coverage.out -covermode=atomic \
-              -run '_Integration$' ./internal/... ./pkg/... ./test/integration/components/init/...
+              -run '_Integration$' $packages ./test/integration/components/init/...
           code=$?
           kill "$mongo_fwd" "$nats_fwd" "$minio_fwd" "$postgres_fwd" 2>/dev/null
           wait "$mongo_fwd" "$nats_fwd" "$minio_fwd" "$postgres_fwd" 2>/dev/null
