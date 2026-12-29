@@ -11,6 +11,7 @@ package testkube
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/go-cmp/cmp"
@@ -97,6 +98,11 @@ func quoteWebhookParameters(parameters []WebhookParameterSchema) {
 }
 
 func printPayloadTemplate(text string) (string, error) {
+	// Block text that starts with whitespace does not survive the indent of the CRD templates.
+	if strings.IndexAny(text, " \t\n") == 0 {
+		return fmt.Sprintf("payloadTemplate: %q", text), nil
+	}
+
 	data := struct {
 		PayloadTemplate string `yaml:"payloadTemplate"`
 	}{PayloadTemplate: text}
@@ -105,7 +111,7 @@ func printPayloadTemplate(text string) (string, error) {
 		return "", err
 	}
 
-	return string(yamlData), nil
+	return strings.TrimSuffix(string(yamlData), "\n"), nil
 }
 
 func (w *Webhook) Equals(other *Webhook) bool {
