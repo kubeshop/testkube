@@ -279,8 +279,8 @@ func TestStateManager_EnsureStateFile(t *testing.T) {
 	})
 }
 
-func TestStateManager_LoadInitialState_Integration(t *testing.T) {
-	t.Run("integration test with real filesystem", func(t *testing.T) {
+func TestStateManager_EnsureStateFile_RealFilesystem(t *testing.T) {
+	t.Run("creates the state file", func(t *testing.T) {
 		// This test uses the real StateManager with actual file operations
 		tempDir := t.TempDir()
 		originalPath := constants.StatePath

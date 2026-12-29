@@ -1,9 +1,7 @@
 package telemetry
 
 import (
-	"net/http"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 )
@@ -64,47 +62,4 @@ func TestMapParams(t *testing.T) {
 	assert.Equal(t, "local", track.Properties["clusterType"])
 	assert.Equal(t, "cli-direct", track.Properties["source"])
 	assert.Equal(t, map[string]int{"boards": 2, "aiagents": 1}, track.Properties["gitopsSyncedResources"])
-}
-
-func TestSegmentioSender(t *testing.T) {
-	t.Skip("for debug only, to check if real events are getting into Segment.io")
-
-	// given
-	payload := Payload{
-		UserID:   "u1",
-		ClientID: "c1",
-		Events: []Event{
-			{
-				Name: "kubectl testkube run test",
-				Params: Params{
-					AppName:         "testkube-api",
-					AppVersion:      "v1.0.0",
-					Architecture:    "amd64",
-					OperatingSystem: "linux",
-					MachineID:       "mid1",
-					ClusterID:       "cid1",
-					EventCategory:   "command",
-					Host:            "local",
-					DataSource:      "git-dir",
-					TestType:        "postman/collection",
-					DurationMs:      100,
-					Status:          "failed",
-					TestSource:      "main",
-					TestSuiteSteps:  5,
-					ClusterType:     "local",
-				},
-			},
-		},
-	}
-
-	// when
-	out, err := SegmentioSender(http.DefaultClient, payload)
-
-	time.Sleep(100 * time.Millisecond)
-
-	// then
-	assert.NoError(t, err)
-	assert.Equal(t, "", out)
-	t.Fail()
-
 }

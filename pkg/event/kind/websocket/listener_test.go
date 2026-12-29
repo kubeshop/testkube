@@ -3,27 +3,31 @@ package websocket
 import (
 	"testing"
 
-	"github.com/gofiber/websocket/v2"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/kubeshop/testkube/pkg/api/v1/testkube"
 )
 
 func TestWebsocketListener(t *testing.T) {
-	t.Skip("not implemented")
-
 	// given
-	l := NewWebsocketListener()
-	l.Websockets = []*Websocket{{
-		Id:   "1",
-		Conn: &websocket.Conn{},
-	}}
+	loader := NewWebsocketLoader()
+	url, _ := serveLoader(t, loader)
+	clients := []testClient{connect(t, url), connect(t, url)}
+	event := testkube.NewEventStartTestWorkflow(testkube.NewQueuedExecution(), "")
+	event.Id = "event-1"
 
 	// when
-	result := l.Notify(testkube.NewEventStartTestWorkflow(testkube.NewQueuedExecution(), ""))
+	result := loader.Listener.Notify(event)
 
 	// then
 	assert.Equal(t, "", result.Error_)
+	for _, client := range clients {
+		var received testkube.Event
+		require.NoError(t, client.ReadJSON(&received))
+		assert.Equal(t, event.Id, received.Id)
+		assert.Equal(t, event.Type(), received.Type())
+	}
 }
 
 func TestWebsocketListenerNoClients(t *testing.T) {

@@ -5,12 +5,9 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-
-	"github.com/kubeshop/testkube/pkg/utils/test"
 )
 
-func TestOSFileSystem_OpenFile_Integration(t *testing.T) {
-	test.IntegrationTest(t)
+func TestOSFileSystem_OpenFile(t *testing.T) {
 	t.Parallel()
 
 	// Create a temporary file and write some data to it
@@ -28,10 +25,11 @@ func TestOSFileSystem_OpenFile_Integration(t *testing.T) {
 
 	// Create a new instance of OSFileSystem and use it to read the temporary file
 	fs := &OSFileSystem{}
-	reader, err := fs.OpenFileBuffered(f.Name())
+	reader, err := fs.OpenFile(f.Name(), os.O_RDONLY, 0)
 	if err != nil {
 		t.Fatalf("failed to open file: %v", err)
 	}
+	defer reader.Close()
 
 	// Read the content of the file
 	content, err := io.ReadAll(reader)
@@ -45,8 +43,7 @@ func TestOSFileSystem_OpenFile_Integration(t *testing.T) {
 	}
 }
 
-func TestOSFileSystem_Walk_Integration(t *testing.T) {
-	test.IntegrationTest(t)
+func TestOSFileSystem_Walk(t *testing.T) {
 	t.Parallel()
 	// Create a temporary directory and some files
 	dir, err := os.MkdirTemp("", "test-dir")
@@ -86,6 +83,10 @@ func TestOSFileSystem_Walk_Integration(t *testing.T) {
 		expected[filepath.Join(dir, file)] = true
 	}
 
+	if len(fileList) != len(files) {
+		t.Errorf("expected %d files, got %d", len(files), len(fileList))
+	}
+
 	for _, file := range fileList {
 		if !expected[file] {
 			t.Errorf("unexpected file %q found in directory", file)
@@ -93,8 +94,7 @@ func TestOSFileSystem_Walk_Integration(t *testing.T) {
 	}
 }
 
-func TestOSFileSystem_OpenFileBuffered_Integration(t *testing.T) {
-	test.IntegrationTest(t)
+func TestOSFileSystem_OpenFileBuffered(t *testing.T) {
 	t.Parallel()
 
 	// Create a temporary file and write some data to it
@@ -129,8 +129,7 @@ func TestOSFileSystem_OpenFileBuffered_Integration(t *testing.T) {
 	}
 }
 
-func TestOSFileSystem_Integration_ReadDir(t *testing.T) {
-	test.IntegrationTest(t)
+func TestOSFileSystem_ReadDir(t *testing.T) {
 	t.Parallel()
 	// Setup: Create a temporary directory
 	tempDir, err := os.MkdirTemp("", "readDirTest")
