@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -30,9 +31,9 @@ func TestArtifactsHandlerRun(t *testing.T) {
 	defer mockCtrl.Finish()
 
 	// Create a handler that defines how to respond to requests
-	httpRequestCount := 0
+	var httpRequestCount atomic.Int32
 	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		httpRequestCount++
+		httpRequestCount.Add(1)
 		if r.Method == http.MethodPut {
 			w.WriteHeader(http.StatusOK)
 			return
@@ -90,7 +91,7 @@ func TestArtifactsHandlerRun(t *testing.T) {
 
 	run(handler, walker, testDataFixtures)
 
-	assert.Equal(t, 4, httpRequestCount)
+	assert.Equal(t, int32(4), httpRequestCount.Load())
 }
 
 func TestPatternReason(t *testing.T) {
