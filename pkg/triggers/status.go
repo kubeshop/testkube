@@ -21,6 +21,9 @@ type triggerStatus struct {
 	testExecutionIDs         []string
 	testSuiteExecutionIDs    []string
 	testWorkflowExecutionIDs []string
+	// abortingIDs are the tracked executions that were asked to abort. An abort fails
+	// while the execution has no Job yet, so the scraper repeats it.
+	abortingIDs map[string]struct{}
 	sync.RWMutex
 }
 
@@ -61,10 +64,29 @@ func (s *triggerStatus) addTestWorkflowExecutionID(id string) {
 	s.testWorkflowExecutionIDs = append(s.testWorkflowExecutionIDs, id)
 }
 
+func (s *triggerStatus) markAborting(id string) {
+	defer s.Unlock()
+
+	s.Lock()
+	if s.abortingIDs == nil {
+		s.abortingIDs = make(map[string]struct{})
+	}
+	s.abortingIDs[id] = struct{}{}
+}
+
+func (s *triggerStatus) isAborting(id string) bool {
+	defer s.RUnlock()
+
+	s.RLock()
+	_, ok := s.abortingIDs[id]
+	return ok
+}
+
 func (s *triggerStatus) removeTestWorkflowExecutionID(targetID string) {
 	defer s.Unlock()
 
 	s.Lock()
+	delete(s.abortingIDs, targetID)
 	for i, id := range s.testWorkflowExecutionIDs {
 		if id == targetID {
 			s.testWorkflowExecutionIDs = append(s.testWorkflowExecutionIDs[:i], s.testWorkflowExecutionIDs[i+1:]...)

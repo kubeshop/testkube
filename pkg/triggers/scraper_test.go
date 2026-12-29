@@ -7,6 +7,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"go.uber.org/mock/gomock"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 
 	"github.com/kubeshop/testkube/internal/app/api/metrics"
 	"github.com/kubeshop/testkube/pkg/api/v1/testkube"
@@ -126,6 +128,44 @@ func TestService_abortRunningTestWorkflowExecutions(t *testing.T) {
 			s.abortRunningTestWorkflowExecutions(t.Context(), trigger)
 
 			assert.False(t, trigger.hasActiveTests())
+		})
+	}
+}
+
+func TestService_abortIsRepeatedUntilTheJobExists(t *testing.T) {
+	for _, status := range []testkube.TestWorkflowStatus{
+		testkube.QUEUED_TestWorkflowStatus,
+		testkube.ASSIGNED_TestWorkflowStatus,
+		testkube.STARTING_TestWorkflowStatus,
+	} {
+		t.Run(string(status), func(t *testing.T) {
+			mockCtrl := gomock.NewController(t)
+			repository := testworkflow.NewMockRepository(mockCtrl)
+			repository.EXPECT().Get(gomock.Any(), gomock.Any()).
+				DoAndReturn(func(_ context.Context, id string) (testkube.TestWorkflowExecution, error) {
+					return testkube.TestWorkflowExecution{Id: id, Result: &testkube.TestWorkflowResult{Status: &status}}, nil
+				}).AnyTimes()
+			worker := executionworkertypes.NewMockWorker(mockCtrl)
+			noJob := apierrors.NewNotFound(schema.GroupResource{Group: "batch", Resource: "jobs"}, "exec-1")
+			gomock.InOrder(
+				worker.EXPECT().Abort(gomock.Any(), "exec-1", gomock.Any()).Return(noJob).Times(2),
+				worker.EXPECT().Abort(gomock.Any(), "exec-1", gomock.Any()).Return(nil),
+			)
+			s := &Service{
+				testWorkflowResultsRepository: repository,
+				executionWorkerClient:         worker,
+				metrics:                       metrics.NewMetrics(),
+				logger:                        log.DefaultLogger,
+			}
+			trigger := &triggerStatus{testWorkflowExecutionIDs: []string{"exec-1"}}
+
+			s.abortRunningTestWorkflowExecutions(t.Context(), trigger)
+			trigger.addTestWorkflowExecutionID("replacement")
+			s.checkForRunningTestWorkflowExecutions(t.Context(), trigger)
+			assert.Equal(t, []string{"exec-1", "replacement"}, trigger.getTestWorkflowExecutionIDs())
+
+			s.checkForRunningTestWorkflowExecutions(t.Context(), trigger)
+			assert.Equal(t, []string{"replacement"}, trigger.getTestWorkflowExecutionIDs())
 		})
 	}
 }
