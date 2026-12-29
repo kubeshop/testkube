@@ -1,12 +1,13 @@
 package event
 
 import (
-	"context"
 	"os"
 	"testing"
 	"time"
 
+	"github.com/nats-io/nats.go"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 
 	"github.com/kubeshop/testkube/internal/config"
@@ -14,6 +15,7 @@ import (
 	"github.com/kubeshop/testkube/pkg/event/bus"
 	"github.com/kubeshop/testkube/pkg/event/kind/dummy"
 	"github.com/kubeshop/testkube/pkg/repository/leasebackend"
+	"github.com/kubeshop/testkube/pkg/utils"
 	"github.com/kubeshop/testkube/pkg/utils/test"
 )
 
@@ -23,7 +25,26 @@ var (
 
 // tests based on real NATS event bus
 
-func GetTestNATSEmitter(mockCtrl *gomock.Controller) *Emitter {
+// startListeningNATS starts the emitter and returns when it is subscribed. NATS handles the
+// commands of one connection in order, so the subscription receives each later event of the emitter.
+func startListeningNATS(t *testing.T, emitter *Emitter, nc *nats.Conn) {
+	t.Helper()
+	go emitter.Listen(t.Context())
+	require.Eventually(t, func() bool { return nc.NumSubscriptions() > 0 }, 10*time.Second, 5*time.Millisecond)
+}
+
+func waitForNotification(t *testing.T, listeners ...*dummy.DummyListener) {
+	t.Helper()
+	require.Eventually(t, func() bool {
+		count := 0
+		for _, listener := range listeners {
+			count += listener.GetNotificationCount()
+		}
+		return count > 0
+	}, 10*time.Second, 5*time.Millisecond)
+}
+
+func GetTestNATSEmitter(mockCtrl *gomock.Controller) (*Emitter, *nats.Conn) {
 	os.Setenv("DEBUG", "true")
 	// configure NATS event bus
 	nc, err := bus.NewNATSEncodedConnection(bus.ConnectionConfig{
@@ -37,7 +58,10 @@ func GetTestNATSEmitter(mockCtrl *gomock.Controller) *Emitter {
 	mockLeaseRepository.EXPECT().
 		TryAcquire(gomock.Any(), gomock.Any(), gomock.Any()).
 		Return(true, nil).AnyTimes()
-	return NewEmitter(bus.NewNATSBus(nc, bus.ConnectionConfig{NatsURI: cfg.NatsURI}), mockLeaseRepository, "agentevents", "", DefaultEventTTL, DefaultEventCacheCapacity)
+	// Emitters with the same subject share a queue group, and NATS gives each event to only one of
+	// them. A unique subject keeps the events away from an emitter of another test.
+	subjectRoot := "agentevents-" + utils.RandAlphanum(10)
+	return NewEmitter(bus.NewNATSBus(nc, bus.ConnectionConfig{NatsURI: cfg.NatsURI}), mockLeaseRepository, subjectRoot, "", DefaultEventTTL, DefaultEventCacheCapacity), nc.Conn
 }
 
 func TestEmitter_NATS_Register_Integration(t *testing.T) {
@@ -47,7 +71,7 @@ func TestEmitter_NATS_Register_Integration(t *testing.T) {
 		mockCtrl := gomock.NewController(t)
 		defer mockCtrl.Finish()
 		// given
-		emitter := GetTestNATSEmitter(mockCtrl)
+		emitter, _ := GetTestNATSEmitter(mockCtrl)
 		// when
 		emitter.Register(&dummy.DummyListener{Id: "l1"})
 
@@ -65,7 +89,7 @@ func TestEmitter_NATS_Listen_Integration(t *testing.T) {
 		mockCtrl := gomock.NewController(t)
 		defer mockCtrl.Finish()
 		// given
-		emitter := GetTestNATSEmitter(mockCtrl)
+		emitter, nc := GetTestNATSEmitter(mockCtrl)
 		// given listener with matching selector
 		listener1 := &dummy.DummyListener{Id: "l1", SelectorString: "type=OnlyMe"}
 		// and listener with non-matching selector
@@ -75,13 +99,7 @@ func TestEmitter_NATS_Listen_Integration(t *testing.T) {
 		emitter.Register(listener1)
 		emitter.Register(listener2)
 
-		// listening emitter
-		ctx, cancel := context.WithCancel(t.Context())
-		defer cancel()
-
-		go emitter.Listen(ctx)
-		// wait for listeners to start
-		time.Sleep(time.Millisecond * 50)
+		startListeningNATS(t, emitter, nc)
 
 		// events
 		event1 := newExampleTestEvent3()
@@ -89,12 +107,12 @@ func TestEmitter_NATS_Listen_Integration(t *testing.T) {
 		event2 := newExampleTestEvent4()
 
 		// when
-		emitter.Notify(event1)
+		// The emitter matches events in order, so the call for event1 shows that event2 is matched.
 		emitter.Notify(event2)
+		emitter.Notify(event1)
 
 		// then
-		time.Sleep(time.Millisecond * 100)
-
+		waitForNotification(t, listener1)
 		assert.Equal(t, 1, listener1.GetNotificationCount())
 		assert.Equal(t, 0, listener2.GetNotificationCount())
 		t.Log("T3 completed")
@@ -109,7 +127,7 @@ func TestEmitter_NATS_Notify_Integration(t *testing.T) {
 		mockCtrl := gomock.NewController(t)
 		defer mockCtrl.Finish()
 		// given
-		emitter := GetTestNATSEmitter(mockCtrl)
+		emitter, nc := GetTestNATSEmitter(mockCtrl)
 		// and 2 listeners subscribed to the same queue
 		// * first on pod1
 		listener1 := &dummy.DummyListener{Id: "l3", NotificationCount: 0}
@@ -119,21 +137,13 @@ func TestEmitter_NATS_Notify_Integration(t *testing.T) {
 		emitter.Register(listener1)
 		emitter.Register(listener2)
 
-		// and listening emitter
-		ctx, cancel := context.WithCancel(t.Context())
-		defer cancel()
-
-		go emitter.Listen(ctx)
-		// wait for listeners to start
-		time.Sleep(time.Millisecond * 50)
+		startListeningNATS(t, emitter, nc)
 
 		// when event sent to queue group
 		emitter.Notify(newExampleTestEvent3())
 
-		time.Sleep(time.Millisecond * 100)
-
 		// then listeners should be notified at least once
-		assert.LessOrEqual(t, 1, listener2.GetNotificationCount()+listener1.GetNotificationCount())
+		waitForNotification(t, listener1, listener2)
 	})
 }
 
@@ -144,7 +154,7 @@ func TestEmitter_NATS_Reconcile_Integration(t *testing.T) {
 		mockCtrl := gomock.NewController(t)
 		defer mockCtrl.Finish()
 		// given
-		emitter := GetTestNATSEmitter(mockCtrl)
+		emitter, nc := GetTestNATSEmitter(mockCtrl)
 		// given listener with matching selector
 		listener1 := &dummy.DummyListener{Id: "l1", SelectorString: "type=listener1"}
 		// and listener with second matic selector
@@ -154,13 +164,7 @@ func TestEmitter_NATS_Reconcile_Integration(t *testing.T) {
 		emitter.Register(listener1)
 		emitter.Register(listener2)
 
-		// listening emitter
-		ctx, cancel := context.WithCancel(t.Context())
-		defer cancel()
-
-		go emitter.Listen(ctx)
-		// wait for listeners to start
-		time.Sleep(time.Millisecond * 50)
+		startListeningNATS(t, emitter, nc)
 
 		// events
 		event1 := newExampleTestEvent3()
@@ -172,9 +176,9 @@ func TestEmitter_NATS_Reconcile_Integration(t *testing.T) {
 		emitter.Notify(event1)
 		emitter.Notify(event2)
 
-		time.Sleep(time.Millisecond * 50)
 		// then
-
+		waitForNotification(t, listener1)
+		waitForNotification(t, listener2)
 		assert.Equal(t, 1, listener1.GetNotificationCount())
 		assert.Equal(t, 1, listener2.GetNotificationCount())
 	})

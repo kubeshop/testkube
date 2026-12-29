@@ -12,6 +12,34 @@ type EventBusMock struct {
 	events sync.Map
 }
 
+type mockSubscription struct {
+	events chan testkube.Event
+	done   chan struct{}
+}
+
+func newMockSubscription(handler Handler) *mockSubscription {
+	s := &mockSubscription{events: make(chan testkube.Event), done: make(chan struct{})}
+	go func() {
+		for {
+			select {
+			case e := <-s.events:
+				handler(e)
+			case <-s.done:
+				return
+			}
+		}
+	}()
+	return s
+}
+
+// publish gives up when the subscription ends, because then no goroutine receives the event.
+func (s *mockSubscription) publish(event testkube.Event) {
+	select {
+	case s.events <- event:
+	case <-s.done:
+	}
+}
+
 func NewEventBusMock() *EventBusMock {
 	return &EventBusMock{}
 }
@@ -27,52 +55,38 @@ func (b *EventBusMock) ListQueues() []string {
 
 func (b *EventBusMock) Publish(event testkube.Event) error {
 	b.events.Range(func(key, e interface{}) bool {
-		e.(chan testkube.Event) <- event
+		e.(*mockSubscription).publish(event)
 		return true
 	})
 	return nil
 }
 func (b *EventBusMock) Subscribe(queue string, handler Handler) error {
-
-	ch := make(chan testkube.Event)
-	b.events.Store(queue, ch)
-
-	go func() {
-		for e := range ch {
-			handler(e)
-		}
-	}()
+	b.events.Store(queue, newMockSubscription(handler))
 	return nil
 }
 
 func (b *EventBusMock) PublishTopic(topic string, event testkube.Event) error {
 	b.events.Range(func(key, e interface{}) bool {
-		e.(chan testkube.Event) <- event
+		e.(*mockSubscription).publish(event)
 		return true
 	})
 	return nil
 }
 func (b *EventBusMock) SubscribeTopic(topic, queue string, handler Handler) error {
-
-	ch := make(chan testkube.Event)
-	b.events.Store(queue, ch)
-
-	go func() {
-		for e := range ch {
-			handler(e)
-		}
-	}()
+	b.events.Store(queue, newMockSubscription(handler))
 	return nil
 }
 
 func (b *EventBusMock) Unsubscribe(queue string) error {
-	b.events.Delete(queue)
+	if s, ok := b.events.LoadAndDelete(queue); ok {
+		close(s.(*mockSubscription).done)
+	}
 	return nil
 }
 
 func (b *EventBusMock) Close() error {
-	b.events.Range(func(key, e interface{}) bool {
-		b.events.Delete(key)
+	b.events.Range(func(key, _ interface{}) bool {
+		_ = b.Unsubscribe(key.(string))
 		return true
 	})
 	return nil
