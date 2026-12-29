@@ -52,7 +52,6 @@ require (
 	github.com/onsi/gomega v1.44.0
 	github.com/osscontainertools/docker-credential-acr v1.0.1
 	github.com/otiai10/copy v1.14.1
-	github.com/pashagolub/pgxmock/v5 v5.2.0
 	github.com/pkg/errors v0.9.1
 	github.com/pmezard/go-difflib v1.0.1-0.20181226105442-5d4384ee4fb2
 	github.com/pressly/goose/v3 v3.28.0

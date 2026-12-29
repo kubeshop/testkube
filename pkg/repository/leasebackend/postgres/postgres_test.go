@@ -2,15 +2,19 @@ package postgres
 
 import (
 	"context"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
+	"github.com/stretchr/testify/require"
 
 	"github.com/kubeshop/testkube/pkg/database/postgres/sqlc"
 	"github.com/kubeshop/testkube/pkg/repository/leasebackend"
+	testpostgres "github.com/kubeshop/testkube/pkg/test/postgres"
+	"github.com/kubeshop/testkube/pkg/utils/test"
 )
 
 // MockQueriesInterface implementation
@@ -224,6 +228,131 @@ func TestPostgresLeaseBackend_LostRaceConditionalUpdate(t *testing.T) {
 	assert.NoError(t, err)
 	assert.False(t, acquired, "must not become leader when the conditional update matched no rows")
 	mockQueries.AssertExpectations(t)
+}
+
+// queriesWithFindHook runs afterFind between the read and the conditional write of TryAcquire.
+type queriesWithFindHook struct {
+	sqlc.LeaseBackendQueriesInterface
+	afterFind func()
+}
+
+func (q *queriesWithFindHook) FindLeaseById(ctx context.Context, leaseID string) (sqlc.Lease, error) {
+	lease, err := q.LeaseBackendQueriesInterface.FindLeaseById(ctx, leaseID)
+	q.afterFind()
+	return lease, err
+}
+
+func insertTestLease(t *testing.T, queries sqlc.LeaseBackendQueriesInterface, holder, clusterID string, renewedAt time.Time) sqlc.Lease {
+	t.Helper()
+	lease, err := queries.InsertLease(t.Context(), sqlc.InsertLeaseParams{
+		ID:         newLeaseID(clusterID),
+		Identifier: holder,
+		ClusterID:  clusterID,
+		AcquiredAt: toPgTimestamp(renewedAt.Add(-time.Hour)),
+		RenewedAt:  toPgTimestamp(renewedAt),
+	})
+	require.NoError(t, err)
+	return lease
+}
+
+func TestPostgresLeaseBackend_TryAcquire_Integration(t *testing.T) {
+	test.IntegrationTest(t)
+	db, _ := testpostgres.PreparePostgresTestDatabase(t, "lease_acquire")
+	queries := sqlc.New(db.Pool)
+
+	const (
+		caller  = "caller"
+		other   = "other"
+		valid   = leasebackend.DefaultMaxLeaseDuration / 4
+		expired = 2 * leasebackend.DefaultMaxLeaseDuration
+	)
+
+	tests := []struct {
+		name         string
+		holder       string
+		renewedAgo   time.Duration
+		takeover     bool // The other instance acquires the lease between the read and the write of the caller.
+		wantAcquired bool
+		wantHolder   string
+		wantRenewed  bool
+		wantNewTerm  bool
+	}{
+		{name: "a free lease goes to the caller", wantAcquired: true, wantHolder: caller, wantRenewed: true, wantNewTerm: true},
+		{name: "the holder renews a valid lease and keeps its term", holder: caller, renewedAgo: valid, wantAcquired: true, wantHolder: caller, wantRenewed: true},
+		{name: "the holder renews an expired lease that nobody took", holder: caller, renewedAgo: expired, wantAcquired: true, wantHolder: caller, wantRenewed: true},
+		{name: "a valid lease of another holder stays unchanged", holder: other, renewedAgo: valid, wantHolder: other},
+		{name: "an expired lease of another holder moves to the caller", holder: other, renewedAgo: expired, wantAcquired: true, wantHolder: caller, wantRenewed: true, wantNewTerm: true},
+		{name: "a stalled holder does not overwrite the instance that took over", holder: caller, renewedAgo: expired, takeover: true, wantHolder: other, wantRenewed: true, wantNewTerm: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			clusterID := tt.name
+			var before sqlc.Lease
+			if tt.holder != "" {
+				before = insertTestLease(t, queries, tt.holder, clusterID, time.Now().Add(-tt.renewedAgo))
+			}
+			backend := NewPostgresLeaseBackend(db.Pool, WithQueriesInterface(&queriesWithFindHook{
+				LeaseBackendQueriesInterface: queries,
+				afterFind: func() {
+					if tt.takeover {
+						acquired, err := NewPostgresLeaseBackend(db.Pool).TryAcquire(t.Context(), other, clusterID)
+						require.NoError(t, err)
+						require.True(t, acquired)
+					}
+				},
+			}))
+
+			acquired, err := backend.TryAcquire(t.Context(), caller, clusterID)
+
+			require.NoError(t, err)
+			assert.Equal(t, tt.wantAcquired, acquired)
+			after, err := queries.FindLeaseById(t.Context(), newLeaseID(clusterID))
+			require.NoError(t, err)
+			assert.Equal(t, tt.wantHolder, after.Identifier)
+			assert.Equal(t, clusterID, after.ClusterID)
+			assert.Equal(t, tt.wantRenewed, after.RenewedAt.Time.After(before.RenewedAt.Time), "renewed_at moves forward")
+			assert.Equal(t, tt.wantNewTerm, after.AcquiredAt.Time.After(before.AcquiredAt.Time), "acquired_at moves forward")
+		})
+	}
+}
+
+// TestPostgresLeaseBackend_TryAcquire_OneOfTwoTakersWins_Integration makes both takers read the
+// expired lease before either of them writes. Only the condition of the update can then stop the second one.
+func TestPostgresLeaseBackend_TryAcquire_OneOfTwoTakersWins_Integration(t *testing.T) {
+	test.IntegrationTest(t)
+	db, _ := testpostgres.PreparePostgresTestDatabase(t, "lease_takers")
+	queries := sqlc.New(db.Pool)
+	const clusterID = "cluster"
+	insertTestLease(t, queries, "stopped-holder", clusterID, time.Now().Add(-2*leasebackend.DefaultMaxLeaseDuration))
+
+	takers := [2]string{"taker-1", "taker-2"}
+	var acquired [2]bool
+	var errs [2]error
+	var reads, done sync.WaitGroup
+	reads.Add(len(takers))
+	backend := NewPostgresLeaseBackend(db.Pool, WithQueriesInterface(&queriesWithFindHook{
+		LeaseBackendQueriesInterface: queries,
+		afterFind: func() {
+			reads.Done()
+			reads.Wait()
+		},
+	}))
+	for i, taker := range takers {
+		done.Go(func() {
+			acquired[i], errs[i] = backend.TryAcquire(t.Context(), taker, clusterID)
+		})
+	}
+	done.Wait()
+
+	require.NoError(t, errs[0])
+	require.NoError(t, errs[1])
+	lease, err := queries.FindLeaseById(t.Context(), newLeaseID(clusterID))
+	require.NoError(t, err)
+	assert.Contains(t, takers, lease.Identifier)
+	for i, taker := range takers {
+		assert.Equal(t, lease.Identifier == taker, acquired[i], "only the stored holder acquires the lease: %s", taker)
+	}
 }
 
 func TestLeaseStatus(t *testing.T) {
