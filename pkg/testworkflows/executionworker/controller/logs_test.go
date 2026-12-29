@@ -11,6 +11,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -557,97 +558,115 @@ func TestWatchContainerLogsDoesNotCancelQuietRunningStream(t *testing.T) {
 	}
 }
 
-func TestWatchContainerLogsReopensOnEOF(t *testing.T) {
-	t.Parallel()
-
-	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
-
-	var calls int32
-	line := "2024-06-07T12:41:49.037275300Z hello\n"
-	ch := watchContainerLogsWithStream(
-		ctx,
-		func(_ context.Context, _ kubernetes.Interface, _, _, _ string, _ func() bool, _ *time.Time) (io.Reader, error) {
-			if atomic.AddInt32(&calls, 1) == 1 {
-				return bytes.NewBufferString(line), nil
-			}
-			// Every reopen after the first returns a contentless EOF.
-			return bytes.NewBuffer(nil), nil
-		},
-		nil,
-		"default",
-		"pod",
-		"container",
-		testBufferSizeLarge,
-		func() bool { return false }, // container still running
-		func(*instructions.Instruction) bool { return false },
-		testIdleTimeoutDefault,
-	)
-
-	// A contentless EOF while the container is still running is an idle timeout, not
-	// end of logs, so the source must re-follow instead of closing. Consume frames
-	// for a window: the channel must not close, and the opener must be called
-	// repeatedly (each re-follow reopens the stream).
-	deadline := time.After(testDeadlineMedium)
-	for {
-		select {
-		case msg, ok := <-ch:
-			if !ok {
-				t.Fatal("source ended on a contentless EOF while the container was still running")
-			}
-			if msg.Error != nil {
-				t.Fatalf("unexpected error from logs channel: %v", msg.Error)
-			}
-		case <-deadline:
-			assert.GreaterOrEqual(t, atomic.LoadInt32(&calls), int32(3),
-				"expected repeated re-follows on a contentless EOF while running")
-			return
+// limitOpens fails the test when the watch opens the stream too many times, and then blocks each new open.
+// The clock of a synctest bubble moves only when all goroutines block, so a reopen loop without a delay would never end.
+func limitOpens(t *testing.T, opener logStreamOpener) logStreamOpener {
+	const limit = 100
+	var opens atomic.Int32
+	return func(ctx context.Context, clientSet kubernetes.Interface, namespace, podName, containerName string, isDone func() bool, since *time.Time) (io.Reader, error) {
+		n := opens.Add(1)
+		if n < limit {
+			return opener(ctx, clientSet, namespace, podName, containerName, isDone, since)
 		}
+		if n == limit {
+			t.Errorf("the watch opened the stream %d times, so it reopens without a delay", limit)
+		}
+		<-ctx.Done()
+		return nil, ctx.Err()
 	}
 }
 
-func TestWatchContainerLogsReopensOnNonEOFError(t *testing.T) {
-	t.Parallel()
+func TestWatchContainerLogsReopensOnEOF(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		t.Cleanup(cancel)
 
-	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
+		var calls int32
+		line := "2024-06-07T12:41:49.037275300Z hello\n"
+		ch := watchContainerLogsWithStream(
+			ctx,
+			limitOpens(t, func(_ context.Context, _ kubernetes.Interface, _, _, _ string, _ func() bool, _ *time.Time) (io.Reader, error) {
+				if atomic.AddInt32(&calls, 1) == 1 {
+					return bytes.NewBufferString(line), nil
+				}
+				// Every reopen after the first returns a contentless EOF.
+				return bytes.NewBuffer(nil), nil
+			}),
+			nil,
+			"default",
+			"pod",
+			"container",
+			testBufferSizeLarge,
+			func() bool { return false }, // container still running
+			func(*instructions.Instruction) bool { return false },
+			testIdleTimeoutDefault,
+		)
 
-	var calls int32
-	ch := watchContainerLogsWithStream(
-		ctx,
-		func(_ context.Context, _ kubernetes.Interface, _, _, _ string, _ func() bool, _ *time.Time) (io.Reader, error) {
-			atomic.AddInt32(&calls, 1)
-			// A broken read that is neither EOF nor GOAWAY, e.g. a connection reset.
-			return &errReader{err: fmt.Errorf("read tcp 10.0.0.1:443: connection reset by peer")}, nil
-		},
-		nil,
-		"default",
-		"pod",
-		"container",
-		testBufferSizeLarge,
-		func() bool { return false }, // container still running
-		func(*instructions.Instruction) bool { return false },
-		testIdleTimeoutDefault,
-	)
-
-	// A broken read while the container is still running must reopen and keep tailing
-	// regardless of the error cause, not surface the error or close the source.
-	deadline := time.After(testDeadlineMedium)
-	for {
-		select {
-		case msg, ok := <-ch:
-			if !ok {
-				t.Fatal("source ended on a non-EOF read error while the container was still running")
+		// A contentless EOF while the container is still running is an idle timeout, not
+		// end of logs, so the source must re-follow instead of closing. Consume frames
+		// for a window: the channel must not close, and the opener must be called
+		// repeatedly (each re-follow reopens the stream).
+		deadline := time.After(testDeadlineMedium)
+		for {
+			select {
+			case msg, ok := <-ch:
+				if !ok {
+					t.Fatal("source ended on a contentless EOF while the container was still running")
+				}
+				if msg.Error != nil {
+					t.Fatalf("unexpected error from logs channel: %v", msg.Error)
+				}
+			case <-deadline:
+				assert.GreaterOrEqual(t, atomic.LoadInt32(&calls), int32(3),
+					"expected repeated re-follows on a contentless EOF while running")
+				return
 			}
-			if msg.Error != nil {
-				t.Fatalf("unexpected error surfaced instead of reconnecting: %v", msg.Error)
-			}
-		case <-deadline:
-			assert.GreaterOrEqual(t, atomic.LoadInt32(&calls), int32(3),
-				"expected repeated reopens on a non-EOF read error while running")
-			return
 		}
-	}
+	})
+}
+
+func TestWatchContainerLogsReopensOnNonEOFError(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		t.Cleanup(cancel)
+
+		var calls int32
+		ch := watchContainerLogsWithStream(
+			ctx,
+			limitOpens(t, func(_ context.Context, _ kubernetes.Interface, _, _, _ string, _ func() bool, _ *time.Time) (io.Reader, error) {
+				atomic.AddInt32(&calls, 1)
+				// A broken read that is neither EOF nor GOAWAY, e.g. a connection reset.
+				return &errReader{err: fmt.Errorf("read tcp 10.0.0.1:443: connection reset by peer")}, nil
+			}),
+			nil,
+			"default",
+			"pod",
+			"container",
+			testBufferSizeLarge,
+			func() bool { return false }, // container still running
+			func(*instructions.Instruction) bool { return false },
+			testIdleTimeoutDefault,
+		)
+
+		// A broken read while the container is still running must reopen and keep tailing
+		// regardless of the error cause, not surface the error or close the source.
+		deadline := time.After(testDeadlineMedium)
+		for {
+			select {
+			case msg, ok := <-ch:
+				if !ok {
+					t.Fatal("source ended on a non-EOF read error while the container was still running")
+				}
+				if msg.Error != nil {
+					t.Fatalf("unexpected error surfaced instead of reconnecting: %v", msg.Error)
+				}
+			case <-deadline:
+				assert.GreaterOrEqual(t, atomic.LoadInt32(&calls), int32(3),
+					"expected repeated reopens on a non-EOF read error while running")
+				return
+			}
+		}
+	})
 }
 
 func TestWatchContainerLogsEndsOnContentlessEOFWhenDone(t *testing.T) {

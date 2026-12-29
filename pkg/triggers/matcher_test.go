@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"testing"
+	"testing/synctest"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -105,44 +106,24 @@ func TestService_matchConditionsRetry(t *testing.T) {
 }
 
 func TestService_matchConditionsTimeout(t *testing.T) {
-
-	e := &watcherEvent{
-		resource:       "deployment",
-		name:           "test-deployment",
-		Namespace:      "testkube",
-		resourceLabels: nil,
-		objectMeta:     nil,
-		Object:         nil,
-		eventType:      "modified",
-		causes:         nil,
-		conditionsGetter: func() ([]testtriggersv1.TestTriggerCondition, error) {
-			status := testtriggersv1.FALSE_TestTriggerConditionStatuses
-			return []testtriggersv1.TestTriggerCondition{
-				{
-					Type_:  "Progressing",
-					Status: &status,
-					Reason: "NewReplicaSetAvailable",
-					Ttl:    60,
-				},
-				{
-					Type_:  "Available",
-					Status: &status,
-				},
-			}, nil
-		},
-	}
-
-	var timeout int32 = 1
-	status := testtriggersv1.TRUE_TestTriggerConditionStatuses
-	testTrigger1 := &testtriggersv1.TestTrigger{
-		ObjectMeta: metav1.ObjectMeta{Namespace: "testkube", Name: "test-trigger-1"},
-		Spec: testtriggersv1.TestTriggerSpec{
-			Resource:         "deployment",
-			ResourceSelector: testtriggersv1.TestTriggerSelector{Name: "test-deployment"},
-			Event:            "modified",
-			ConditionSpec: &testtriggersv1.TestTriggerConditionSpec{
-				Timeout: timeout,
-				Conditions: []testtriggersv1.TestTriggerCondition{
+	synctest.Test(t, func(t *testing.T) {
+		checks := 0
+		e := &watcherEvent{
+			resource:       "deployment",
+			name:           "test-deployment",
+			Namespace:      "testkube",
+			resourceLabels: nil,
+			objectMeta:     nil,
+			Object:         nil,
+			eventType:      "modified",
+			causes:         nil,
+			conditionsGetter: func() ([]testtriggersv1.TestTriggerCondition, error) {
+				// The clock of a synctest bubble moves only when all goroutines block, so a loop without a delay would never end.
+				if checks++; checks > 100 {
+					return nil, errors.New("the matcher checks the conditions without a delay")
+				}
+				status := testtriggersv1.FALSE_TestTriggerConditionStatuses
+				return []testtriggersv1.TestTriggerCondition{
 					{
 						Type_:  "Progressing",
 						Status: &status,
@@ -153,32 +134,58 @@ func TestService_matchConditionsTimeout(t *testing.T) {
 						Type_:  "Available",
 						Status: &status,
 					},
-				},
+				}, nil
 			},
-			Action:            "run",
-			Execution:         "testworkflow",
-			ConcurrencyPolicy: "allow",
-			TestSelector:      testtriggersv1.TestTriggerSelector{Name: "some-test"},
-			Disabled:          false,
-		},
-	}
-	statusKey1 := newStatusKey(triggerSourceV1, testTrigger1.Namespace, testTrigger1.Name)
-	triggerStatus1 := &triggerStatus{trigger: convertV1ToInternal(testTrigger1)}
-	s := &Service{
-		defaultConditionsCheckBackoff: defaultConditionsCheckBackoff,
-		defaultConditionsCheckTimeout: defaultConditionsCheckTimeout,
-		triggerExecutor: func(ctx context.Context, e *watcherEvent, trigger *internalTrigger) error {
-			assert.Equal(t, "testkube", trigger.Namespace)
-			assert.Equal(t, "test-trigger-1", trigger.Name)
-			return nil
-		},
-		triggerStatus: map[statusKey]*triggerStatus{statusKey1: triggerStatus1},
-		logger:        log.DefaultLogger,
-		metrics:       metrics.NewMetrics(),
-	}
+		}
 
-	err := s.match(context.Background(), e)
-	assert.ErrorIs(t, err, ErrConditionTimeout)
+		var timeout int32 = 1
+		status := testtriggersv1.TRUE_TestTriggerConditionStatuses
+		testTrigger1 := &testtriggersv1.TestTrigger{
+			ObjectMeta: metav1.ObjectMeta{Namespace: "testkube", Name: "test-trigger-1"},
+			Spec: testtriggersv1.TestTriggerSpec{
+				Resource:         "deployment",
+				ResourceSelector: testtriggersv1.TestTriggerSelector{Name: "test-deployment"},
+				Event:            "modified",
+				ConditionSpec: &testtriggersv1.TestTriggerConditionSpec{
+					Timeout: timeout,
+					Conditions: []testtriggersv1.TestTriggerCondition{
+						{
+							Type_:  "Progressing",
+							Status: &status,
+							Reason: "NewReplicaSetAvailable",
+							Ttl:    60,
+						},
+						{
+							Type_:  "Available",
+							Status: &status,
+						},
+					},
+				},
+				Action:            "run",
+				Execution:         "testworkflow",
+				ConcurrencyPolicy: "allow",
+				TestSelector:      testtriggersv1.TestTriggerSelector{Name: "some-test"},
+				Disabled:          false,
+			},
+		}
+		statusKey1 := newStatusKey(triggerSourceV1, testTrigger1.Namespace, testTrigger1.Name)
+		triggerStatus1 := &triggerStatus{trigger: convertV1ToInternal(testTrigger1)}
+		s := &Service{
+			defaultConditionsCheckBackoff: defaultConditionsCheckBackoff,
+			defaultConditionsCheckTimeout: defaultConditionsCheckTimeout,
+			triggerExecutor: func(ctx context.Context, e *watcherEvent, trigger *internalTrigger) error {
+				assert.Equal(t, "testkube", trigger.Namespace)
+				assert.Equal(t, "test-trigger-1", trigger.Name)
+				return nil
+			},
+			triggerStatus: map[statusKey]*triggerStatus{statusKey1: triggerStatus1},
+			logger:        log.DefaultLogger,
+			metrics:       metrics.NewMetrics(),
+		}
+
+		err := s.match(context.Background(), e)
+		assert.ErrorIs(t, err, ErrConditionTimeout)
+	})
 }
 
 func TestService_matchProbesMultiple(t *testing.T) {

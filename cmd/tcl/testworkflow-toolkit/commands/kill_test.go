@@ -720,7 +720,7 @@ func stubAPIServer(t *testing.T, statusByResource map[string]int, bareBody bool)
 
 func realClientSet(t *testing.T, host string) kubernetes.Interface {
 	t.Helper()
-	cs, err := kubernetes.NewForConfig(&rest.Config{Host: host})
+	cs, err := kubernetes.NewForConfig(&rest.Config{Host: host, QPS: -1}) // no rate limit, because it waits in real time
 	if err != nil {
 		t.Fatalf("clientset: %v", err)
 	}

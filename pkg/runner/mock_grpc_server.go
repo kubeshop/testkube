@@ -154,12 +154,12 @@ func (s *testGRPCServer) GetNotificationStreamCallCount() int {
 }
 
 // Helper function to create a test gRPC server and client
-func createTestGRPCServer(testServer *testGRPCServer) (*grpc.Server, *grpc.ClientConn, *testGRPCServer) {
+func createTestGRPCServer(testServer *testGRPCServer, opts ...grpc.ServerOption) (*grpc.Server, *grpc.ClientConn, *testGRPCServer) {
 	// Create a buffer-based listener for testing
 	listener := bufconn.Listen(1024 * 1024)
 
 	// Create gRPC server
-	grpcServer := grpc.NewServer()
+	grpcServer := grpc.NewServer(opts...)
 	cloud.RegisterTestKubeCloudAPIServer(grpcServer, testServer)
 
 	// Start server in background

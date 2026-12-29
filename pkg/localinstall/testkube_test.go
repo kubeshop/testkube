@@ -10,6 +10,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -419,26 +420,28 @@ func TestInstall_StopsEarlyOnlyWhenWaitingCantHelp(t *testing.T) {
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
-			f := &helmFake{blockFor: 1500 * time.Millisecond, clusters: tt.clusters}
+			synctest.Test(t, func(t *testing.T) {
+				f := &helmFake{blockFor: 1500 * time.Millisecond, clusters: tt.clusters}
 
-			_, _, err := newTestInstaller(t, f).Install(context.Background(), movedPorts, testSecrets, testLicense)
+				_, _, err := newTestInstaller(t, f).Install(context.Background(), movedPorts, testSecrets, testLicense)
 
-			if !tt.stopped {
-				assert.NoError(t, err)
-				f.mu.Lock()
-				defer f.mu.Unlock()
-				assert.Zero(t, f.logCalls, "watching never reads logs")
-				return
-			}
-			assert.ErrorIs(t, err, ErrStuck)
-			assert.ErrorIs(t, err, ErrTestkubeInstall)
-			var stuck StuckError
-			require.ErrorAs(t, err, &stuck)
-			assert.Equal(t, "no_memory", stuck.Reason)
-			assert.Less(t, stuck.After, 1500*time.Millisecond, "helm was stopped, not waited out")
-			for _, call := range f.calls {
-				assert.NotContains(t, call, runnerRelease, "the runner never starts")
-			}
+				if !tt.stopped {
+					assert.NoError(t, err)
+					f.mu.Lock()
+					defer f.mu.Unlock()
+					assert.Zero(t, f.logCalls, "watching never reads logs")
+					return
+				}
+				assert.ErrorIs(t, err, ErrStuck)
+				assert.ErrorIs(t, err, ErrTestkubeInstall)
+				var stuck StuckError
+				require.ErrorAs(t, err, &stuck)
+				assert.Equal(t, "no_memory", stuck.Reason)
+				assert.Less(t, stuck.After, 1500*time.Millisecond, "helm was stopped, not waited out")
+				for _, call := range f.calls {
+					assert.NotContains(t, call, runnerRelease, "the runner never starts")
+				}
+			})
 		})
 	}
 }
