@@ -44,215 +44,83 @@ func limitStreams(t *testing.T) grpc.ServerOption {
 	})
 }
 
-func TestAgentLoop_Start_SimpleReconnectionDelay(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		// Create test gRPC server and client
-		testServer := &testGRPCServer{
-			getRunnerRequestsErrorToReturn:                   status.Error(codes.Unavailable, "server unavailable"),
-			getRunnerRequestSendPing:                         true,
-			getTestWorkflowNotificationsSendPing:             true,
-			getTestWorkflowServiceNotificationsSendPing:      true,
-			getTestWorkflowParallelStepNotificationsSendPing: true,
-		}
-		grpcServer, conn, testServer := createTestGRPCServer(testServer, limitStreams(t))
-		defer grpcServer.Stop()
-		defer conn.Close()
+func TestAgentLoop_Start_Reconnects(t *testing.T) {
+	const recvTimeout = time.Second
+	// The time is sufficient for two receive timeouts, each with a reconnect delay after it.
+	const twoReconnects = 2*(recvTimeout+agentLoopReconnectionDelay) + 500*time.Millisecond
 
-		// Create real gRPC client
-		grpcClient := cloud.NewTestKubeCloudAPIClient(conn)
+	tests := []struct {
+		name                string
+		requestsErr         error
+		silentRequests      bool
+		silentNotifications bool
+		runFor              time.Duration
+		connections         func(*testGRPCServer) int
+		want                int
+	}{
+		{
+			name:        "after a delay when the server returns an error",
+			requestsErr: status.Error(codes.Unavailable, "server unavailable"),
+			runFor:      5 * time.Second,
+			connections: (*testGRPCServer).GetCallCount,
+			want:        2,
+		},
+		{
+			name:           "after a receive timeout and a delay when the runner requests are silent",
+			silentRequests: true,
+			runFor:         twoReconnects,
+			connections:    (*testGRPCServer).GetCallCount,
+			want:           3,
+		},
+		{
+			name:                "after a receive timeout and a delay when the notifications are silent",
+			silentNotifications: true,
+			runFor:              twoReconnects,
+			connections:         (*testGRPCServer).GetNotificationStreamCallCount,
+			want:                3,
+		},
+	}
 
-		// Create control plane client
-		mockClient := controlplaneclient.New(grpcClient, config.ProContext{
-			Agent: config.ProContextAgent{
-				ID: "test-agent",
-			},
-		}, controlplaneclient.ClientOptions{
-			StorageSkipVerify: true,
-			Runtime: controlplaneclient.RuntimeConfig{
-				Namespace: "test-namespace",
-			},
-			SendTimeout: 5 * time.Second,
-			RecvTimeout: 5 * time.Second,
-		}, zap.NewNop().Sugar())
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				grpcServer, conn, server := createTestGRPCServer(&testGRPCServer{
+					getRunnerRequestsErrorToReturn:                   tt.requestsErr,
+					getRunnerRequestSendPing:                         !tt.silentRequests,
+					getTestWorkflowNotificationsSendPing:             !tt.silentNotifications,
+					getTestWorkflowServiceNotificationsSendPing:      true,
+					getTestWorkflowParallelStepNotificationsSendPing: true,
+				}, limitStreams(t))
+				defer grpcServer.Stop()
+				defer conn.Close()
 
-		// Create mocks for other dependencies
-		mockRunner := &MockRunner{}
-		mockWorker := executionworkertypes.NewMockWorker(nil)
-		mockEmitter := &simpleMockEventEmitter{}
+				logger := zap.NewNop().Sugar()
+				proContext := config.ProContext{Agent: config.ProContextAgent{ID: "test-agent"}}
+				client := controlplaneclient.New(cloud.NewTestKubeCloudAPIClient(conn), proContext, controlplaneclient.ClientOptions{
+					StorageSkipVerify: true,
+					Runtime:           controlplaneclient.RuntimeConfig{Namespace: "test-namespace"},
+					SendTimeout:       100 * time.Second,
+					RecvTimeout:       recvTimeout,
+				}, logger)
+				agent := newAgentLoop(
+					&MockRunner{},
+					executionworkertypes.NewMockWorker(nil),
+					logger,
+					&simpleMockEventEmitter{},
+					client,
+					testworkflowconfig.ControlPlaneConfig{},
+					proContext,
+					"test-org",
+					"test-env",
+				)
+				ctx, cancel := context.WithTimeout(t.Context(), tt.runFor)
+				defer cancel()
 
-		logger := zap.NewExample().Sugar()
+				err := agent.Start(ctx, true)
 
-		// Create agent loop
-		agent := newAgentLoop(
-			mockRunner,
-			mockWorker,
-			logger,
-			mockEmitter,
-			mockClient,
-			testworkflowconfig.ControlPlaneConfig{},
-			config.ProContext{
-				Agent: config.ProContextAgent{
-					ID: "test-agent",
-				},
-			},
-			"test-org",
-			"test-env",
-		)
-
-		// Create context with timeout
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-
-		// Start the agent loop
-		err := agent.Start(ctx, true)
-
-		// Should return context deadline exceeded error (expected) and should have made multiple calls
-		assert.Error(t, err)
-		assert.Contains(t, err.Error(), "context deadline exceeded")
-		assert.Equal(t, 2, testServer.GetCallCount(), "one call at the start and one after the reconnect delay")
-	})
-}
-
-func TestAgentLoop_GetRunnerRequests_ReconnectionOnReceiveTimeout(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		testServer := &testGRPCServer{
-			getRunnerRequestSendPing:                         false,
-			getTestWorkflowNotificationsSendPing:             true,
-			getTestWorkflowServiceNotificationsSendPing:      true,
-			getTestWorkflowParallelStepNotificationsSendPing: true,
-		}
-		grpcServer, conn, testServer := createTestGRPCServer(testServer, limitStreams(t))
-		defer grpcServer.Stop()
-		defer conn.Close()
-
-		grpcClient := cloud.NewTestKubeCloudAPIClient(conn)
-
-		testTimeout := time.Second
-
-		mockClient := controlplaneclient.New(grpcClient, config.ProContext{
-			Agent: config.ProContextAgent{
-				ID: "test-agent",
-			},
-		}, controlplaneclient.ClientOptions{
-			StorageSkipVerify: true,
-			Runtime: controlplaneclient.RuntimeConfig{
-				Namespace: "test-namespace",
-			},
-			SendTimeout: 100 * time.Second,
-			RecvTimeout: testTimeout,
-		}, zap.NewExample().Sugar())
-
-		// Create mocks for other dependencies
-		mockRunner := &MockRunner{}
-		mockWorker := executionworkertypes.NewMockWorker(nil)
-		mockEmitter := &simpleMockEventEmitter{}
-
-		// Enable debug logging to see what's happening
-		logger := zap.NewExample().Sugar()
-
-		// Create agent loop
-		agent := newAgentLoop(
-			mockRunner,
-			mockWorker,
-			logger,
-			mockEmitter,
-			mockClient,
-			testworkflowconfig.ControlPlaneConfig{},
-			config.ProContext{
-				Agent: config.ProContextAgent{
-					ID: "test-agent",
-				},
-			},
-			"test-org",
-			"test-env",
-		)
-
-		// Create context with timeout long enough for two receive timeouts and reconnect delays.
-		ctx, cancel := context.WithTimeout(context.Background(), 2*(testTimeout+agentLoopReconnectionDelay)+500*time.Millisecond)
-		defer cancel()
-
-		// Start the agent loop
-		err := agent.Start(ctx, true)
-
-		// Should return context deadline exceeded error (expected) and should have made multiple calls
-		// due to receive timeout causing reconnections
-		assert.Error(t, err)
-		assert.Contains(t, err.Error(), "context deadline exceeded")
-
-		// Should have made multiple calls due to receive timeout reconnections
-		assert.Equal(t, 3, testServer.GetCallCount(),
-			"one call at the start and one after each receive timeout and reconnect delay")
-	})
-}
-
-func TestAgentLoop_GetNotifications_ReconnectionOnReceiveTimeout(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		testServer := &testGRPCServer{
-			getRunnerRequestSendPing:                         true,
-			getTestWorkflowNotificationsSendPing:             false,
-			getTestWorkflowServiceNotificationsSendPing:      true,
-			getTestWorkflowParallelStepNotificationsSendPing: true,
-		}
-		grpcServer, conn, testServer := createTestGRPCServer(testServer, limitStreams(t))
-		defer grpcServer.Stop()
-		defer conn.Close()
-
-		grpcClient := cloud.NewTestKubeCloudAPIClient(conn)
-
-		testTimeout := time.Second
-
-		mockClient := controlplaneclient.New(grpcClient, config.ProContext{
-			Agent: config.ProContextAgent{
-				ID: "test-agent",
-			},
-		}, controlplaneclient.ClientOptions{
-			StorageSkipVerify: true,
-			Runtime: controlplaneclient.RuntimeConfig{
-				Namespace: "test-namespace",
-			},
-			SendTimeout: 100 * time.Second,
-			RecvTimeout: testTimeout,
-		}, zap.NewExample().Sugar())
-
-		// Create mocks for other dependencies
-		mockRunner := &MockRunner{}
-		mockWorker := executionworkertypes.NewMockWorker(nil)
-		mockEmitter := &simpleMockEventEmitter{}
-
-		// Enable debug logging to see what's happening
-		logger := zap.NewExample().Sugar()
-
-		// Create agent loop
-		agent := newAgentLoop(
-			mockRunner,
-			mockWorker,
-			logger,
-			mockEmitter,
-			mockClient,
-			testworkflowconfig.ControlPlaneConfig{},
-			config.ProContext{
-				Agent: config.ProContextAgent{
-					ID: "test-agent",
-				},
-			},
-			"test-org",
-			"test-env",
-		)
-
-		// Create context with timeout long enough for two receive timeouts and reconnect delays.
-		ctx, cancel := context.WithTimeout(context.Background(), 2*(testTimeout+agentLoopReconnectionDelay)+500*time.Millisecond)
-		defer cancel()
-
-		// Start the agent loop
-		err := agent.Start(ctx, true)
-
-		// Should return context deadline exceeded error (expected) and should have made multiple calls
-		// due to receive timeout causing reconnections
-		assert.Error(t, err)
-		assert.Contains(t, err.Error(), "context deadline exceeded")
-
-		// Should have made multiple notification stream connections due to receive timeout reconnections
-		assert.Equal(t, 3, testServer.GetNotificationStreamCallCount(),
-			"one stream at the start and one after each receive timeout and reconnect delay")
-	})
+				assert.ErrorContains(t, err, "context deadline exceeded")
+				assert.Equal(t, tt.want, tt.connections(server))
+			})
+		})
+	}
 }
