@@ -2,6 +2,7 @@ package event
 
 import (
 	"fmt"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -50,4 +51,21 @@ func TestLoader_UpdateListeners(t *testing.T) {
 		assert.Len(t, listeners, 2)
 	})
 
+}
+
+func TestLoader_RegisterLoader_DuringReconcile(t *testing.T) {
+	const loaders = 50
+	reconciler := NewLoader()
+
+	var wg sync.WaitGroup
+	for i := range loaders {
+		wg.Go(func() {
+			reconciler.RegisterLoader(&dummy.DummyLoader{IdPrefix: fmt.Sprintf("dummy%d", i)})
+			reconciler.Reconcile()
+		})
+	}
+	wg.Wait()
+
+	// Each dummy loader returns two listeners.
+	assert.Len(t, reconciler.Reconcile(), 2*loaders)
 }

@@ -3,6 +3,7 @@ package triggers
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -15,6 +16,7 @@ import (
 	networkingv1 "k8s.io/api/networking/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 	"k8s.io/client-go/tools/cache"
 
 	executorv1 "github.com/kubeshop/testkube/api/executor/v1"
@@ -56,10 +58,11 @@ func TestService_runWatcher_createsAndDeletesTrigger(t *testing.T) {
 
 	go service.runWatcher(ctx)
 
+	// The fake clientset does not send an object that is created between the list and the watch.
 	require.Eventually(t, func() bool {
-		service.informersMu.RLock()
-		defer service.informersMu.RUnlock()
-		return service.informers != nil
+		return slices.ContainsFunc(testKubeClientset.Actions(), func(action k8stesting.Action) bool {
+			return action.Matches("watch", "TestTrigger")
+		})
 	}, time.Second, 10*time.Millisecond)
 
 	trigger := &testtriggersv1.TestTrigger{

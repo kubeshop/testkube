@@ -1,8 +1,11 @@
 package triggers
 
 import (
+	"context"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	appsv1 "k8s.io/api/apps/v1"
@@ -12,6 +15,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/validation"
+	"k8s.io/client-go/kubernetes/fake"
 	k8sscheme "k8s.io/client-go/kubernetes/scheme"
 
 	"github.com/kubeshop/testkube/pkg/log"
@@ -154,4 +158,18 @@ func TestNewWatcherEventUnstructuredCRD(t *testing.T) {
 	event2 := serviceWithStaleGlobal.newWatcherEvent("modified", rollout, rollout.Object, "rollout")
 	assert.Equal(t, "Rollout", event2.EventLabels[eventLabelKeyResourceKind],
 		"stale global resource-kind label must be overwritten by the unstructured fallback")
+}
+
+func TestGetPodAdress_StopsWithContext(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "pending", Namespace: "testkube"}}
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+
+		start := time.Now()
+		_, err := getPodAdress(ctx, fake.NewClientset(pod), pod, time.Minute)
+
+		assert.ErrorIs(t, err, context.DeadlineExceeded)
+		assert.Equal(t, time.Second, time.Since(start))
+	})
 }

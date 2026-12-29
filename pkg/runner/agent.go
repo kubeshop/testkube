@@ -104,7 +104,9 @@ func (a *agentLoop) Start(ctx context.Context, withRunnerRequests bool) error {
 					"name", name,
 					"delay", agentLoopReconnectionDelay)
 
-				time.Sleep(agentLoopReconnectionDelay)
+				if err := retry.Sleep(ctx, agentLoopReconnectionDelay); err != nil {
+					return
+				}
 			}
 		}
 	}

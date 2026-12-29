@@ -330,6 +330,9 @@ func TestFailureSummary(t *testing.T) {
 }
 
 func TestExecutionRecorder_DeclareAmbiguous(t *testing.T) {
+	// schedule prints an output instruction, and that instruction needs a toolkit configuration.
+	t.Setenv("TK_CFG", "{}")
+
 	// An earlier step ran "producer", and this step runs it from two unaliased entries.
 	registry := executiondata.NewRegistry()
 	registry.Add(executiondata.Execution{Id: "earlier", Workflow: "producer"})
