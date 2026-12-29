@@ -38,9 +38,11 @@ import (
 	"github.com/kubeshop/testkube/pkg/executiondata"
 	"github.com/kubeshop/testkube/pkg/expressions"
 	"github.com/kubeshop/testkube/pkg/tcl/expressionstcl"
+	"github.com/kubeshop/testkube/pkg/testworkflows/executionworker/controller"
 	"github.com/kubeshop/testkube/pkg/testworkflows/executionworker/executionworkertypes"
 	"github.com/kubeshop/testkube/pkg/testworkflows/testworkflowconfig"
 	"github.com/kubeshop/testkube/pkg/testworkflows/testworkflowprocessor/constants"
+	"github.com/kubeshop/testkube/pkg/testworkflows/testworkflowprocessor/stage"
 	"github.com/kubeshop/testkube/pkg/ui"
 )
 
@@ -728,7 +730,7 @@ func (e *WorkerExecutor) monitorWorkerExecution(ctx context.Context, worker Work
 
 	log("created")
 
-	passed, err := e.processWorkerNotifications(ctx, notifications, worker, result.Signature, log, &lastResult)
+	passed, err := e.processWorkerNotifications(ctx, notifications, worker, result.Signature, result.ScheduledAt, log, &lastResult)
 	// Notify caller of pass/fail BEFORE cleanup runs (which may take 25+ seconds).
 	// This allows failFast to cancel other workers promptly.
 	for _, cb := range onResult {
@@ -737,12 +739,33 @@ func (e *WorkerExecutor) monitorWorkerExecution(ctx context.Context, worker Work
 	return passed, err
 }
 
+// abortWorkerResult marks the result of a worker that the toolkit stopped as aborted, and ends its steps that did not
+// finish at the time ts. The runner recovers only a worker whose last status is not finished, so a finished status
+// with a running step would be stored as it is.
+func abortWorkerResult(result *testkube.TestWorkflowResult, signature []testkube.TestWorkflowSignature, scheduledAt, ts time.Time) {
+	result.Status = common.Ptr(testkube.ABORTED_TestWorkflowStatus)
+	// A worker that never reported a result has no steps to end.
+	if result.Initialization == nil || result.Steps == nil {
+		if result.FinishedAt.IsZero() {
+			result.FinishedAt = ts
+		}
+		return
+	}
+	sigSequence := stage.MapSignatureListToInternal(stage.MapSignatureToSequence(stage.MapSignatureList(signature)))
+	result.HealAbortedOrCanceled(sigSequence, "", controller.DefaultErrorMessage, string(testkube.ABORTED_TestWorkflowStatus), "", nil)
+	result.HealTimestamps(sigSequence, scheduledAt, time.Time{}, ts, true)
+	result.HealDuration(scheduledAt)
+	result.HealMissingPauseStatuses()
+	result.HealStatus(sigSequence)
+	result.StatusDetails = result.ClassifyStatus(sigSequence, testkube.Stop{Code: string(testkube.ABORTED_TestWorkflowStatus)})
+}
+
 // processWorkerNotifications processes status updates from a worker.
 // Tracks node assignment, IP allocation, and execution status changes.
 // Uses non-blocking channel sends to avoid deadlocks during status updates.
 // Handles abnormal termination by setting ABORTED status.
 // Returns worker success status and any notification errors.
-func (e *WorkerExecutor) processWorkerNotifications(ctx context.Context, notifications executionworkertypes.StatusNotificationsWatcher, worker WorkerSpec, signature []testkube.TestWorkflowSignature, log func(...string), lastResult *testkube.TestWorkflowResult) (bool, error) {
+func (e *WorkerExecutor) processWorkerNotifications(ctx context.Context, notifications executionworkertypes.StatusNotificationsWatcher, worker WorkerSpec, signature []testkube.TestWorkflowSignature, scheduledAt time.Time, log func(...string), lastResult *testkube.TestWorkflowResult) (bool, error) {
 	prevStatus := testkube.QUEUED_TestWorkflowStatus
 	prevStep := ""
 	scheduled := false
@@ -753,10 +776,7 @@ func (e *WorkerExecutor) processWorkerNotifications(ctx context.Context, notific
 		case <-ctx.Done():
 			// Context cancelled (e.g. fail-fast triggered) — mark worker as aborted
 			// so the UI shows the correct status instead of the last intermediate state
-			lastResult.Status = common.Ptr(testkube.ABORTED_TestWorkflowStatus)
-			if lastResult.FinishedAt.IsZero() {
-				lastResult.FinishedAt = time.Now().UTC()
-			}
+			abortWorkerResult(lastResult, signature, scheduledAt, time.Now().UTC())
 			instructions.PrintOutput(e.cfg.Ref(), "parallel", ParallelStatus{Index: int(worker.Index), Status: testkube.ABORTED_TestWorkflowStatus, Result: lastResult})
 			select {
 			case e.updates <- Update{index: worker.Index, result: lastResult.Clone()}:
@@ -828,11 +848,7 @@ done:
 
 	// Fallback for abnormal termination
 	log("could not determine status of the worker - aborting")
-	lastResult.Status = common.Ptr(testkube.ABORTED_TestWorkflowStatus)
-	if lastResult.FinishedAt.IsZero() {
-		// Set finish time for aborted workers that didn't report completion
-		lastResult.FinishedAt = time.Now().UTC()
-	}
+	abortWorkerResult(lastResult, signature, scheduledAt, time.Now().UTC())
 	instructions.PrintOutput(e.cfg.Ref(), "parallel", ParallelStatus{Index: int(worker.Index), Status: testkube.ABORTED_TestWorkflowStatus, Result: lastResult})
 	select {
 	case e.updates <- Update{index: worker.Index, result: lastResult.Clone()}:
