@@ -209,6 +209,78 @@ spec:
 kind: TestWorkflow
 apiVersion: testworkflows.testkube.io/v1
 metadata:
+  name: copilot-unit
+  labels:
+    category: unit-component-testing
+    quality-loop: "true"
+    core-tests: cloud-api
+    artifacts: "true"
+    junit: "true"
+    team-backend: "true"
+    package: copilot
+    tool: vitest
+  annotations:
+    testkube.io/description: "Quality-loop check of testkube-cloud-api: checks that the unit tests of the AI assistant service pass."
+spec:
+  system:
+    pureByDefault: true
+  config:
+    revision:
+      description: Git ref to clone (branch, tag, or SHA). Quality Loop injects the
+        PR head.
+      type: string
+      default: main
+  content:
+    git:
+      uri: https://github.com/kubeshop/testkube-cloud-api.git
+      revision: '{{config.revision}}'
+      authType: github
+      verbosity: quiet
+      cone: true
+      paths:
+      - js
+  container:
+    workingDir: /data/repo/js
+    image: node:24-bookworm
+    env:
+    - name: CI
+      value: "true"
+    - name: npm_config_cache
+      value: /root/.npm
+    resources:
+      limits:
+        cpu: 4
+        memory: 6Gi
+      requests:
+        cpu: 2
+        memory: 4Gi
+  job:
+    activeDeadlineSeconds: 1200
+  steps:
+  - name: Install
+    # .npmrc sets ignore-scripts, so patch-package (langchain) runs by hand, as in the copilot Dockerfile.
+    shell: corepack enable npm && npm ci --prefer-offline && npx patch-package
+    cache:
+      key: copilot-unit-v1-npm-{{hash_files("/data/repo/js/package-lock.json")}}
+      restoreKeys:
+      - copilot-unit-v1-npm-
+      paths:
+      - /root/.npm/_cacache
+  - name: Test
+    shell: |
+      mkdir -p /data/artifacts
+      npm test -w @testkube-ai/copilot -- \
+        --reporter=default \
+        --reporter=junit \
+        --outputFile.junit=/data/artifacts/junit.xml
+    artifacts:
+      workingDir: /data/artifacts
+      paths:
+      - '**/*'
+---
+kind: TestWorkflow
+apiVersion: testworkflows.testkube.io/v1
+metadata:
   name: cloud-ai-service
   labels:
     category: ai-testing
