@@ -30,26 +30,40 @@ func TestLoader_Serve(t *testing.T) {
 		assert.Equal(t, []string{first.id, second.id}, ids)
 	})
 
-	t.Run("should remove websocket on connection close", func(t *testing.T) {
-		l := NewWebsocketLoader()
-		url, ended := serveLoader(t, l)
-		closed := connect(t, url)
-		open := connect(t, url)
-		snapshot := l.Listener.SnapshotWebsockets()
+	disconnects := map[string]func(t *testing.T, client testClient){
+		"client sends a close frame": func(t *testing.T, client testClient) {
+			require.NoError(t, client.WriteControl(fastwebsocket.CloseMessage,
+				fastwebsocket.FormatCloseMessage(fastwebsocket.CloseNormalClosure, ""), time.Now().Add(testTimeout)))
+		},
+		"client closes the TCP connection without a close frame": func(t *testing.T, client testClient) {
+			require.NoError(t, client.NetConn().Close())
+		},
+		"client sends an invalid frame": func(t *testing.T, client testClient) {
+			_, err := client.NetConn().Write([]byte{0xff, 0xff})
+			require.NoError(t, err)
+		},
+	}
+	for name, disconnect := range disconnects {
+		t.Run("removes the websocket when the "+name, func(t *testing.T) {
+			l := NewWebsocketLoader()
+			url, ended := serveLoader(t, l)
+			closed := connect(t, url)
+			open := connect(t, url)
+			snapshot := l.Listener.SnapshotWebsockets()
 
-		require.NoError(t, closed.WriteControl(fastwebsocket.CloseMessage,
-			fastwebsocket.FormatCloseMessage(fastwebsocket.CloseNormalClosure, ""), time.Now().Add(testTimeout)))
+			disconnect(t, closed)
 
-		select {
-		case <-ended:
-		case <-time.After(testTimeout):
-			t.Fatal("the loader did not report the closed connection")
-		}
-		websockets := l.Listener.SnapshotWebsockets()
-		require.Len(t, websockets, 1)
-		assert.Equal(t, open.id, websockets[0].Id)
-		assert.ErrorIs(t, snapshot[0].SendJSON("late event"), net.ErrClosed)
-	})
+			select {
+			case <-ended:
+			case <-time.After(testTimeout):
+				t.Fatal("the loader did not report the closed connection")
+			}
+			websockets := l.Listener.SnapshotWebsockets()
+			require.Len(t, websockets, 1)
+			assert.Equal(t, open.id, websockets[0].Id)
+			assert.ErrorIs(t, snapshot[0].SendJSON("late event"), net.ErrClosed)
+		})
+	}
 
 	t.Run("ignores the messages of the client", func(t *testing.T) {
 		l := NewWebsocketLoader()
