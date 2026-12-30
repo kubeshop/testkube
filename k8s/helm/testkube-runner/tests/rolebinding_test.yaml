@@ -135,7 +135,7 @@ tests:
       gitops.enabled: true
     asserts:
       - hasDocuments:
-          count: 5
+          count: 6
       - equal:
           path: metadata.namespace
           value: testkube-dev
@@ -149,7 +149,7 @@ tests:
       gitops.namespaces: [team-a, team-b]
     asserts:
       - hasDocuments:
-          count: 7
+          count: 8
       - equal:
           path: kind
           value: RoleBinding
@@ -196,10 +196,34 @@ tests:
       gitops.namespaces: [team-a]
     asserts:
       - hasDocuments:
-          count: 5
+          count: 6
       - equal:
           path: metadata.namespace
           value: testkube-dev
         documentSelector:
           path: metadata.name
           value: watchers-role-rb-tk
+
+  - it: binds no CRD read for a runner-only agent
+    asserts:
+      - containsDocument:
+          kind: ClusterRoleBinding
+          apiVersion: rbac.authorization.k8s.io/v1
+          name: crd-reader-rb-tk
+        not: true
+
+  - it: binds the agent service account to the CRD read when listener.enabled=true
+    set:
+      listener.enabled: true
+    documentSelector:
+      path: metadata.name
+      value: crd-reader-rb-tk
+    asserts:
+      - isKind:
+          of: ClusterRoleBinding
+      - equal:
+          path: roleRef.name
+          value: crd-reader-tk
+      - equal:
+          path: subjects[0].name
+          value: agent-sa-tk

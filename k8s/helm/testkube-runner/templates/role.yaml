@@ -237,6 +237,31 @@ metadata:
 {{ end }}
 {{- end }}
 {{- end }}
+---
+
+# The cluster resources inventory, which fills the TestTrigger resourceRef picker, reads the CRDs.
+# CRDs are cluster-scoped, so a namespaced Role cannot grant this read.
+apiVersion: {{ include "global.capabilities.rbac.apiVersion" . }}
+kind: ClusterRole
+metadata:
+  name: "crd-reader-{{ .Release.Name }}"
+  labels:
+    {{- if .Values.global.labels }}
+    {{- toYaml .Values.global.labels | nindent 4 }}
+    {{- end }}
+  {{- if .Values.global.annotations }}
+  annotations:
+    {{- toYaml .Values.global.annotations | nindent 4 }}
+  {{- end }}
+rules:
+- apiGroups:
+    - "apiextensions.k8s.io"
+  resources:
+    - customresourcedefinitions
+  verbs:
+    - get
+    - list
+    - watch
 {{- end }}
 
 ---
