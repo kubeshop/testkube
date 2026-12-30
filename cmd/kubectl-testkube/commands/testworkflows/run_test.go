@@ -799,6 +799,11 @@ func TestParseTargetMap(t *testing.T) {
 			expected: map[string][]string{"env": {"dev", "staging", "prod"}},
 		},
 		{
+			name:     "repeated key",
+			targets:  []string{"env=dev", "env=staging,prod"},
+			expected: map[string][]string{"env": {"dev", "staging", "prod"}},
+		},
+		{
 			name:    "multiple keys",
 			targets: []string{"env=production", "region=us-west-2"},
 			expected: map[string][]string{

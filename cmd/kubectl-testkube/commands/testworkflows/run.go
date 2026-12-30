@@ -427,11 +427,11 @@ func parseTargetMap(targets []string) (map[string][]string, *common.CLIError) {
 			return nil, common.NewCLIError(
 				common.TKErrInvalidRuntimeParameter,
 				"Invalid Target Format",
-				fmt.Sprintf("Target key cannot be empty in '%s'. Use --target-match key=value1,value2 (example: --target-match env=staging,prod)", target),
+				fmt.Sprintf("Target key cannot be empty in '%s'. Use --target key=value1,value2 (example: --target env=staging,prod)", target),
 				fmt.Errorf("empty target key in '%s'", target),
 			)
 		}
-		result[key] = common2.MapSlice(strings.Split(values, ","), strings.TrimSpace)
+		result[key] = append(result[key], common2.MapSlice(strings.Split(values, ","), strings.TrimSpace)...)
 	}
 	return result, nil
 }
