@@ -22,10 +22,12 @@ import (
 	"github.com/kubeshop/testkube/internal/app/api/metrics"
 	"github.com/kubeshop/testkube/internal/config"
 	"github.com/kubeshop/testkube/pkg/api/v1/testkube"
+	"github.com/kubeshop/testkube/pkg/cloud"
 	"github.com/kubeshop/testkube/pkg/log"
 	"github.com/kubeshop/testkube/pkg/newclients/testworkflowclient"
 	repoConfig "github.com/kubeshop/testkube/pkg/repository/config"
 	"github.com/kubeshop/testkube/pkg/secretmanager"
+	"github.com/kubeshop/testkube/pkg/testworkflows/testworkflowexecutor"
 	"github.com/kubeshop/testkube/pkg/testworkflows/testworkflowresolver"
 )
 
@@ -121,4 +123,26 @@ func TestCreateTestWorkflowHandlerExecutionNamespace(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestExecuteTestWorkflowHandlerExecutionName(t *testing.T) {
+	executor := testworkflowexecutor.NewMockTestWorkflowExecutor(gomock.NewController(t))
+	var scheduled *cloud.ScheduleRequest
+	executor.EXPECT().Execute(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(_ context.Context, request *cloud.ScheduleRequest) ([]testkube.TestWorkflowExecution, error) {
+			scheduled = request
+			return []testkube.TestWorkflowExecution{{Name: "release-42"}}, nil
+		})
+	api := TestkubeAPI{Log: log.DefaultLogger, testWorkflowExecutor: executor}
+	app := fiber.New()
+	app.Post("/executions", api.ExecuteTestWorkflowHandler())
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/executions?selector=env%3Dprod",
+		bytes.NewBufferString(`{"name":"release-42"}`))
+	req.Header.Set("Content-Type", fiber.MIMEApplicationJSON)
+	resp, err := app.Test(req)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	require.Len(t, scheduled.Executions, 1)
+	assert.Equal(t, "release-42", scheduled.Executions[0].ExecutionName)
 }
