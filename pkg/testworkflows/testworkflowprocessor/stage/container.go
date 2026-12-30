@@ -176,17 +176,18 @@ func (c *container) WorkingDir() string {
 	if c.parent == nil {
 		return path
 	}
-	firstParam := c.parent.WorkingDir()
-	secondParam := path
-	for _, param := range []*string{&firstParam, &secondParam} {
-		*param = strings.TrimSpace(*param)
-		if strings.HasPrefix(*param, "{{") && strings.HasSuffix(*param, "}}") {
-			*param = strings.TrimSuffix(strings.TrimPrefix(*param, "{{"), "}}")
-		} else {
-			*param = fmt.Sprintf("%q", *param)
-		}
+	return fmt.Sprintf("{{makepath(%s, %s)}}", workingDirExpression(c.parent.WorkingDir()), workingDirExpression(path))
+}
+
+// workingDirExpression turns a working directory template into an expression, so that it can be
+// an argument of a function call. The template may mix text with any number of expressions.
+func workingDirExpression(path string) string {
+	path = strings.TrimSpace(path)
+	expr, err := expressions.CompileTemplate(path)
+	if err != nil {
+		return fmt.Sprintf("%q", path)
 	}
-	return fmt.Sprintf("{{makepath(%s, %s)}}", firstParam, secondParam)
+	return expr.String()
 }
 
 func (c *container) Resources() (r testworkflowsv1.Resources) {
