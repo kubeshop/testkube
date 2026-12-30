@@ -4,8 +4,11 @@ metadata:
   name: tw-rerun-junit
   labels:
     core-tests: rerun-junit
+    area: reports
   annotations:
     testkube.io/description: "JUnit rerun test selecting failed test cases. Generates a JUnit XML report artifact."
+    testkube.io/areas: artifacts,execution-control
+    testkube.io/cost: light
 spec:
   # Rerunning only the test cases that failed, built from the two pieces every
   # rerun already has: the reserved "rerun" reference, and the JUnit report the
@@ -200,8 +203,11 @@ metadata:
   labels:
     core-tests: rerun-junit
     type: suite
+    area: reports
   annotations:
     testkube.io/description: "JUnit rerun suite testing baseExecutionId, execution lineage and failed test selection"
+    testkube.io/areas: execution-control
+    testkube.io/cost: light
 spec:
   # Drives the whole loop: run the suite once and let it fail, check what the
   # original recorded, then rerun that execution with execute's baseExecutionId

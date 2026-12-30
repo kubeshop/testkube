@@ -4,8 +4,12 @@ metadata:
   name: tw-data-exchange-producer
   labels:
     core-tests: data-exchange
+    area: engine
   annotations:
     testkube.io/description: "Data exchange producer. Generates a token output and JSON/TXT artifacts."
+    testkube.io/areas: artifacts
+    testkube.io/cost: light
+    testkube.io/sandbox: ok
 spec:
   container:
     resources:
@@ -46,8 +50,10 @@ metadata:
   name: tw-data-exchange-consumer
   labels:
     core-tests: data-exchange
+    area: engine
   annotations:
     testkube.io/description: "Data exchange consumer testing parent/sibling outputs and artifacts"
+    testkube.io/cost: light
 spec:
   config:
     token:
@@ -102,8 +108,11 @@ metadata:
   labels:
     core-tests: data-exchange
     type: suite
+    area: engine
   annotations:
     testkube.io/description: "Cross-workflow output and artifact exchange suite. Generates a JSON fixture artifact."
+    testkube.io/areas: artifacts
+    testkube.io/cost: light
 spec:
   container:
     resources:

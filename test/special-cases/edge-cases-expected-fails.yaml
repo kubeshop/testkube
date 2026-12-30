@@ -4,8 +4,11 @@ metadata:
   name: expected-fail-cypress-incorrect-repo-path
   labels:
     core-tests: expected-fail
+    area: engine
   annotations:
     testkube.io/description: "Expected failure: Cypress with an invalid Git checkout path (no-cone mode)"
+    testkube.io/areas: artifacts
+    testkube.io/cost: heavy
 description: default no-cone mode
 spec:
   content:
@@ -43,8 +46,11 @@ metadata:
   name: expected-fail-cypress-incorrect-repo-path-cone-mode
   labels:
     core-tests: expected-fail
+    area: engine
   annotations:
     testkube.io/description: "Expected failure: invalid Git checkout path with cone mode enabled"
+    testkube.io/areas: artifacts
+    testkube.io/cost: heavy
 spec:
   content:
     git:
@@ -82,8 +88,11 @@ metadata:
   name: expected-fail-cypress-incorrect-image-name
   labels:
     core-tests: expected-fail
+    area: engine
   annotations:
     testkube.io/description: "Expected failure: invalid Cypress image name"
+    testkube.io/areas: artifacts
+    testkube.io/cost: light
 spec:
   content:
     git:
@@ -120,8 +129,11 @@ metadata:
   name: expected-fail-cypress-incorrect-workingdir
   labels:
     core-tests: expected-fail
+    area: engine
   annotations:
     testkube.io/description: "Expected failure: incorrect Cypress workingDir"
+    testkube.io/areas: artifacts
+    testkube.io/cost: heavy
 spec:
   content:
     git:
@@ -160,8 +172,10 @@ metadata:
   name: expected-fail-step-oomkilled
   labels:
     core-tests: expected-fail
+    area: engine
   annotations:
     testkube.io/description: "Expected failure: step OOMKilled"
+    testkube.io/cost: light
 spec:
   container:
     image: python:3.14.3-slim-trixie
@@ -241,8 +255,11 @@ metadata:
   name: expected-fail-cypress-artifacts-condition-always-with-artifacts
   labels:
     core-tests: expected-fail
+    area: artifacts
   annotations:
     testkube.io/description: "Expected failure: Cypress tests fail; failure screenshots are collected with condition: always"
+    testkube.io/areas: engine
+    testkube.io/cost: heavy
 spec:
   content:
     git:
@@ -277,8 +294,11 @@ metadata:
   name: expected-fail-k6-test-report-condition-always-no-artifacts
   labels:
     core-tests: expected-fail
+    area: artifacts
   annotations:
     testkube.io/description: "Expected failure: k6 script is missing; condition: always artifact collection runs with no files"
+    testkube.io/areas: engine
+    testkube.io/cost: light
 spec:
   content:
     git:
@@ -316,8 +336,10 @@ metadata:
   name: expected-fail-timeout-activedeadlineseconds
   labels:
     core-tests: expected-fail
+    area: execution-control
   annotations:
     testkube.io/description: "Expected failure: k6 job timeout using activeDeadlineSeconds"
+    testkube.io/cost: light
 spec:
   job:
     activeDeadlineSeconds: 1
@@ -352,8 +374,10 @@ metadata:
   name: expected-fail-timeout-step
   labels:
     core-tests: expected-fail
+    area: execution-control
   annotations:
     testkube.io/description: "Expected failure: Playwright step times out after 1s; the condition: always follow-up step still runs"
+    testkube.io/cost: heavy
 spec:
   content:
     git:
@@ -389,8 +413,10 @@ metadata:
   name: expected-fail-private-registry-auth
   labels:
     core-tests: expected-fail
+    area: engine
   annotations:
     testkube.io/description: "Expected failure: private registry image pull without credentials"
+    testkube.io/cost: light
 spec:
   container:
     resources:
@@ -409,8 +435,10 @@ metadata:
   name: expected-fail-private-repo-auth
   labels:
     core-tests: expected-fail
+    area: engine
   annotations:
     testkube.io/description: "Expected failure: Git checkout without access to the repository"
+    testkube.io/cost: light
 spec:
   content:
     git:
@@ -440,8 +468,10 @@ metadata:
   name: expected-fail-missing-git-secret
   labels:
     core-tests: expected-fail
+    area: engine
   annotations:
     testkube.io/description: "Expected failure: Git credentials referencing missing Secrets"
+    testkube.io/cost: light
 spec:
   content:
     git:
@@ -475,8 +505,10 @@ metadata:
   name: expected-fail-missing-template
   labels:
     core-tests: expected-fail
+    area: engine
   annotations:
     testkube.io/description: "Expected failure: missing workflow template"
+    testkube.io/cost: light
 spec:
   use:
     - name: special-cases-template-default-resources
@@ -530,8 +562,10 @@ metadata:
   name: expected-fail-step-retry
   labels:
     core-tests: expected-fail
+    area: engine
   annotations:
     testkube.io/description: "Expected failure: until: self.failed retries passing attempts and stops on the third, failing attempt"
+    testkube.io/cost: light
 description: "step retry (until step failed)"
 spec:
   use:
@@ -558,8 +592,10 @@ metadata:
   name: expected-fail-step-retry-timeout
   labels:
     core-tests: expected-fail
+    area: execution-control
   annotations:
     testkube.io/description: "Expected failure: step timeout on every retry attempt"
+    testkube.io/cost: light
 description: "step retry where every attempt ends with the step timeout"
 spec:
   use:
@@ -581,8 +617,10 @@ metadata:
   name: expected-fail-negative-step
   labels:
     core-tests: expected-fail
+    area: engine
   annotations:
     testkube.io/description: "Expected failure: command passes and negative: true inverts the step result to failed"
+    testkube.io/cost: light
 description: "negative step passed - inverting step result to failed"
 spec:
   use:
@@ -603,8 +641,10 @@ metadata:
   name: expected-fail-volume-not-mounted
   labels:
     core-tests: expected-fail
+    area: engine
   annotations:
     testkube.io/description: "Expected failure: volumeMount referencing an undefined volume"
+    testkube.io/cost: light
 description: "volumeMount references missing volume"
 spec:
   container:
@@ -620,8 +660,11 @@ apiVersion: testworkflows.testkube.io/v1
 kind: TestWorkflowTemplate
 metadata:
   name: expected-fail-required-config-template
+  labels:
+    area: engine
   annotations:
     testkube.io/description: "Workflow template with a required config parameter"
+    testkube.io/cost: light
 spec:
   config:
     message:
@@ -637,8 +680,10 @@ metadata:
   name: expected-fail-template-missing-config-options
   labels:
     core-tests: expected-fail
+    area: engine
   annotations:
     testkube.io/description: "Expected failure: missing required template config"
+    testkube.io/cost: light
 description: "Required template config missing"
 spec:
   use:
@@ -654,8 +699,10 @@ metadata:
   name: expected-fail-template-not-defined-config-options
   labels:
     core-tests: expected-fail
+    area: engine
   annotations:
     testkube.io/description: "Expected failure: undefined template config parameters"
+    testkube.io/cost: light
 description: "Not defined template config params passed"
 spec:
   use:
@@ -700,8 +747,10 @@ metadata:
   name: expected-fail-nested-execute
   labels:
     core-tests: expected-fail
+    area: engine
   annotations:
     testkube.io/description: "Expected failure: child workflow failure propagated through execute"
+    testkube.io/cost: light
 description: "execute step with a child execution that fails"
 spec:
   use:
@@ -718,8 +767,10 @@ metadata:
   name: expected-fail-conditional-step-failed
   labels:
     core-tests: expected-fail
+    area: engine
   annotations:
     testkube.io/description: "Expected failure: true condition runs a failing step and the workflow fails"
+    testkube.io/cost: light
 description: "conditional step failed"
 spec:
   use:
@@ -772,6 +823,7 @@ metadata:
   name: expected-fail-parallel-step-timed-out
   labels:
     core-tests: expected-fail
+    area: execution-control
   annotations:
     testkube.io/description: "Expected failure: parallel worker timeout"
 description: "one of parallel steps timed out"
@@ -839,8 +891,10 @@ metadata:
   name: expected-fail-parallel-step-fail-fast
   labels:
     core-tests: expected-fail
+    area: execution-control
   annotations:
     testkube.io/description: "Expected failure: failFast aborts remaining parallel workers after the first worker fails"
+    testkube.io/cost: light
 description: "failFast aborts remaining parallel workers on first failure"
 spec:
   container:
@@ -872,8 +926,10 @@ metadata:
   name: expected-fail-unschedulable
   labels:
     core-tests: expected-fail
+    area: engine
   annotations:
     testkube.io/description: "Expected failure: unschedulable pod with an unmatched nodeSelector"
+    testkube.io/cost: light
 description: "no node has the label that the pod selects"
 spec:
   container:
@@ -896,8 +952,10 @@ metadata:
   name: expected-fail-env-secret-required
   labels:
     core-tests: expected-fail
+    area: engine
   annotations:
     testkube.io/description: "Expected failure: required ENV value referencing a missing Secret"
+    testkube.io/cost: light
 description: "a required env value comes from a secret that does not exist"
 spec:
   container:
@@ -925,8 +983,10 @@ metadata:
   name: expected-fail-missing-volume-secret
   labels:
     core-tests: expected-fail
+    area: engine
   annotations:
     testkube.io/description: "Expected failure: volume referencing a missing Secret"
+    testkube.io/cost: light
 description: "a volume comes from a secret that does not exist"
 spec:
   pod:
@@ -954,8 +1014,10 @@ metadata:
   name: expected-fail-init-timeout
   labels:
     core-tests: expected-fail
+    area: execution-control
   annotations:
     testkube.io/description: "Expected failure: initialization timeout for an unschedulable pod"
+    testkube.io/cost: light
 description: "the initialization timeout ends a pod that no node can run"
 spec:
   timeouts:

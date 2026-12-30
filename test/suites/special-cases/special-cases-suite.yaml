@@ -7,8 +7,10 @@ metadata:
     type: suite
     dev-quality-gate: "true"
     release-quality-gate: "true"
+    area: engine
   annotations:
     testkube.io/description: "Workflow engine special-cases suite. Dev/release quality gate."
+    testkube.io/cost: heavy
 spec:
   container:
     resources:

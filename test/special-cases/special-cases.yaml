@@ -4,8 +4,10 @@ metadata:
   name: special-cases-template-default-resources
   labels:
     core-tests: special-cases-template
+    area: engine
   annotations:
     testkube.io/description: "Default container resources template for special-case workflows"
+    testkube.io/cost: light
 spec:
   container:
     resources:
@@ -19,6 +21,7 @@ metadata:
   name: special-cases-global-env
   labels:
     core-tests: special-cases
+    area: engine
   annotations:
     testkube.io/description: "Global ENV propagation test across steps, services and parallel workers"
 description: "Global ENV - set for both pods and slave pods"
@@ -66,8 +69,11 @@ apiVersion: testworkflows.testkube.io/v1
 kind: TestWorkflowTemplate
 metadata:
   name: special-cases-template-with-env
+  labels:
+    area: engine
   annotations:
     testkube.io/description: "Global ENV template for ENV override tests"
+    testkube.io/cost: light
 spec:
   container:
     env:
@@ -80,6 +86,7 @@ metadata:
   name: special-cases-step-env-override
   labels:
     core-tests: special-cases
+    area: engine
   annotations:
     testkube.io/description: "ENV override test across containers, steps, services, parallel workers and templates"
 description: "ENV override - container ENV vs expression ENV in steps, services and parallel"
@@ -160,8 +167,10 @@ metadata:
   name: special-cases-env-expression-env-not-set
   labels:
     core-tests: special-cases
+    area: engine
   annotations:
     testkube.io/description: "Unset ENV expression test with an empty default value"
+    testkube.io/cost: light
 description: "ENV expression - ENV variable not set - should default to empty"
 spec:
   use:
@@ -182,8 +191,10 @@ metadata:
   name: special-cases-workingdir-override
   labels:
     core-tests: special-cases
+    area: engine
   annotations:
     testkube.io/description: "Step-level workingDir override test"
+    testkube.io/cost: light
 description: "workingDir - override at step level"
 spec:
   use:
@@ -212,6 +223,7 @@ metadata:
   name: special-cases-securitycontext-runasuser-runasgroup
   labels:
     core-tests: special-cases
+    area: engine
   annotations:
     testkube.io/description: "securityContext runAsUser/runAsGroup test across steps, services and parallel workers"
 description: "securityContext - runAsUser and runAsGroup"
@@ -278,8 +290,10 @@ metadata:
   name: special-cases-multiple-git-repositories-custommountpath
   labels:
     core-tests: special-cases
+    area: engine
   annotations:
     testkube.io/description: "Multiple Git repository checkout test with a custom mountPath"
+    testkube.io/cost: light
 description: "Git - multiple repositories (one on step level), custom mountPath"
 spec:
   use:
@@ -325,8 +339,10 @@ metadata:
   name: special-cases-optional-step-failed
   labels:
     core-tests: special-cases
+    area: engine
   annotations:
     testkube.io/description: "Optional step test: step fails, the next step runs and the workflow passes"
+    testkube.io/cost: light
 description: "optional step failed"
 spec:
   use:
@@ -348,8 +364,10 @@ metadata:
   name: special-cases-optional-step-timed-out
   labels:
     core-tests: special-cases
+    area: execution-control
   annotations:
     testkube.io/description: "Optional step timeout test: step times out, the next step runs and the workflow passes"
+    testkube.io/cost: light
 description: "optional step failed"
 spec:
   use:
@@ -372,8 +390,10 @@ metadata:
   name: special-cases-optional-step-passed
   labels:
     core-tests: special-cases
+    area: engine
   annotations:
     testkube.io/description: "Optional step test: step and workflow pass"
+    testkube.io/cost: light
 description: "optional step passed"
 spec:
   use:
@@ -393,8 +413,10 @@ metadata:
   name: special-cases-conditional-step-skipped
   labels:
     core-tests: special-cases
+    area: engine
   annotations:
     testkube.io/description: "Conditional step test: false condition skips the step and the workflow passes"
+    testkube.io/cost: light
 description: "conditional step skipped"
 spec:
   use:
@@ -416,8 +438,10 @@ metadata:
   name: special-cases-conditional-step-passed
   labels:
     core-tests: special-cases
+    area: engine
   annotations:
     testkube.io/description: "Conditional step test: condition: always runs the step; step and workflow pass"
+    testkube.io/cost: light
 description: "conditional step passed"
 spec:
   use:
@@ -462,8 +486,10 @@ metadata:
   name: special-cases-conditional-step-failed-but-optional
   labels:
     core-tests: special-cases
+    area: engine
   annotations:
     testkube.io/description: "Optional conditional step test: true condition runs a failing step, the next step runs and the workflow passes"
+    testkube.io/cost: light
 description: "conditional step failed but optional"
 spec:
   use:
@@ -486,8 +512,10 @@ metadata:
   name: special-cases-step-retry
   labels:
     core-tests: special-cases
+    area: engine
   annotations:
     testkube.io/description: "Step retry test using until: self.passed to retry failed attempts until success"
+    testkube.io/cost: light
 description: "step retry (until step passed)"
 spec:
   use:
@@ -512,8 +540,10 @@ metadata:
   name: special-cases-negative-step
   labels:
     core-tests: special-cases
+    area: engine
   annotations:
     testkube.io/description: "Negative step test: command fails and negative: true inverts the step result to passed"
+    testkube.io/cost: light
 description: "negative step failed - inverting step result to passed"
 spec:
   use:
@@ -534,8 +564,10 @@ metadata:
   name: special-cases-custom-shared-volume-steps
   labels:
     core-tests: special-cases
+    area: engine
   annotations:
     testkube.io/description: "Custom shared volume test across steps using different images"
+    testkube.io/cost: light
 description: "sharing custom volume between steps"
 spec:
   use:
@@ -582,8 +614,10 @@ metadata:
   name: special-cases-step-timeout-ok
   labels:
     core-tests: special-cases
+    area: execution-control
   annotations:
     testkube.io/description: "Step completion test within the configured timeout"
+    testkube.io/cost: light
 spec:
   use:
     - name: special-cases-template-default-resources
@@ -600,8 +634,10 @@ metadata:
   name: special-cases-missing-env-secret
   labels:
     core-tests: special-cases
+    area: engine
   annotations:
     testkube.io/description: "Optional ENV Secret test with an empty value for a missing Secret"
+    testkube.io/cost: light
 description: "Missing Secret - ENV should default to empty string"
 spec:
   use:
@@ -632,8 +668,10 @@ metadata:
   name: special-cases-missing-configmap-key
   labels:
     core-tests: special-cases
+    area: engine
   annotations:
     testkube.io/description: "Optional ConfigMap key test with an empty value for a missing key"
+    testkube.io/cost: light
 description: "Missing ConfigMap - ENV should default to empty string"
 spec:
   use:
@@ -663,8 +701,10 @@ metadata:
   name: special-cases-no-initial-output
   labels:
     core-tests: special-cases
+    area: execution-control
   annotations:
     testkube.io/description: "Workflow execution test with no output for the first 60s"
+    testkube.io/cost: light
 description: "No output for 60s"
 spec:
   use:
@@ -685,8 +725,10 @@ metadata:
     core-tests: special-cases
     artifacts: "true"
     manual: "true"
+    area: artifacts
   annotations:
     testkube.io/description: "Manual artifact glob test using **. Generates TXT and LOG artifacts."
+    testkube.io/cost: light
 description: "Artifacts path with double asterisks (/data/example/directory/aaa/bbb should contain file1.txt and file2.log)"
 spec:
   use:
@@ -717,8 +759,10 @@ metadata:
   name: special-cases-execution-tags
   labels:
     core-tests: special-cases
+    area: engine
   annotations:
     testkube.io/description: "Execution tags test using static values and execution.id"
+    testkube.io/cost: light
 spec:
   use:
     - name: special-cases-template-default-resources
@@ -740,8 +784,10 @@ metadata:
   labels:
     unique-label: unique-label-value
     core-tests: special-cases
+    area: engine
   annotations:
     testkube.io/description: "Child workflow for execute.selector.matchLabels tests"
+    testkube.io/cost: light
 description: "Special-cases workflow for execute.selector.matchLabels test"
 spec:
   use:
@@ -758,8 +804,10 @@ metadata:
   name: special-cases-execute-workflows-selector-matchlabels
   labels:
     core-tests: special-cases
+    area: engine
   annotations:
     testkube.io/description: "Child workflow selection test using execute.selector.matchLabels"
+    testkube.io/cost: light
 spec:
   use:
     - name: special-cases-template-default-resources
@@ -780,8 +828,11 @@ metadata:
   labels:
     core-tests: special-cases
     manual: "true"
+    area: insights
   annotations:
     testkube.io/description: "Manual silent workflow test with metrics, Insights, health and webhooks excluded"
+    testkube.io/areas: triggers
+    testkube.io/cost: light
 description: "Silent workflow - should be excluded from metrics/insights/health, shouldn't trigger webhooks"
 spec:
   use:
@@ -800,6 +851,7 @@ metadata:
   name: special-cases-config-override-target # don't target it specifically - just a dependency for special-cases-config-override
   labels:
     core-tests: special-cases
+    area: engine
   annotations:
     testkube.io/description: "Child workflow for config override tests; requires config overrides"
 description: "Shouldn't be triggered directly (will fail then) - requires specific config overrides to pass"
@@ -839,8 +891,10 @@ metadata:
   name: special-cases-config-override
   labels:
     core-tests: special-cases
+    area: engine
   annotations:
     testkube.io/description: "Child workflow config override test"
+    testkube.io/cost: light
 spec:
   use:
     - name: special-cases-template-default-resources
