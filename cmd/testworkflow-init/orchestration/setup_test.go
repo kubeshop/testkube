@@ -30,35 +30,13 @@ func TestSetup(t *testing.T) {
 	rawSpec, err := os.ReadFile("testdata/spec.json")
 	require.NoError(t, err)
 
-	// Set the environment variables and defer their cleanup
-	assert.NoError(t, os.Setenv("_03_TKI_C", string(rawConfig)))
-	t.Cleanup(func() {
-		assert.NoError(t, os.Unsetenv("_03_TKI_C"))
-	})
-	assert.NoError(t, os.Setenv("_03_TKI_G", string(rawSignature)))
-	t.Cleanup(func() {
-		assert.NoError(t, os.Unsetenv("_03_TKI_G"))
-	})
-	assert.NoError(t, os.Setenv("_01_TKI_I", string(rawSpec)))
-	t.Cleanup(func() {
-		assert.NoError(t, os.Unsetenv("_01_TKI_I"))
-	})
-	assert.NoError(t, os.Setenv("_04_TKI_R_R_C", "128m"))
-	t.Cleanup(func() {
-		assert.NoError(t, os.Unsetenv("_04_TKI_R_R_C"))
-	})
-	assert.NoError(t, os.Setenv("_04_TKI_R_R_M", "1024"))
-	t.Cleanup(func() {
-		assert.NoError(t, os.Unsetenv("_04_TKI_R_R_M"))
-	})
-	assert.NoError(t, os.Setenv("_04_TKI_R_L_C", "256m"))
-	t.Cleanup(func() {
-		assert.NoError(t, os.Unsetenv("_04_TKI_R_L_C"))
-	})
-	assert.NoError(t, os.Setenv("_04_TKI_R_L_M", "2048"))
-	t.Cleanup(func() {
-		assert.NoError(t, os.Unsetenv("_04_TKI_R_L_M"))
-	})
+	t.Setenv("_03_TKI_C", string(rawConfig))
+	t.Setenv("_03_TKI_G", string(rawSignature))
+	t.Setenv("_01_TKI_I", string(rawSpec))
+	t.Setenv("_04_TKI_R_R_C", "128m")
+	t.Setenv("_04_TKI_R_R_M", "1024")
+	t.Setenv("_04_TKI_R_L_C", "256m")
+	t.Setenv("_04_TKI_R_L_M", "2048")
 
 	// Create a new setup instance
 	setup := newSetup()
@@ -114,8 +92,8 @@ func TestGetSensitiveValues_EnvironmentSecrets(t *testing.T) {
 	keepProcessEnv(t)
 
 	os.Clearenv()
-	require.NoError(t, os.Setenv("_01S_TOKEN", "ab"))
-	require.NoError(t, os.Setenv("_01S_PASSWORD", "long-enough"))
+	t.Setenv("_01S_TOKEN", "ab")
+	t.Setenv("_01S_PASSWORD", "long-enough")
 
 	setup := newSetup()
 	setup.initialize()
@@ -151,8 +129,8 @@ func TestUseEnv_WithheldOutput(t *testing.T) {
 	marker := executiondata.WithheldMarker("producer", "token")
 
 	t.Run("a computed variable resolving to a marker stops the step", func(t *testing.T) {
-		require.NoError(t, os.Setenv("_01C_TOKEN", marker))
-		require.NoError(t, os.Setenv("_01C_GREETING", "hello"))
+		t.Setenv("_01C_TOKEN", marker)
+		t.Setenv("_01C_GREETING", "hello")
 
 		setup := newSetup()
 		setup.initialize()
@@ -169,7 +147,7 @@ func TestUseEnv_WithheldOutput(t *testing.T) {
 		// A step that spawns workers resolves their specification itself, so the marker
 		// reaches the worker as a literal rather than as something to compute.
 		os.Clearenv()
-		require.NoError(t, os.Setenv("_02_TOKEN", marker))
+		t.Setenv("_02_TOKEN", marker)
 
 		setup := newSetup()
 		setup.initialize()
@@ -204,7 +182,7 @@ func TestUseEnv_IdentityToken(t *testing.T) {
 	output.Std = output.NewStream(&logs)
 
 	os.Clearenv()
-	require.NoError(t, os.Setenv("_01C_AWS_WEB_IDENTITY_TOKEN", `{{ identity_token("sts.amazonaws.com") }}`))
+	t.Setenv("_01C_AWS_WEB_IDENTITY_TOKEN", `{{ identity_token("sts.amazonaws.com") }}`)
 
 	setup := newSetup()
 	setup.initialize()
@@ -288,13 +266,8 @@ func TestSetupInitialize_TableDriven(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			for envName, envValue := range tc.envVars {
-				assert.NoError(t, os.Setenv(envName, envValue))
+				t.Setenv(envName, envValue)
 			}
-			t.Cleanup(func() {
-				for envName := range tc.envVars {
-					assert.NoError(t, os.Unsetenv(envName))
-				}
-			})
 
 			setup := newSetup()
 			setup.initialize()

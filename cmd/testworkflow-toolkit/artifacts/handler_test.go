@@ -3,7 +3,6 @@ package artifacts
 import (
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"path/filepath"
 	"testing"
 
@@ -19,10 +18,9 @@ import (
 
 func TestHandler_CloudUploader(t *testing.T) {
 	// Populate empty internal configuration, as it is required for the Toolkit
-	_ = os.Setenv("TK_CFG", "{}")
+	t.Setenv("TK_CFG", "{}")
 
 	mockCtrl := gomock.NewController(t)
-	defer mockCtrl.Finish()
 
 	// Create a handler that defines how to respond to requests
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

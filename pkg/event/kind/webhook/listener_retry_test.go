@@ -32,7 +32,6 @@ func TestWebhookListener_Notify_RetriesOn5xxThenSucceeds(t *testing.T) {
 	defer svr.Close()
 
 	mockCtrl := gomock.NewController(t)
-	defer mockCtrl.Finish()
 	repo := cloudwebhook.NewMockWebhookRepository(mockCtrl)
 	repo.EXPECT().CollectExecutionResult(gomock.Any(), gomock.Any(), "l1", "", http.StatusOK).AnyTimes()
 
@@ -62,7 +61,6 @@ func TestWebhookListener_Notify_GivesUpAfter5xxRetryBudget(t *testing.T) {
 	defer svr.Close()
 
 	mockCtrl := gomock.NewController(t)
-	defer mockCtrl.Finish()
 	repo := cloudwebhook.NewMockWebhookRepository(mockCtrl)
 	repo.EXPECT().CollectExecutionResult(gomock.Any(), gomock.Any(), "l1", gomock.Any(), http.StatusServiceUnavailable).AnyTimes()
 
@@ -93,7 +91,6 @@ func TestWebhookListener_Notify_DoesNotRetryOn4xx(t *testing.T) {
 	defer svr.Close()
 
 	mockCtrl := gomock.NewController(t)
-	defer mockCtrl.Finish()
 	repo := cloudwebhook.NewMockWebhookRepository(mockCtrl)
 	repo.EXPECT().CollectExecutionResult(gomock.Any(), gomock.Any(), "l1", gomock.Any(), http.StatusNotFound).AnyTimes()
 
@@ -126,7 +123,6 @@ func TestWebhookListener_Notify_RetriesOn429ThenSucceeds(t *testing.T) {
 	defer svr.Close()
 
 	mockCtrl := gomock.NewController(t)
-	defer mockCtrl.Finish()
 	repo := cloudwebhook.NewMockWebhookRepository(mockCtrl)
 	repo.EXPECT().CollectExecutionResult(gomock.Any(), gomock.Any(), "l1", "", http.StatusOK).AnyTimes()
 

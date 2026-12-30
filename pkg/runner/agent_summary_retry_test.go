@@ -27,7 +27,6 @@ func newSummaryRetryAgentLoop(worker executionworkertypes.Worker) *agentLoop {
 // Summary times out a few times, then succeeds; the helper retries and returns that result.
 func TestSummaryWithJobRetry_RetriesOnJobTimeoutThenSucceeds(t *testing.T) {
 	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
 
 	want := &executionworkertypes.SummaryResult{}
 	const timeouts = 3
@@ -54,7 +53,6 @@ func TestSummaryWithJobRetry_RetriesOnJobTimeoutThenSucceeds(t *testing.T) {
 // Errors other than ErrJobTimeout are not retried; they come back on the first call.
 func TestSummaryWithJobRetry_NonTimeoutErrorReturnsImmediately(t *testing.T) {
 	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
 
 	wantErr := stderrors.New("permanent failure")
 	worker := executionworkertypes.NewMockWorker(ctrl)
@@ -75,7 +73,6 @@ func TestSummaryWithJobRetry_NonTimeoutErrorReturnsImmediately(t *testing.T) {
 // returns the last ErrJobTimeout. Times() pins the bound so the loop cannot run forever.
 func TestSummaryWithJobRetry_GivesUpAfterRetryBudget(t *testing.T) {
 	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
 
 	worker := executionworkertypes.NewMockWorker(ctrl)
 	worker.EXPECT().
@@ -95,7 +92,6 @@ func TestSummaryWithJobRetry_GivesUpAfterRetryBudget(t *testing.T) {
 // using the full delay budget.
 func TestSummaryWithJobRetry_ContextCancelledReturnsPromptly(t *testing.T) {
 	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
 
 	ctx, cancel := context.WithCancel(context.Background())
 	worker := executionworkertypes.NewMockWorker(ctrl)
@@ -123,7 +119,6 @@ func TestSummaryWithJobRetry_ContextCancelledReturnsPromptly(t *testing.T) {
 // surfaces as that error (what the mock-based tests assume).
 func TestSummaryWithJobRetry_RealControllerErrJobTimeoutThenRecovers(t *testing.T) {
 	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
 
 	clientSet := fake.NewSimpleClientset()
 	const namespace, executionID = "tk-int", "exec-int"

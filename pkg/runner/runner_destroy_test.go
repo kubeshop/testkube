@@ -17,7 +17,6 @@ import (
 // The retry helper hides the transient failures from the caller.
 func TestDestroyResources_RetriesTransientFailuresThenSucceeds(t *testing.T) {
 	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
 
 	const transientFailures = 2
 	var calls int32
@@ -43,7 +42,6 @@ func TestDestroyResources_RetriesTransientFailuresThenSucceeds(t *testing.T) {
 // gives up and surfaces the last error so the caller can log it.
 func TestDestroyResources_GivesUpAfterRetryBudget(t *testing.T) {
 	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
 
 	wantErr := stderrors.New("kube-apiserver unavailable")
 	worker := executionworkertypes.NewMockWorker(ctrl)

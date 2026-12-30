@@ -102,7 +102,6 @@ func TestHasJMeterStatisticsShape(t *testing.T) {
 
 func TestJMeterStatisticsPostProcessorAddUploadsReport(t *testing.T) {
 	mockCtrl := gomock.NewController(t)
-	defer mockCtrl.Finish()
 
 	report := []byte(`{"Total":{"transaction":"Total","sampleCount":10,"errorCount":0,"throughput":2.1}}`)
 	mockFS := filesystem.NewMockFileSystem(mockCtrl)
@@ -126,7 +125,6 @@ func TestJMeterStatisticsPostProcessorAddUploadsReport(t *testing.T) {
 
 func TestJMeterStatisticsPostProcessorAddSkipsOtherJSONWithoutFullRead(t *testing.T) {
 	mockCtrl := gomock.NewController(t)
-	defer mockCtrl.Finish()
 
 	mockFS := filesystem.NewMockFileSystem(mockCtrl)
 	mockFS.EXPECT().
@@ -142,7 +140,6 @@ func TestJMeterStatisticsPostProcessorAddSkipsOtherJSONWithoutFullRead(t *testin
 
 func TestJMeterStatisticsPostProcessorAddSkipsNonReportStatisticsWithoutFullRead(t *testing.T) {
 	mockCtrl := gomock.NewController(t)
-	defer mockCtrl.Finish()
 
 	mockFS := filesystem.NewMockFileSystem(mockCtrl)
 	mockFS.EXPECT().
