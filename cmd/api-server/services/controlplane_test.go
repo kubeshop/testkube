@@ -12,73 +12,32 @@ import (
 	domainstorage "github.com/kubeshop/testkube/pkg/storage"
 )
 
-// buildBuckets replicates the bucket list construction from CreateControlPlane so we
-// can test it in isolation without the full k8s / database dependencies.
-func buildBuckets(cfg *config.Config) []bucketSpec {
-	var buckets []bucketSpec
-	if cfg.ArtifactsStorage != "none" {
-		buckets = append(buckets, bucketSpec{name: cfg.StorageBucket, label: "storage"})
+func TestBuildBuckets(t *testing.T) {
+	artifacts := bucketSpec{name: "testkube-artifacts", label: "storage"}
+	logs := bucketSpec{name: "testkube-logs", label: "logs"}
+
+	tests := []struct {
+		name             string
+		artifactsStorage string
+		logsStorage      string
+		want             []bucketSpec
+	}{
+		{name: "both storages enabled", want: []bucketSpec{artifacts, logs}},
+		{name: "artifacts storage disabled", artifactsStorage: "none", want: []bucketSpec{logs}},
+		{name: "logs storage disabled", logsStorage: "none", want: []bucketSpec{artifacts}},
+		{name: "both storages disabled", artifactsStorage: "none", logsStorage: "none"},
 	}
-	if cfg.LogsStorage != "none" {
-		buckets = append(buckets, bucketSpec{name: cfg.LogsBucket, label: "logs"})
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := &config.Config{}
+			cfg.ArtifactsStorage = tt.artifactsStorage
+			cfg.LogsStorage = tt.logsStorage
+			cfg.StorageBucket = artifacts.name
+			cfg.LogsBucket = logs.name
+
+			assert.Equal(t, tt.want, buildBuckets(cfg))
+		})
 	}
-	return buckets
-}
-
-// TestBuildBuckets_BothNone confirms that when both ARTIFACTS_STORAGE=none and
-// LOGS_STORAGE=none are set, no bucket specs are produced.
-func TestBuildBuckets_BothNone(t *testing.T) {
-	cfg := &config.Config{}
-	cfg.ArtifactsStorage = "none"
-	cfg.LogsStorage = "none"
-	cfg.StorageBucket = "testkube-artifacts"
-	cfg.LogsBucket = "testkube-logs"
-
-	buckets := buildBuckets(cfg)
-	assert.Empty(t, buckets, "expected no bucket specs when both storages are disabled")
-}
-
-// TestBuildBuckets_ArtifactsNone confirms that only the logs bucket is included
-// when ARTIFACTS_STORAGE=none.
-func TestBuildBuckets_ArtifactsNone(t *testing.T) {
-	cfg := &config.Config{}
-	cfg.ArtifactsStorage = "none"
-	cfg.StorageBucket = "testkube-artifacts"
-	cfg.LogsBucket = "testkube-logs"
-
-	buckets := buildBuckets(cfg)
-	assert.Len(t, buckets, 1)
-	assert.Equal(t, "testkube-logs", buckets[0].name)
-	assert.Equal(t, "logs", buckets[0].label)
-}
-
-// TestBuildBuckets_LogsNone confirms that only the storage bucket is included
-// when LOGS_STORAGE=none.
-func TestBuildBuckets_LogsNone(t *testing.T) {
-	cfg := &config.Config{}
-	cfg.LogsStorage = "none"
-	cfg.StorageBucket = "testkube-artifacts"
-	cfg.LogsBucket = "testkube-logs"
-
-	buckets := buildBuckets(cfg)
-	assert.Len(t, buckets, 1)
-	assert.Equal(t, "testkube-artifacts", buckets[0].name)
-	assert.Equal(t, "storage", buckets[0].label)
-}
-
-// TestBuildBuckets_BothEnabled confirms that both buckets are included when
-// neither storage option is disabled.
-func TestBuildBuckets_BothEnabled(t *testing.T) {
-	cfg := &config.Config{}
-	cfg.StorageBucket = "testkube-artifacts"
-	cfg.LogsBucket = "testkube-logs"
-
-	buckets := buildBuckets(cfg)
-	assert.Len(t, buckets, 2)
-	assert.Equal(t, "testkube-artifacts", buckets[0].name)
-	assert.Equal(t, "storage", buckets[0].label)
-	assert.Equal(t, "testkube-logs", buckets[1].name)
-	assert.Equal(t, "logs", buckets[1].label)
 }
 
 // TestEnsureBucketsWithRetry_NoBuckets confirms that when both ARTIFACTS_STORAGE=none and
