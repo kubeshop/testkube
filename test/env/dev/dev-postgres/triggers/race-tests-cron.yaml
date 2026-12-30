@@ -1,0 +1,24 @@
+apiVersion: testworkflows.testkube.io/v1
+kind: TestWorkflow
+metadata:
+  name: race-tests-cron-trigger
+  labels:
+    core-tests: workflows-suite-trigger
+    type: workflow-trigger
+  annotations:
+    testkube.io/description: "Starts oss-unit-tests-race and cloud-test-app-race at 02:15 each day, one after the other, to find data races and tests that depend on their order."
+spec:
+  container:
+    resources:
+      requests:
+        cpu: 32m
+        memory: 32Mi
+  steps:
+  - execute:
+      parallelism: 1
+      workflows:
+      - name: oss-unit-tests-race
+      - name: cloud-test-app-race
+  events:
+  - cronjob:
+      cron: "15 2 * * *" # once a day at 02:15
