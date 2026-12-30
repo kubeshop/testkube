@@ -169,22 +169,20 @@ WHERE (e.organization_id = $1 AND e.environment_id = $2)
         )
     )
     AND (
-        (COALESCE($22::text[], ARRAY[]::text[]) = ARRAY[]::text[] OR
-            (SELECT COUNT(*) FROM unnest($22::text[]) AS key_condition
-                WHERE
-                CASE
-                    WHEN key_condition LIKE '%:not_exists' THEN
-                        NOT (w.labels ? replace(key_condition, ':not_exists', ''))
-                    ELSE
-                        w.labels ? key_condition
-                END
-            ) > 0
+        -- the label selector matches when any one of its entries matches, as the Mongo repository does
+        (COALESCE($22::text[], ARRAY[]::text[]) = ARRAY[]::text[] AND
+            COALESCE($23::text[], ARRAY[]::text[]) = ARRAY[]::text[])
+        OR EXISTS (SELECT 1 FROM unnest($22::text[]) AS key_condition
+            WHERE
+            CASE
+                WHEN key_condition LIKE '%:not_exists' THEN
+                    NOT (w.labels ? replace(key_condition, ':not_exists', ''))
+                ELSE
+                    w.labels ? key_condition
+            END
         )
-        AND
-        (COALESCE($23::text[], ARRAY[]::text[]) = ARRAY[]::text[] OR
-            (SELECT COUNT(*) FROM unnest($23::text[]) AS cond
-                WHERE w.labels->>split_part(cond, '=', 1) = split_part(cond, '=', 2)
-            ) > 0
+        OR EXISTS (SELECT 1 FROM unnest($23::text[]) AS cond
+            WHERE w.labels->>split_part(cond, '=', 1) = split_part(cond, '=', 2)
         )
     )
     AND (
@@ -581,22 +579,20 @@ WHERE e.status IN ('passed', 'failed', 'aborted') AND (e.organization_id = $1 AN
         )
     )
     AND (
-        (COALESCE($22::text[], ARRAY[]::text[]) = ARRAY[]::text[] OR
-            (SELECT COUNT(*) FROM unnest($22::text[]) AS key_condition
-                WHERE
-                CASE
-                    WHEN key_condition LIKE '%:not_exists' THEN
-                        NOT (w.labels ? replace(key_condition, ':not_exists', ''))
-                    ELSE
-                        w.labels ? key_condition
-                END
-            ) > 0
+        -- the label selector matches when any one of its entries matches, as the Mongo repository does
+        (COALESCE($22::text[], ARRAY[]::text[]) = ARRAY[]::text[] AND
+            COALESCE($23::text[], ARRAY[]::text[]) = ARRAY[]::text[])
+        OR EXISTS (SELECT 1 FROM unnest($22::text[]) AS key_condition
+            WHERE
+            CASE
+                WHEN key_condition LIKE '%:not_exists' THEN
+                    NOT (w.labels ? replace(key_condition, ':not_exists', ''))
+                ELSE
+                    w.labels ? key_condition
+            END
         )
-        AND
-        (COALESCE($23::text[], ARRAY[]::text[]) = ARRAY[]::text[] OR
-            (SELECT COUNT(*) FROM unnest($23::text[]) AS cond
-                WHERE w.labels->>split_part(cond, '=', 1) = split_part(cond, '=', 2)
-            ) > 0
+        OR EXISTS (SELECT 1 FROM unnest($23::text[]) AS cond
+            WHERE w.labels->>split_part(cond, '=', 1) = split_part(cond, '=', 2)
         )
     )
     AND (
@@ -2590,22 +2586,20 @@ WHERE (e.organization_id = $1 AND e.environment_id = $2)
         )
     )
     AND (
-        (COALESCE($22::text[], ARRAY[]::text[]) = ARRAY[]::text[] OR
-            (SELECT COUNT(*) FROM unnest($22::text[]) AS key_condition
-                WHERE
-                CASE
-                    WHEN key_condition LIKE '%:not_exists' THEN
-                        NOT (w.labels ? replace(key_condition, ':not_exists', ''))
-                    ELSE
-                        w.labels ? key_condition
-                END
-            ) > 0
+        -- the label selector matches when any one of its entries matches, as the Mongo repository does
+        (COALESCE($22::text[], ARRAY[]::text[]) = ARRAY[]::text[] AND
+            COALESCE($23::text[], ARRAY[]::text[]) = ARRAY[]::text[])
+        OR EXISTS (SELECT 1 FROM unnest($22::text[]) AS key_condition
+            WHERE
+            CASE
+                WHEN key_condition LIKE '%:not_exists' THEN
+                    NOT (w.labels ? replace(key_condition, ':not_exists', ''))
+                ELSE
+                    w.labels ? key_condition
+            END
         )
-        AND
-        (COALESCE($23::text[], ARRAY[]::text[]) = ARRAY[]::text[] OR
-            (SELECT COUNT(*) FROM unnest($23::text[]) AS cond
-                WHERE w.labels->>split_part(cond, '=', 1) = split_part(cond, '=', 2)
-            ) > 0
+        OR EXISTS (SELECT 1 FROM unnest($23::text[]) AS cond
+            WHERE w.labels->>split_part(cond, '=', 1) = split_part(cond, '=', 2)
         )
     )
     AND (
@@ -2946,22 +2940,20 @@ FROM (
             )
         )
         AND (
-            (COALESCE($22::text[], ARRAY[]::text[]) = ARRAY[]::text[] OR
-                (SELECT COUNT(*) FROM unnest($22::text[]) AS key_condition
-                    WHERE
-                    CASE
-                        WHEN key_condition LIKE '%:not_exists' THEN
-                            NOT (w.labels ? replace(key_condition, ':not_exists', ''))
-                        ELSE
-                            w.labels ? key_condition
-                    END
-                ) > 0
+            -- the label selector matches when any one of its entries matches, as the Mongo repository does
+            (COALESCE($22::text[], ARRAY[]::text[]) = ARRAY[]::text[] AND
+                COALESCE($23::text[], ARRAY[]::text[]) = ARRAY[]::text[])
+            OR EXISTS (SELECT 1 FROM unnest($22::text[]) AS key_condition
+                WHERE
+                CASE
+                    WHEN key_condition LIKE '%:not_exists' THEN
+                        NOT (w.labels ? replace(key_condition, ':not_exists', ''))
+                    ELSE
+                        w.labels ? key_condition
+                END
             )
-            AND
-            (COALESCE($23::text[], ARRAY[]::text[]) = ARRAY[]::text[] OR
-                (SELECT COUNT(*) FROM unnest($23::text[]) AS cond
-                    WHERE w.labels->>split_part(cond, '=', 1) = split_part(cond, '=', 2)
-                ) > 0
+            OR EXISTS (SELECT 1 FROM unnest($23::text[]) AS cond
+                WHERE w.labels->>split_part(cond, '=', 1) = split_part(cond, '=', 2)
             )
         )
         AND (
@@ -3489,22 +3481,20 @@ WHERE (e.organization_id = $1 AND e.environment_id = $2)
         )
     )
     AND (
-        (COALESCE($22::text[], ARRAY[]::text[]) = ARRAY[]::text[] OR
-            (SELECT COUNT(*) FROM unnest($22::text[]) AS key_condition
-                WHERE
-                CASE
-                    WHEN key_condition LIKE '%:not_exists' THEN
-                        NOT (w.labels ? replace(key_condition, ':not_exists', ''))
-                    ELSE
-                        w.labels ? key_condition
-                END
-            ) > 0
+        -- the label selector matches when any one of its entries matches, as the Mongo repository does
+        (COALESCE($22::text[], ARRAY[]::text[]) = ARRAY[]::text[] AND
+            COALESCE($23::text[], ARRAY[]::text[]) = ARRAY[]::text[])
+        OR EXISTS (SELECT 1 FROM unnest($22::text[]) AS key_condition
+            WHERE
+            CASE
+                WHEN key_condition LIKE '%:not_exists' THEN
+                    NOT (w.labels ? replace(key_condition, ':not_exists', ''))
+                ELSE
+                    w.labels ? key_condition
+            END
         )
-        AND
-        (COALESCE($23::text[], ARRAY[]::text[]) = ARRAY[]::text[] OR
-            (SELECT COUNT(*) FROM unnest($23::text[]) AS cond
-                WHERE w.labels->>split_part(cond, '=', 1) = split_part(cond, '=', 2)
-            ) > 0
+        OR EXISTS (SELECT 1 FROM unnest($23::text[]) AS cond
+            WHERE w.labels->>split_part(cond, '=', 1) = split_part(cond, '=', 2)
         )
     )
     AND (
