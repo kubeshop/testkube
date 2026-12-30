@@ -42,7 +42,8 @@ WHERE execution_id = @execution_id
 
 -- name: LockExecutionResult :exec
 -- Holds the status until the transaction ends, so a claim by the scheduler can't
--- slip in between the updates of a stop. The claim locks the result first as well.
+-- slip in between the updates of a stop. Every transaction locks the result before
+-- the execution, so that two of them can't deadlock.
 SELECT status FROM test_workflow_results
 WHERE execution_id = @execution_id
 FOR UPDATE;

@@ -97,6 +97,10 @@ func (a PostgresExecutionController) PauseExecution(ctx context.Context, executi
 	qtx := a.db.WithTx(tx)
 	now := time.Now()
 
+	if err = qtx.LockExecutionResult(ctx, executionId); err != nil {
+		return fmt.Errorf("failed to lock execution result: %w", err)
+	}
+
 	// Update execution status_at
 	err = qtx.PauseExecution(ctx, sqlc.PauseExecutionParams{
 		ExecutionID: executionId,
@@ -129,6 +133,10 @@ func (a PostgresExecutionController) ResumeExecution(ctx context.Context, execut
 
 	qtx := a.db.WithTx(tx)
 	now := time.Now()
+
+	if err = qtx.LockExecutionResult(ctx, executionId); err != nil {
+		return fmt.Errorf("failed to lock execution result: %w", err)
+	}
 
 	// Update execution status_at
 	err = qtx.ResumeExecution(ctx, sqlc.ResumeExecutionParams{
@@ -273,6 +281,10 @@ func (a *PostgresExecutionController) ForceCancelExecution(ctx context.Context, 
 
 	qtx := a.db.WithTx(tx)
 	now := time.Now()
+
+	if err = qtx.LockExecutionResult(ctx, executionId); err != nil {
+		return fmt.Errorf("failed to lock execution result: %w", err)
+	}
 
 	// First, verify the execution exists and is in a cancellable state
 	_, err = qtx.GetExecutionForceCancel(ctx, executionId)

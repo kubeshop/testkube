@@ -1947,6 +1947,14 @@ func (r *PostgresRepository) Init(ctx context.Context, id string, data testworkf
 
 	qtx := r.queries.WithTx(tx)
 
+	// The result comes before the execution, as in the scheduler, so a stop at the same time can't deadlock
+	if err := qtx.UpdateExecutionStatus(ctx, sqlc.UpdateExecutionStatusParams{
+		ExecutionID: id,
+		Status:      toPgText(string(testkube.SCHEDULING_TestWorkflowStatus)),
+	}); err != nil {
+		return fmt.Errorf("failed to update test workflow execution result: %w", err)
+	}
+
 	if err := qtx.InitTestWorkflowExecution(ctx, sqlc.InitTestWorkflowExecutionParams{
 		ID:             id,
 		Namespace:      toPgText(data.Namespace),
@@ -1964,13 +1972,6 @@ func (r *PostgresRepository) Init(ctx context.Context, id string, data testworkf
 	sigOrder := int32(0)
 	if err = r.insertSignatures(ctx, qtx, id, data.Signature, pgtype.UUID{}, &sigOrder); err != nil {
 		return err
-	}
-
-	if err := qtx.UpdateExecutionStatus(ctx, sqlc.UpdateExecutionStatusParams{
-		ExecutionID: id,
-		Status:      toPgText(string(testkube.SCHEDULING_TestWorkflowStatus)),
-	}); err != nil {
-		return fmt.Errorf("failed to update test workflow execution result: %w", err)
 	}
 
 	if err := tx.Commit(ctx); err != nil {

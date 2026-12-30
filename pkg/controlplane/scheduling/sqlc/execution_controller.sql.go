@@ -371,7 +371,8 @@ FOR UPDATE
 `
 
 // Holds the status until the transaction ends, so a claim by the scheduler can't
-// slip in between the updates of a stop. The claim locks the result first as well.
+// slip in between the updates of a stop. Every transaction locks the result before
+// the execution, so that two of them can't deadlock.
 func (q *Queries) LockExecutionResult(ctx context.Context, executionID string) error {
 	_, err := q.db.Exec(ctx, lockExecutionResult, executionID)
 	return err

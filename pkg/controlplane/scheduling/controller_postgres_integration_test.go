@@ -11,6 +11,8 @@ import (
 
 	"github.com/kubeshop/testkube/pkg/api/v1/testkube"
 	"github.com/kubeshop/testkube/pkg/controlplane/scheduling/sqlc"
+	database "github.com/kubeshop/testkube/pkg/database/postgres"
+	"github.com/kubeshop/testkube/pkg/repository/testworkflow"
 	"github.com/kubeshop/testkube/pkg/repository/testworkflow/postgres"
 	"github.com/kubeshop/testkube/pkg/test/fixtures"
 	testpostgres "github.com/kubeshop/testkube/pkg/test/postgres"
@@ -94,12 +96,7 @@ func TestPostgresStopExecution_ClaimedMeanwhile_Integration(t *testing.T) {
 
 			stopped := make(chan error, 1)
 			go func() { stopped <- action.stop(ctx, exec.Id) }()
-			require.Eventually(t, func() bool {
-				var waiting int
-				err := db.Pool.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity
-					WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&waiting)
-				return err == nil && waiting == 1
-			}, 10*time.Second, 10*time.Millisecond)
+			requireOneWaiting(t, ctx, db)
 			require.NoError(t, claim.Commit(ctx))
 			require.NoError(t, <-stopped)
 
@@ -110,4 +107,56 @@ func TestPostgresStopExecution_ClaimedMeanwhile_Integration(t *testing.T) {
 			assert.Equal(t, &action.outcome, got.Result.PredictedStatus)
 		})
 	}
+}
+
+// Every writer has to lock the result before the execution, or two of them deadlock.
+func TestPostgresExecutionLockOrder_Integration(t *testing.T) {
+	test.IntegrationTest(t)
+	db, _ := testpostgres.PreparePostgresTestDatabase(t, "execution_lock_order")
+	db.Queries = sqlc.New(db.Pool)
+	controller := NewPostgresExecutionController(db)
+	repo := postgres.NewPostgresRepository(db.Pool)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	for name, write := range map[string]func(context.Context, string) error{
+		"pause":        controller.PauseExecution,
+		"resume":       controller.ResumeExecution,
+		"abort":        controller.AbortExecution,
+		"cancel":       controller.CancelExecution,
+		"force cancel": controller.ForceCancelExecution,
+		"accept": func(ctx context.Context, id string) error {
+			return repo.Init(ctx, id, testworkflow.InitData{RunnerID: "runner"})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			exec := fixtures.NewExecution("lock-test", fixtures.WithStatus(testkube.STARTING_TestWorkflowStatus))
+			require.NoError(t, repo.Insert(ctx, exec))
+
+			other, err := db.Pool.Begin(ctx)
+			require.NoError(t, err)
+			defer other.Rollback(ctx)
+			require.NoError(t, db.WithTx(other).LockExecutionResult(ctx, exec.Id))
+
+			written := make(chan error, 1)
+			go func() { written <- write(ctx, exec.Id) }()
+			requireOneWaiting(t, ctx, db)
+
+			_, err = other.Exec(ctx, "SELECT id FROM test_workflow_executions WHERE id = $1 FOR UPDATE NOWAIT", exec.Id)
+			require.NoError(t, err, "the waiting writer already holds the execution")
+			require.NoError(t, other.Commit(ctx))
+			require.NoError(t, <-written)
+		})
+	}
+}
+
+// requireOneWaiting waits until one query in the test database waits for a lock.
+func requireOneWaiting(t *testing.T, ctx context.Context, db *database.DB) {
+	t.Helper()
+	require.Eventually(t, func() bool {
+		var waiting int
+		err := db.Pool.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity
+			WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&waiting)
+		return err == nil && waiting == 1
+	}, 10*time.Second, 10*time.Millisecond)
 }
