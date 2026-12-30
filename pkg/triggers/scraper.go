@@ -3,10 +3,12 @@ package triggers
 import (
 	"context"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"go.mongodb.org/mongo-driver/v2/mongo"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 
 	"github.com/kubeshop/testkube/pkg/api/v1/testkube"
 	"github.com/kubeshop/testkube/pkg/testworkflows/executionworker/executionworkertypes"
@@ -51,9 +53,13 @@ func (s *Service) checkForRunningTestWorkflowExecutions(ctx context.Context, sta
 			s.logger.Errorf("trigger service: execution scraper component: error fetching testworkflow execution result: %v", err)
 			continue
 		}
-		if execution.Result != nil && (!execution.Result.IsRunning() && !execution.Result.IsQueued() && !execution.Result.IsPaused()) {
+		if execution.Result != nil && execution.Result.Status != nil && execution.Result.Status.Finished() {
 			s.logger.Debugf("trigger service: execution scraper component: testworkflow execution %s is finished", id)
 			status.removeTestWorkflowExecutionID(id)
+			continue
+		}
+		if status.isAborting(id) {
+			s.abortTestWorkflowExecution(ctx, status, execution)
 		}
 	}
 }
@@ -81,21 +87,30 @@ func (s *Service) abortRunningTestWorkflowExecutions(ctx context.Context, status
 			s.logger.Errorf("trigger service: execution scraper component: error fetching testworkflow execution result: %v", err)
 			continue
 		}
-		if execution.Result != nil && (execution.Result.IsRunning() || execution.Result.IsQueued() || execution.Result.IsPaused()) {
-			// Pro edition only (tcl protected code)
-			// Obtain the controller
-			err = s.executionWorkerClient.Abort(ctx, execution.Id, executionworkertypes.DestroyOptions{
-				Namespace: s.testkubeNamespace,
-				Actor:     testkube.StopActorTrigger,
-			})
-			if err != nil {
-				s.logger.Errorf("trigger service: execution scraper component: error aborting test workflow execution: %v", err)
-				continue
-			}
-			s.metrics.IncAbortTestWorkflow()
+		status.markAborting(id)
+		s.abortTestWorkflowExecution(ctx, status, execution)
+	}
+}
 
-			s.logger.Debugf("trigger service: execution scraper component: testworkflow execution %s is aborted", id)
-			status.removeTestWorkflowExecutionID(id)
+func (s *Service) abortTestWorkflowExecution(ctx context.Context, status *triggerStatus, execution testkube.TestWorkflowExecution) {
+	if execution.Result != nil && (execution.Result.Status == nil || slices.Contains(testkube.TestWorkflowStoppableStatus, *execution.Result.Status)) {
+		// Pro edition only (tcl protected code)
+		// Obtain the controller
+		err := s.executionWorkerClient.Abort(ctx, execution.Id, executionworkertypes.DestroyOptions{
+			Namespace: s.testkubeNamespace,
+			Actor:     testkube.StopActorTrigger,
+		})
+		if apierrors.IsNotFound(err) {
+			s.logger.Warnf("trigger service: execution scraper component: testworkflow execution %s has no job in namespace %s yet, the abort will be repeated", execution.Id, s.testkubeNamespace)
+			return
 		}
+		if err != nil {
+			s.logger.Errorf("trigger service: execution scraper component: error aborting test workflow execution: %v", err)
+			return
+		}
+		s.metrics.IncAbortTestWorkflow()
+
+		s.logger.Debugf("trigger service: execution scraper component: testworkflow execution %s is aborted", execution.Id)
+		status.removeTestWorkflowExecutionID(execution.Id)
 	}
 }
