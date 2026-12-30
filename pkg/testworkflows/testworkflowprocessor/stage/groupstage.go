@@ -150,21 +150,14 @@ func (s *groupStage) Flatten() []Stage {
 
 	first := s.children[0]
 
-	// Hand the step's identity to the stage running its operation, whether or not the
-	// group can be merged away. A step that expands into several stages - an operation
-	// plus artifacts, say - is not merged, and leaving the id behind on the group meant
-	// no stage owned it: the outputs directory was never prepared and never scanned, so
-	// the step could not publish outputs at all.
-	//
-	// Only the first stage gets it. The id decides which stage clears and rescans the
-	// outputs directory, so sharing it with a trailing stage would wipe what the
-	// operation just published.
-	if first.Id() == "" {
-		first.SetId(s.id)
-	}
-
 	// Merge stage into single one below if possible
 	if len(s.children) == 1 && (s.name == "" || first.Name() == "") && (s.timeout == "" || first.Timeout() == "") && (!s.paused || !first.Paused()) {
+		// The only stage becomes the step, so it gets the id of the step. A group that stays keeps
+		// its id for itself: an id names one stage, and the parts of the step name the group as
+		// their step.
+		if first.Id() == "" {
+			first.SetId(s.id)
+		}
 		if first.Name() == "" {
 			first.SetName(s.name)
 		}

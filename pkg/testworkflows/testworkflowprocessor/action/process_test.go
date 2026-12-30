@@ -730,3 +730,54 @@ func TestProcess_PureShellAtTheEnd(t *testing.T) {
 	assert.NoError(t, err)
 	assert.Equal(t, want, got)
 }
+
+func TestProcess_StepParts(t *testing.T) {
+	// A step with two parts and a nested step. The nested step is a step itself.
+	part := func(ref string) stage.ContainerStage {
+		return stage.NewContainerStage(ref, stage.NewContainer().SetCommand("run", "{{ step.results }}/out")).SetStepRef("build")
+	}
+	shell, upload := part("shell"), part("upload")
+	shell.SetId("build_run_shell_command")
+	upload.SetId("build_upload_artifacts")
+	upload.Container().SetWorkingDir("{{ step.results }}")
+	nested := stage.NewContainerStage("nested", stage.NewContainer().SetCommand("run", "{{ step.results }}/out"))
+	nested.SetId("inner")
+	build := stage.NewGroupStage("build", false)
+	build.SetId("build")
+	build.Add(shell, nested, upload)
+	root := stage.NewGroupStage("init", false)
+	root.Add(build)
+
+	got, err := Process(root, nil)
+	assert.NoError(t, err)
+
+	type declared struct{ id, step string }
+	declares := map[string]declared{}
+	commands := map[string][]string{}
+	workingDirs := map[string]string{}
+	for _, a := range got {
+		if a.Declare != nil {
+			declares[a.Declare.Ref] = declared{id: a.Declare.Id, step: a.Declare.Step}
+		}
+		if a.Container != nil {
+			commands[a.Container.Ref] = *a.Container.Config.Command
+			if a.Container.Config.WorkingDir != nil {
+				workingDirs[a.Container.Ref] = *a.Container.Config.WorkingDir
+			}
+		}
+	}
+	assert.Equal(t, map[string]declared{
+		"init":  {},
+		"build": {id: "build"},
+		// The first part keeps the id of the step, for an init process from before the step field.
+		"shell":  {id: "build", step: "build"},
+		"nested": {id: "inner"},
+		"upload": {id: "build_upload_artifacts", step: "build"},
+	}, declares)
+	assert.Equal(t, map[string][]string{
+		"shell":  {"run", "/data/.steps/build/out"},
+		"nested": {"run", "/data/.steps/inner/out"},
+		"upload": {"run", "/data/.steps/build/out"},
+	}, commands)
+	assert.Equal(t, map[string]string{"upload": "/data/.steps/build"}, workingDirs)
+}

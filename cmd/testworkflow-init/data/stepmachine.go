@@ -23,7 +23,7 @@ const (
 )
 
 var (
-	stepResultsBase = "/data/.steps"
+	stepResultsBase = constants.StepResultsPath
 )
 
 func GetStepResultsBase() string {
@@ -54,11 +54,11 @@ var StepMachine = expressions.NewMachine().
 		state := GetState()
 
 		if suffix == stepResultsKey {
-			currentStep := state.GetStep(state.CurrentRef)
-			if currentStep.Id == "" {
+			id := state.GetStep(state.CurrentRef).StepID()
+			if id == "" {
 				return nil, false, nil
 			}
-			return StepResultsDir(currentStep.Id), true, nil
+			return StepResultsDir(id), true, nil
 		}
 
 		parts := strings.SplitN(suffix, ".", 2)
@@ -89,7 +89,7 @@ var StepMachine = expressions.NewMachine().
 			if step == nil || step.Status == nil || !step.IsStarted() {
 				return nil, false, nil
 			}
-			return int64(step.ExitCode), true, nil
+			return int64(state.StepExitCode(step)), true, nil
 
 		case rest == stepAgentResponseFileKey:
 			// A step that is not an agent step, or whose turn gave no answer, has no file, so the
