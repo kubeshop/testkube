@@ -252,6 +252,9 @@ func TestSHTTPLifecycle(t *testing.T) {
 	require.Error(t, serveSHTTP(t.Context(), cfg, nil))
 }
 
+// TestNewMCPServerToolNamesFollowEndpointProbes guards that only the query tools are left out when
+// their HEAD probe fails. The verification tools stay listed on a Control Plane that answers 404, so
+// that calling one says why it is refused.
 func TestNewMCPServerToolNamesFollowEndpointProbes(t *testing.T) {
 	queryTools := []string{"query_workflows", "query_executions"}
 
@@ -267,7 +270,7 @@ func TestNewMCPServerToolNamesFollowEndpointProbes(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			controlPlane := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			controlPlane := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.WriteHeader(tt.probeCode)
 			}))
 			t.Cleanup(controlPlane.Close)
