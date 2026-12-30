@@ -786,3 +786,95 @@ func TestReadParallelism(t *testing.T) {
 		})
 	}
 }
+
+func TestAbortWorkerResult(t *testing.T) {
+	scheduledAt := time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC)
+	startedAt := scheduledAt.Add(time.Second)
+	passedAt := scheduledAt.Add(5 * time.Second)
+	ts := scheduledAt.Add(time.Minute)
+	signature := []testkube.TestWorkflowSignature{{Ref: "a", Name: "a"}, {Ref: "b", Name: "b"}}
+	step := func(status testkube.TestWorkflowStepStatus, finishedAt time.Time) testkube.TestWorkflowStepResult {
+		return testkube.TestWorkflowStepResult{Status: &status, QueuedAt: startedAt, StartedAt: startedAt, FinishedAt: finishedAt}
+	}
+	running := func(steps map[string]testkube.TestWorkflowStepResult) *testkube.TestWorkflowResult {
+		return &testkube.TestWorkflowResult{
+			Status:    common.Ptr(testkube.RUNNING_TestWorkflowStatus),
+			QueuedAt:  scheduledAt,
+			StartedAt: startedAt,
+			Initialization: &testkube.TestWorkflowStepResult{
+				Status:     common.Ptr(testkube.PASSED_TestWorkflowStepStatus),
+				QueuedAt:   scheduledAt,
+				StartedAt:  scheduledAt,
+				FinishedAt: startedAt,
+			},
+			Steps: steps,
+		}
+	}
+	tests := []struct {
+		name       string
+		result     *testkube.TestWorkflowResult
+		wantSteps  map[string]testkube.TestWorkflowStepStatus
+		wantFinish map[string]time.Time
+	}{
+		{
+			name: "a running step ends as aborted with the completion time",
+			result: running(map[string]testkube.TestWorkflowStepResult{
+				"a": step(testkube.RUNNING_TestWorkflowStepStatus, time.Time{}),
+				"b": {Status: common.Ptr(testkube.QUEUED_TestWorkflowStepStatus)},
+			}),
+			wantSteps:  map[string]testkube.TestWorkflowStepStatus{"a": testkube.ABORTED_TestWorkflowStepStatus, "b": testkube.SKIPPED_TestWorkflowStepStatus},
+			wantFinish: map[string]time.Time{"a": ts},
+		},
+		{
+			name: "a paused step ends as aborted",
+			result: running(map[string]testkube.TestWorkflowStepResult{
+				"a": step(testkube.PAUSED_TestWorkflowStepStatus, time.Time{}),
+				"b": {Status: common.Ptr(testkube.QUEUED_TestWorkflowStepStatus)},
+			}),
+			wantSteps:  map[string]testkube.TestWorkflowStepStatus{"a": testkube.ABORTED_TestWorkflowStepStatus, "b": testkube.SKIPPED_TestWorkflowStepStatus},
+			wantFinish: map[string]time.Time{"a": ts},
+		},
+		{
+			name: "a step that finished keeps its status and its end time",
+			result: running(map[string]testkube.TestWorkflowStepResult{
+				"a": step(testkube.PASSED_TestWorkflowStepStatus, passedAt),
+				"b": {Status: common.Ptr(testkube.RUNNING_TestWorkflowStepStatus), QueuedAt: passedAt, StartedAt: passedAt},
+			}),
+			wantSteps:  map[string]testkube.TestWorkflowStepStatus{"a": testkube.PASSED_TestWorkflowStepStatus, "b": testkube.ABORTED_TestWorkflowStepStatus},
+			wantFinish: map[string]time.Time{"a": passedAt, "b": ts},
+		},
+		{
+			name:   "a result that the worker never reported gets only the status and the end time",
+			result: &testkube.TestWorkflowResult{},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			abortWorkerResult(tt.result, signature, scheduledAt, ts)
+
+			require.NotNil(t, tt.result.Status)
+			assert.Equal(t, testkube.ABORTED_TestWorkflowStatus, *tt.result.Status)
+			assert.Equal(t, ts, tt.result.FinishedAt)
+			if tt.wantSteps == nil {
+				assert.Empty(t, tt.result.Steps)
+				return
+			}
+			for ref, want := range tt.wantSteps {
+				require.NotNil(t, tt.result.Steps[ref].Status, ref)
+				assert.Equal(t, want, *tt.result.Steps[ref].Status, ref)
+			}
+			for ref, want := range tt.wantFinish {
+				assert.Equal(t, want, tt.result.Steps[ref].FinishedAt, ref)
+			}
+		})
+	}
+
+	t.Run("a stopped worker still counts as stopped by the cancel", func(t *testing.T) {
+		result := running(map[string]testkube.TestWorkflowStepResult{
+			"a": step(testkube.RUNNING_TestWorkflowStepStatus, time.Time{}),
+			"b": {Status: common.Ptr(testkube.QUEUED_TestWorkflowStepStatus)},
+		})
+		abortWorkerResult(result, signature, scheduledAt, ts)
+		assert.True(t, stoppedByFailFast(true, result))
+	})
+}
