@@ -313,18 +313,54 @@ func (s *TestkubeAPI) StreamTestWorkflowExecutionParallelStepNotificationsHandle
 	}
 }
 
+// watchWebSocketDisconnect returns a context that ends when the client disconnects.
+// The handler must call stop before it returns.
+func watchWebSocketDisconnect(c *websocket.Conn) (ctx context.Context, stop func()) {
+	ctx, cancel := context.WithCancel(context.Background())
+	readerDone := make(chan struct{})
+	go func() {
+		defer close(readerDone)
+		defer cancel()
+		// The library reports a close frame or a closed connection only from a read.
+		for {
+			if _, _, err := c.NextReader(); err != nil {
+				return
+			}
+		}
+	}()
+
+	return ctx, func() {
+		cancel()
+		// The server closes the connection and reuses its objects after the handler returns, so
+		// the reader must end first. Close does not interrupt a read on a hijacked connection.
+		_ = c.SetReadDeadline(time.Now())
+		<-readerDone
+	}
+}
+
+// writeWebSocketNotifications writes the notifications until the source ends, the context ends or a write fails.
+func writeWebSocketNotifications(ctx context.Context, c *websocket.Conn, notifications executionworkertypes.NotificationsWatcher) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case n, ok := <-notifications.Channel():
+			if !ok {
+				return
+			}
+			if err := c.WriteJSON(n); err != nil {
+				return
+			}
+		}
+	}
+}
+
 func (s *TestkubeAPI) StreamTestWorkflowExecutionNotificationsWebSocketHandler() fiber.Handler {
 	return websocket.New(func(c *websocket.Conn) {
-		ctx, ctxCancel := context.WithCancel(context.Background())
 		id := c.Params("executionID")
 
-		// Stop reading when the WebSocket connection is already closed
-		originalClose := c.CloseHandler()
-		c.SetCloseHandler(func(code int, text string) error {
-			ctxCancel()
-			return originalClose(code, text)
-		})
-		defer c.Close()
+		ctx, stopWatching := watchWebSocketDisconnect(c)
+		defer stopWatching()
 
 		// Fetch execution from database
 		execution, err := s.TestWorkflowResults.Get(ctx, id)
@@ -344,26 +380,18 @@ func (s *TestkubeAPI) StreamTestWorkflowExecutionNotificationsWebSocketHandler()
 			return
 		}
 
-		for n := range notifications.Channel() {
-			_ = c.WriteJSON(n)
-		}
+		writeWebSocketNotifications(ctx, c, notifications)
 	})
 }
 
 func (s *TestkubeAPI) StreamTestWorkflowExecutionServiceNotificationsWebSocketHandler() fiber.Handler {
 	return websocket.New(func(c *websocket.Conn) {
-		ctx, ctxCancel := context.WithCancel(context.Background())
 		executionID := c.Params("executionID")
 		serviceName := c.Params("serviceName")
 		serviceIndex := c.Params("serviceIndex")
 
-		// Stop reading when the WebSocket connection is already closed
-		originalClose := c.CloseHandler()
-		c.SetCloseHandler(func(code int, text string) error {
-			ctxCancel()
-			return originalClose(code, text)
-		})
-		defer c.Close()
+		ctx, stopWatching := watchWebSocketDisconnect(c)
+		defer stopWatching()
 
 		// Fetch execution from database
 		execution, err := s.TestWorkflowResults.Get(ctx, executionID)
@@ -392,26 +420,18 @@ func (s *TestkubeAPI) StreamTestWorkflowExecutionServiceNotificationsWebSocketHa
 			return
 		}
 
-		for n := range notifications.Channel() {
-			_ = c.WriteJSON(n)
-		}
+		writeWebSocketNotifications(ctx, c, notifications)
 	})
 }
 
 func (s *TestkubeAPI) StreamTestWorkflowExecutionParallelStepNotificationsWebSocketHandler() fiber.Handler {
 	return websocket.New(func(c *websocket.Conn) {
-		ctx, ctxCancel := context.WithCancel(context.Background())
 		executionID := c.Params("executionID")
 		ref := c.Params("ref")
 		workerIndex := c.Params("workerIndex")
 
-		// Stop reading when the WebSocket connection is already closed
-		originalClose := c.CloseHandler()
-		c.SetCloseHandler(func(code int, text string) error {
-			ctxCancel()
-			return originalClose(code, text)
-		})
-		defer c.Close()
+		ctx, stopWatching := watchWebSocketDisconnect(c)
+		defer stopWatching()
 
 		// Fetch execution from database
 		execution, err := s.TestWorkflowResults.Get(ctx, executionID)
@@ -436,9 +456,7 @@ func (s *TestkubeAPI) StreamTestWorkflowExecutionParallelStepNotificationsWebSoc
 			return
 		}
 
-		for n := range notifications.Channel() {
-			_ = c.WriteJSON(n)
-		}
+		writeWebSocketNotifications(ctx, c, notifications)
 	})
 }
 

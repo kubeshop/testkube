@@ -135,13 +135,23 @@ func (r *controllersRegistry) Connect(ctx context.Context, id string, hints exec
 					}
 				}
 				scheduledAt := common.ResolvePtr(hints.ScheduledAt, time.Time{}) // TODO: consider caching or making it optional
-				nextCtrl, err := controller.New(ctx, r.clientSet, namespace, id, scheduledAt, controller.ControllerOptions{
+
+				// Other callers share the controller, so the caller that creates it can stop it only during
+				// the connect. After that, the controller stops when the last caller releases it.
+				ctrlCtx, ctrlCtxCancel := context.WithCancel(context.WithoutCancel(ctx))
+				detach := context.AfterFunc(ctx, ctrlCtxCancel)
+				nextCtrl, err := controller.New(ctrlCtx, r.clientSet, namespace, id, scheduledAt, controller.ControllerOptions{
 					Signature:                                signature,
 					RunnerId:                                 r.runnerId,
 					WorkflowLogsInsecureSkipTLSVerifyBackend: r.controllerOptions.WorkflowLogsInsecureSkipTLSVerifyBackend,
 					TLSRetry:                                 r.controllerOptions.TLSRetry,
 				})
+				if !detach() {
+					// The connect stopped early, so its outcome says nothing about the resource.
+					return nil, ctx.Err()
+				}
 				if err != nil {
+					ctrlCtxCancel()
 					return nil, err
 				}
 				r.mu.Lock()
