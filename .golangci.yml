@@ -9,13 +9,95 @@ linters:
     - unused
     - ineffassign
     - noctx
+    - forbidigo
+    - testifylint
+    - usetesting
   exclusions:
     generated: lax
     paths:
       - third_party$
       - builtin$
       - examples$
+    # golangci-lint cannot limit these rules to new code, because the CI clone has
+    # depth 1 and thus no merge base. Each list names the files that still break the
+    # rule. Remove a file when it obeys the rule, and do not add a file.
+    rules:
+      - linters: [forbidigo]
+        path-except: _test\.go$
+      - linters: [forbidigo]
+        path: "^(\
+          cmd/api-server/commons/maintenance_test.go|\
+          cmd/api-server/commons/selfregistration_test.go|\
+          cmd/kubectl-testkube/commands/install_local_live_test.go|\
+          cmd/kubectl-testkube/commands/testworkflows/run_test.go|\
+          cmd/tcl/testworkflow-toolkit/commands/parallel_test.go|\
+          cmd/tcl/testworkflow-toolkit/spawn/utils_test.go|\
+          cmd/testworkflow-init/orchestration/executions_test.go|\
+          cmd/testworkflow-init/orchestration/timeout_test.go|\
+          cmd/testworkflow-init/runner/runner_internal_test.go|\
+          internal/inventory/controller/cluster_resources_test.go|\
+          internal/startuphealth/startuphealth_test.go|\
+          pkg/api/v1/client/api_test.go|\
+          pkg/controlplane/start_events_test.go|\
+          pkg/controlplaneclient/utils_test.go|\
+          pkg/coordination/leader/coordinator_test.go|\
+          pkg/event/bus/nats_reconnect_test.go|\
+          pkg/event/emitter_integration_test.go|\
+          pkg/event/emitter_test.go|\
+          pkg/localinstall/cli_login_test.go|\
+          pkg/localinstall/testkube_test.go|\
+          pkg/mcp/tools/wait_test.go|\
+          pkg/runner/grpc/client_poll_test.go|\
+          pkg/runner/grpc/client_starts_test.go|\
+          pkg/storage/minio/concurrent_download_test.go|\
+          pkg/telemetry/sender_sio_test.go|\
+          pkg/testworkflows/executionworker/controller/logs_test.go|\
+          pkg/testworkflows/executionworker/controller/watchers/commons_test.go|\
+          pkg/testworkflows/executionworker/controller/watchers/job_watcher_test.go|\
+          pkg/testworkflows/executionworker/controller/watchers/pod_watcher_test.go|\
+          pkg/testworkflows/executionworker/kubernetesworker/worker_test.go|\
+          pkg/testworkflows/executionworker/registry/controllers_test.go|\
+          pkg/triggers/http_trigger_test.go|\
+          test/integration/components/init/step_details_test.go\
+          )$"
+      - linters: [testifylint]
+        path: "^(\
+          cmd/testworkflow-toolkit/commands/cache_test.go|\
+          pkg/cloud/client/import_test.go|\
+          pkg/cloud/client/maintenance_test.go|\
+          pkg/controlplane/declarative/client/client_test.go|\
+          pkg/convert/convert_integration_test.go|\
+          pkg/event/kind/webhook/credentials_test.go|\
+          pkg/git/informer/github_pr_test.go|\
+          pkg/localinstall/cli_login_test.go|\
+          pkg/mcp/api_boards_test.go\
+          )$"
+      - linters: [usetesting]
+        path: "^(\
+          cmd/kubectl-testkube/config/config_test.go|\
+          cmd/testworkflow-init/orchestration/setup_test.go|\
+          cmd/testworkflow-init/runner/action_dispatcher_test.go|\
+          cmd/testworkflow-toolkit/artifacts/handler_test.go|\
+          cmd/testworkflow-toolkit/commands/artifacts_test.go|\
+          internal/config/config_test.go|\
+          pkg/bufferedstream/bufferedstream_test.go|\
+          pkg/cliruntime/context_test.go|\
+          pkg/event/bus/nats_reconnect_test.go|\
+          pkg/event/bus/testserver.go|\
+          pkg/filesystem/os_filesystem_test.go|\
+          pkg/storage/minio/artifacts_storage_integration_test.go|\
+          test/integration/components/init/init_test.go|\
+          test/integration/components/toolkit/parallel_test.go\
+          )$"
   settings:
+    forbidigo:
+      forbid:
+        - pattern: ^time\.Sleep$
+          msg: wait for a signal or use require.Eventually; in a testing/synctest bubble, add a nolint comment with the reason
+    testifylint:
+      disable-all: true
+      enable:
+        - go-require
     revive:
       rules:
         - name: package-comments
