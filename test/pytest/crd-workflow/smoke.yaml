@@ -44,6 +44,8 @@ metadata:
   annotations:
     testkube.io/description: "pytest smoke test with JUnit reporting and passing tests. Generates a JUnit XML report artifact."
     testkube.io/icon: pytest
+    testkube.io/areas: reports,artifacts
+    testkube.io/cost: light
 spec:
   content:
     git:
@@ -80,9 +82,12 @@ metadata:
     artifacts: "true"
     junit: "true"
     category: unit-component-testing
+    area: reports
   annotations:
     testkube.io/description: "pytest smoke test with JUnit reporting and mixed results. Generates a JUnit XML report artifact."
     testkube.io/icon: pytest
+    testkube.io/areas: artifacts
+    testkube.io/cost: light
 spec:
   content:
     git:
@@ -119,9 +124,12 @@ metadata:
     artifacts: "true"
     junit: "true"
     category: unit-component-testing
+    area: insights
   annotations:
     testkube.io/description: "pytest smoke test with JUnit reporting and random failures. Generates a JUnit XML report artifact."
     testkube.io/icon: pytest
+    testkube.io/areas: reports,artifacts
+    testkube.io/cost: light
 spec:
   content:
     git:

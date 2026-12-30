@@ -10,6 +10,8 @@ metadata:
   annotations:
     testkube.io/description: "Locust smoke test. Generates an HTML report artifact."
     testkube.io/icon: locust
+    testkube.io/areas: artifacts
+    testkube.io/cost: light
 spec:
   content:
     git:
@@ -48,6 +50,8 @@ metadata:
   annotations:
     testkube.io/description: "Locust smoke test using the master image. Generates an HTML report artifact."
     testkube.io/icon: locust
+    testkube.io/areas: artifacts
+    testkube.io/cost: light
 spec:
   content:
     git:
@@ -86,6 +90,8 @@ metadata:
   annotations:
     testkube.io/description: "Locust smoke test using the latest image. Generates an HTML report artifact."
     testkube.io/icon: locust
+    testkube.io/areas: artifacts
+    testkube.io/cost: light
 spec:
   content:
     git:

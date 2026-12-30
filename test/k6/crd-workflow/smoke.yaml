@@ -10,6 +10,8 @@ metadata:
   annotations:
     testkube.io/description: "k6 smoke test. Generates JSON summary and HTML report artifacts."
     testkube.io/icon: k6
+    testkube.io/areas: artifacts
+    testkube.io/cost: light
 spec:
   content:
     git:
@@ -134,6 +136,8 @@ metadata:
   annotations:
     testkube.io/description: "k6 smoke test using an inline content file. Generates JSON summary and HTML report artifacts."
     testkube.io/icon: k6
+    testkube.io/areas: artifacts
+    testkube.io/cost: light
 spec:
   content:
     files:
@@ -304,6 +308,8 @@ metadata:
   annotations:
     testkube.io/description: "k6 browser smoke test. Generates a JSON results artifact."
     testkube.io/icon: k6
+    testkube.io/areas: artifacts
+    testkube.io/cost: heavy
 spec:
   content:
     git:

@@ -143,6 +143,8 @@ metadata:
   annotations:
     testkube.io/description: "Postman smoke test with JUnit reporting enabled. Generates a JUnit XML report artifact."
     testkube.io/icon: postman
+    testkube.io/areas: reports,artifacts
+    testkube.io/cost: light
 spec:
   content:
     git:

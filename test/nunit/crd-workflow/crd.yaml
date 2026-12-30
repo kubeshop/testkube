@@ -11,6 +11,7 @@ metadata:
   annotations:
     testkube.io/description: "NUnit smoke test. Generates a JUnit XML report artifact."
     testkube.io/icon: nunit
+    testkube.io/areas: reports,artifacts
 spec:
   content:
     git:

@@ -14,6 +14,9 @@ metadata:
     category: e2e-ui-testing
   annotations:
     testkube.io/description: "Espresso test using an Android emulator. Generates application and test APK artifacts."
+    testkube.io/areas: artifacts
+    testkube.io/cost: heavy
+    testkube.io/sandbox: needs-cluster
 description: "Android emulator - K8s+KVM"
 spec:
   content:

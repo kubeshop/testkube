@@ -10,6 +10,8 @@ metadata:
   annotations:
     testkube.io/description: "Artillery smoke test. Generates a JSON report artifact."
     testkube.io/icon: artillery
+    testkube.io/areas: artifacts
+    testkube.io/cost: light
 spec:
   content:
     git:
@@ -149,6 +151,7 @@ metadata:
   annotations:
     testkube.io/description: "Distributed Artillery smoke test. Generates JSON and HTML report artifacts per worker."
     testkube.io/icon: artillery
+    testkube.io/areas: artifacts
 spec:
   config:
     arrivalRatePerWorker:

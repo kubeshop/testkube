@@ -11,6 +11,8 @@ metadata:
   annotations:
     testkube.io/description: "Selenium Java smoke test. Generates JUnit XML and HTML report artifacts."
     testkube.io/icon: selenium
+    testkube.io/areas: reports,artifacts
+    testkube.io/cost: heavy
 description: "Selenium Java + Standalone Chrome"
 spec:
   content:
@@ -69,6 +71,8 @@ metadata:
   annotations:
     testkube.io/description: "Selenium Java smoke test using a hub and Chrome nodes. Generates JUnit XML and HTML report artifacts."
     testkube.io/icon: selenium
+    testkube.io/areas: reports,artifacts
+    testkube.io/cost: heavy
 description: "Selenium Java + Hub + Chrome Nodes"
 spec:
   config:
@@ -164,6 +168,8 @@ metadata:
   annotations:
     testkube.io/description: "Selenium Python smoke test. Generates a JUnit XML report artifact."
     testkube.io/icon: selenium
+    testkube.io/areas: reports,artifacts
+    testkube.io/cost: heavy
 description: "Selenium Python + Standalone Chrome"
 spec:
   system:
@@ -227,6 +233,8 @@ metadata:
   annotations:
     testkube.io/description: "Selenium Python smoke test using Selenium hub and nodes. Generates a JUnit XML report artifact."
     testkube.io/icon: selenium
+    testkube.io/areas: reports,artifacts
+    testkube.io/cost: heavy
 description: "Selenium Python + Hub + Chrome Nodes"
 spec:
   system:
@@ -317,6 +325,8 @@ metadata:
   annotations:
     testkube.io/description: "Selenium JavaScript with Mocha smoke test. Generates a JUnit XML report artifact."
     testkube.io/icon: selenium
+    testkube.io/areas: reports,artifacts
+    testkube.io/cost: heavy
 description: "Selenium JS (selenium-webdriver) + Mocha + Standalone Chrome"
 spec:
   system:
@@ -379,6 +389,8 @@ metadata:
   annotations:
     testkube.io/description: "Selenium JavaScript with Cucumber smoke test. Generates a JUnit XML report artifact."
     testkube.io/icon: selenium
+    testkube.io/areas: reports,artifacts
+    testkube.io/cost: heavy
 description: "Selenium JS (selenium-webdriver) + Cucumber + Standalone Chrome"
 spec:
   system:
