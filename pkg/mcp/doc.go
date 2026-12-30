@@ -8,6 +8,12 @@
 // Tools are designed around interfaces. A new tool goes in NewTools (tools/tools.go), which NewMCPServer
 // registers; the hosted list in testkube-cloud-api's mcp_handler.go still registers its own.
 //
+// MCPServerConfig.Tools limits the server to the tools it names; empty offers every tool.
+// `testkube mcp serve` fills it from the comma-separated --tools flag, or from TK_MCP_TOOLS when
+// the flag isn't given, so the flag wins. Validate rejects a name NewTools doesn't know: a misspelt
+// name would otherwise start a server that quietly lacks the tool. An endpoint probe runs only for
+// a tool the list keeps, so a filtered server makes no startup request for a tool it won't offer.
+//
 // Every request to the Control Plane carries MCPServerConfig.Source as its User-Agent,
 // "Testkube-MCP/<source>". The Control Plane reads it to attribute an audit event to the caller
 // that made it, so a caller that sets no Source has its writes recorded as somebody else's.

@@ -116,4 +116,7 @@
 // causes. The target accepts a person's sign-in only, so an API token gets a refusal that the
 // tools pass on as it is. A result part that fails to decode is skipped by the client, so a
 // completed task without a verdict is reported as unreadable, not as running.
+// A task that ends without a verdict (failed, canceled, rejected, or completed with nothing
+// readable) shows the Control Plane's status message, which says why; with no status message, a
+// completed task shows its answer text instead.
 package tools

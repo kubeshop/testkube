@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -40,7 +41,7 @@ const completedTask = `{"id":"t1","contextId":"c1","status":{"state":"TASK_STATE
 	"findings":[{"title":"f"}],"executionStatus":"failed","executionUrl":"https://x/e1"}}]}]}`
 
 func TestAPIClient_StartVerificationSendsTheCommitAndDecodesTheTask(t *testing.T) {
-	client, got := verificationServer(t, http.StatusOK, `{"jsonrpc":"2.0","id":1,"result":{"task":{"id":"t1","contextId":"c1","status":{"state":"TASK_STATE_WORKING"}}}}`)
+	client, got := verificationServer(t, http.StatusOK, `{"jsonrpc":"2.0","id":1,"result":{"task":{"id":"t1","contextId":"c1","status":{"state":"TASK_STATE_WORKING"},"metadata":{"testkube.io/chatUrl":"https://app/chat/c1"}}}}`)
 
 	v, err := client.StartVerification(context.Background(), tools.VerificationRequest{Repository: "org/repo", Branch: "feat", Commit: "abc123", Prompt: "focus on api"})
 	require.NoError(t, err)
@@ -59,7 +60,7 @@ func TestAPIClient_StartVerificationSendsTheCommitAndDecodesTheTask(t *testing.T
 		map[string]any{"data": map[string]any{"repository": "org/repo", "branch": "feat", "commit": "abc123"}},
 		map[string]any{"text": "focus on api"},
 	}, msg["parts"])
-	assert.Equal(t, tools.Verification{TaskID: "t1", State: "TASK_STATE_WORKING"}, v)
+	assert.Equal(t, tools.Verification{TaskID: "t1", State: "TASK_STATE_WORKING", ChatURL: "https://app/chat/c1"}, v)
 }
 
 func TestAPIClient_StartVerificationOmitsAnEmptyPrompt(t *testing.T) {
@@ -130,4 +131,48 @@ func TestAPIClient_VerificationOtherStatusIsNotUnavailable(t *testing.T) {
 	require.Error(t, err)
 	assert.NotErrorIs(t, err, tools.ErrVerificationUnavailable)
 	assert.NotErrorIs(t, err, tools.ErrVerificationRefused)
+}
+
+// TestAPIClient_VerificationWithoutVerdictSaysWhy guards that a finished task without a verdict shows
+// its status message, or else its answer, and that a running task shows neither.
+func TestAPIClient_VerificationWithoutVerdictSaysWhy(t *testing.T) {
+	const status = `"message":{"role":"ROLE_AGENT","parts":[{"text":"the reason"}]}`
+	answer := `,"artifacts":[{"parts":[{"text":"the answer","mediaType":"text/markdown"}]}]`
+	ended := func(state string) string {
+		return "Verification t1\nThe verification ended without a verdict (" + state + ").\nthe reason"
+	}
+
+	tests := map[string]struct {
+		task string
+		want string
+	}{
+		"completed": {task: `"status":{"state":"TASK_STATE_COMPLETED",` + status + `}`, want: ended("completed")},
+		"failed":    {task: `"status":{"state":"TASK_STATE_FAILED",` + status + `}`, want: ended("failed")},
+		"canceled":  {task: `"status":{"state":"TASK_STATE_CANCELED",` + status + `}`, want: ended("canceled")},
+		"rejected":  {task: `"status":{"state":"TASK_STATE_REJECTED",` + status + `}`, want: ended("rejected")},
+		"unreadable result": {
+			task: `"status":{"state":"TASK_STATE_COMPLETED"}` + answer,
+			want: "Verification t1\nThe verification finished, but its result could not be read.\nthe answer",
+		},
+		"working": {
+			task: `"status":{"state":"TASK_STATE_WORKING",` + status + `}`,
+			want: "Verification t1\nStill running. Call get_commit_verification again with the same taskId.",
+		},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			client, _ := verificationServer(t, http.StatusOK, `{"result":{"id":"t1",`+tt.task+`}}`)
+			_, handler := tools.GetCommitVerification(client)
+			request := mcp.CallToolRequest{}
+			request.Params.Arguments = map[string]any{"taskId": "t1", "waitSeconds": "0"}
+
+			result, err := handler(context.Background(), request)
+			require.NoError(t, err)
+
+			require.Len(t, result.Content, 1)
+			text, ok := result.Content[0].(mcp.TextContent)
+			require.True(t, ok)
+			assert.Equal(t, tt.want, text.Text)
+		})
+	}
 }

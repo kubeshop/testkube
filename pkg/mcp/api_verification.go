@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/google/uuid"
 
@@ -35,17 +36,22 @@ type jsonRPCResponse struct {
 }
 
 type a2aPart struct {
+	Text string          `json:"text"`
 	Data json.RawMessage `json:"data"`
 }
 
 type a2aTask struct {
 	ID     string `json:"id"`
 	Status struct {
-		State string `json:"state"`
+		State   string `json:"state"`
+		Message *struct {
+			Parts []a2aPart `json:"parts"`
+		} `json:"message"`
 	} `json:"status"`
 	Artifacts []struct {
 		Parts []a2aPart `json:"parts"`
 	} `json:"artifacts"`
+	Metadata map[string]any `json:"metadata"`
 }
 
 type verificationResult struct {
@@ -131,8 +137,15 @@ func (c *APIClient) verificationCall(ctx context.Context, method string, params 
 	return resp.Result, nil
 }
 
+// chatURLKey is the task metadata key under which the Control Plane links the verification's chat.
+const chatURLKey = "testkube.io/chatUrl"
+
 func verificationOf(task *a2aTask) tools.Verification {
 	v := tools.Verification{TaskID: task.ID, State: task.Status.State}
+	v.ChatURL, _ = task.Metadata[chatURLKey].(string)
+	if task.Status.Message != nil {
+		v.StatusMessage = textOf(task.Status.Message.Parts)
+	}
 	for _, artifact := range task.Artifacts {
 		for _, part := range artifact.Parts {
 			var result verificationResult
@@ -148,6 +161,17 @@ func verificationOf(task *a2aTask) tools.Verification {
 			v.ExecutionURL = result.ExecutionURL
 			return v
 		}
+		v.Answer = textOf(artifact.Parts)
 	}
 	return v
+}
+
+func textOf(parts []a2aPart) string {
+	var texts []string
+	for _, part := range parts {
+		if part.Text != "" {
+			texts = append(texts, part.Text)
+		}
+	}
+	return strings.Join(texts, "\n")
 }

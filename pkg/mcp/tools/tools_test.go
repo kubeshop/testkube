@@ -98,3 +98,11 @@ func TestNewToolsSkip(t *testing.T) {
 	assert.Len(t, all, len(want)+len(skipped))
 	assert.Equal(t, want, got)
 }
+
+// TestNewToolsOnly guards that the filter keeps only the named tools, on top of any skip.
+func TestNewToolsOnly(t *testing.T) {
+	got := toolNames(WithOnlyTools("verify_commit", "list_agents"), WithOnlyTools("get_commit_verification"), WithSkipTools("list_agents"))
+
+	assert.Equal(t, []string{"verify_commit", "get_commit_verification"}, got)
+	assert.Equal(t, toolNames(), toolNames(WithOnlyTools()))
+}

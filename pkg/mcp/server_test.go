@@ -296,3 +296,38 @@ func TestNewMCPServerToolNamesFollowEndpointProbes(t *testing.T) {
 		})
 	}
 }
+
+// TestNewMCPServerToolFilterSkipsProbes guards that a filtered server offers only the named tools and
+// does not probe the endpoint of a tool it leaves out.
+func TestNewMCPServerToolFilterSkipsProbes(t *testing.T) {
+	tests := map[string]struct {
+		tools      []string
+		wantProbes []string
+	}{
+		"no query tool": {tools: []string{"verify_commit", "get_commit_verification"}},
+		"one query tool": {
+			tools:      []string{"query_executions"},
+			wantProbes: []string{"/organizations/org/environments/env/agent/test-workflow-executions/summaries"},
+		},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			var probes []string
+			controlPlane := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				probes = append(probes, r.URL.Path)
+			}))
+			t.Cleanup(controlPlane.Close)
+
+			cfg := MCPServerConfig{Version: "test", ControlPlaneUrl: controlPlane.URL, AccessToken: "tok", OrgId: "org", EnvId: "env", Tools: tt.tools}
+			mcpServer, err := NewMCPServer(cfg, NewAPIClient(&cfg, controlPlane.Client()))
+			require.NoError(t, err)
+
+			got := make([]string, 0)
+			for name := range mcpServer.ListTools() {
+				got = append(got, name)
+			}
+			assert.ElementsMatch(t, tt.tools, got)
+			assert.Equal(t, tt.wantProbes, probes)
+		})
+	}
+}
