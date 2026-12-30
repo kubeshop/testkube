@@ -7,9 +7,11 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v3"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	k8syaml "sigs.k8s.io/yaml"
 
 	executorv1 "github.com/kubeshop/testkube/api/executor/v1"
+	testtriggersv1 "github.com/kubeshop/testkube/api/testtriggers/v1"
 	"github.com/kubeshop/testkube/pkg/api/v1/testkube"
 )
 
@@ -352,4 +354,135 @@ func TestExecuteTemplateKeepsWebhookTextValues(t *testing.T) {
 			})
 		}
 	}
+}
+
+func TestExecuteTemplateRendersTestTriggerMatchExpressionsAndValues(t *testing.T) {
+	t.Parallel()
+
+	resource := testkube.POD_TestTriggerResources
+	action := testkube.RUN_TestTriggerActions
+	execution := testkube.TESTWORKFLOW_TestTriggerExecutions
+	statusTrue := testkube.TRUE_TestTriggerConditionStatuses
+
+	trigger := testkube.TestTrigger{
+		Name:      "expr-trigger",
+		Namespace: "testkube",
+		Labels:    map[string]string{"enabled": "true", "release": "1.10"},
+		Selector: &testkube.IoK8sApimachineryPkgApisMetaV1LabelSelector{
+			MatchLabels: map[string]string{"enabled": "true"},
+			MatchExpressions: []testkube.IoK8sApimachineryPkgApisMetaV1LabelSelectorRequirement{
+				{Key: "env", Operator: "In", Values: []string{"prod", "1.10", "true"}},
+				{Key: "legacy", Operator: "DoesNotExist"},
+			},
+		},
+		Resource: &resource,
+		ResourceSelector: &testkube.TestTriggerSelector{
+			LabelSelector: &testkube.IoK8sApimachineryPkgApisMetaV1LabelSelector{
+				MatchLabels: map[string]string{"tier": "1.10"},
+				MatchExpressions: []testkube.IoK8sApimachineryPkgApisMetaV1LabelSelectorRequirement{
+					{Key: "app", Operator: "In", Values: []string{"api", "worker"}},
+				},
+			},
+		},
+		Event: "modified",
+		Match: []testkube.TestTriggerFieldCondition{
+			{Path: ".status.phase", Operator: "changed_to", Value: "true"},
+		},
+		Listener: &testkube.ExecutionTarget{
+			Match:     map[string][]string{"1.10": {"1.10", "yes"}},
+			Not:       map[string][]string{"on": {"yes"}},
+			Replicate: []string{"1.10", "yes"},
+		},
+		ConditionSpec: &testkube.TestTriggerConditionSpec{
+			Conditions: []testkube.TestTriggerCondition{
+				{Type_: "Ready", Status: &statusTrue, Reason: "1.10"},
+				{Type_: "Initialized"},
+			},
+		},
+		ProbeSpec: &testkube.TestTriggerProbeSpec{
+			Probes: []testkube.TestTriggerProbe{
+				{
+					Scheme:  "http",
+					Host:    "localhost",
+					Path:    "/health",
+					Port:    8080,
+					Headers: map[string]string{"X-Version": "1.10"},
+				},
+			},
+		},
+		Action: &action,
+		ActionParameters: &testkube.TestTriggerActionParameters{
+			Config: map[string]string{"on": "true", "yes": "1.10", "1.10": "v1"},
+			Tags:   map[string]string{"on": "1", "yes": "2", "release": "1.10"},
+			Target: &testkube.ExecutionTarget{
+				Match:     map[string][]string{"1.10": {"1.10", "yes"}},
+				Not:       map[string][]string{"on": {"yes"}},
+				Replicate: []string{"1.10", "yes"},
+			},
+		},
+		Execution: &execution,
+		TestSelector: &testkube.TestTriggerSelector{
+			LabelSelector: &testkube.IoK8sApimachineryPkgApisMetaV1LabelSelector{
+				MatchLabels: map[string]string{"suite": "true"},
+				MatchExpressions: []testkube.IoK8sApimachineryPkgApisMetaV1LabelSelectorRequirement{
+					{Key: "kind", Operator: "In", Values: []string{"smoke", "e2e"}},
+				},
+			},
+		},
+	}
+
+	output, err := ExecuteTemplate(TemplateTestTrigger, trigger)
+	require.NoError(t, err)
+
+	var parsed testtriggersv1.TestTrigger
+	require.NoError(t, k8syaml.UnmarshalStrict([]byte(output), &parsed), output)
+
+	assert.Equal(t, map[string]string{"enabled": "true", "release": "1.10"}, parsed.Labels)
+	require.NotNil(t, parsed.Spec.Selector)
+	assert.Equal(t, map[string]string{"enabled": "true"}, parsed.Spec.Selector.MatchLabels)
+	assert.Equal(t, []metav1.LabelSelectorRequirement{
+		{Key: "env", Operator: "In", Values: []string{"prod", "1.10", "true"}},
+		{Key: "legacy", Operator: "DoesNotExist"},
+	}, parsed.Spec.Selector.MatchExpressions)
+
+	require.NotNil(t, parsed.Spec.ResourceSelector)
+	require.NotNil(t, parsed.Spec.ResourceSelector.LabelSelector)
+	assert.Equal(t, map[string]string{"tier": "1.10"}, parsed.Spec.ResourceSelector.LabelSelector.MatchLabels)
+	assert.Equal(t, []metav1.LabelSelectorRequirement{
+		{Key: "app", Operator: "In", Values: []string{"api", "worker"}},
+	}, parsed.Spec.ResourceSelector.LabelSelector.MatchExpressions)
+
+	require.Len(t, parsed.Spec.Match, 1)
+	assert.Equal(t, "true", parsed.Spec.Match[0].Value)
+
+	require.NotNil(t, parsed.Spec.Listener)
+	assert.Equal(t, map[string][]string{"1.10": {"1.10", "yes"}}, parsed.Spec.Listener.Match)
+	assert.Equal(t, map[string][]string{"on": {"yes"}}, parsed.Spec.Listener.Not)
+	assert.Equal(t, []string{"1.10", "yes"}, parsed.Spec.Listener.Replicate)
+
+	require.NotNil(t, parsed.Spec.ConditionSpec)
+	require.Len(t, parsed.Spec.ConditionSpec.Conditions, 2)
+	require.NotNil(t, parsed.Spec.ConditionSpec.Conditions[0].Status)
+	assert.Equal(t, testtriggersv1.TestTriggerConditionStatuses("True"), *parsed.Spec.ConditionSpec.Conditions[0].Status)
+	assert.Equal(t, "1.10", parsed.Spec.ConditionSpec.Conditions[0].Reason)
+	assert.Nil(t, parsed.Spec.ConditionSpec.Conditions[1].Status)
+
+	require.NotNil(t, parsed.Spec.ProbeSpec)
+	require.Len(t, parsed.Spec.ProbeSpec.Probes, 1)
+	assert.Equal(t, map[string]string{"X-Version": "1.10"}, parsed.Spec.ProbeSpec.Probes[0].Headers)
+
+	require.NotNil(t, parsed.Spec.ActionParameters)
+	assert.Equal(t, map[string]string{"on": "true", "yes": "1.10", "1.10": "v1"}, parsed.Spec.ActionParameters.Config)
+	assert.Equal(t, map[string]string{"on": "1", "yes": "2", "release": "1.10"}, parsed.Spec.ActionParameters.Tags)
+	require.NotNil(t, parsed.Spec.ActionParameters.Target)
+	assert.Equal(t, map[string][]string{"1.10": {"1.10", "yes"}}, parsed.Spec.ActionParameters.Target.Match)
+	assert.Equal(t, map[string][]string{"on": {"yes"}}, parsed.Spec.ActionParameters.Target.Not)
+	assert.Equal(t, []string{"1.10", "yes"}, parsed.Spec.ActionParameters.Target.Replicate)
+
+	require.NotNil(t, parsed.Spec.TestSelector)
+	require.NotNil(t, parsed.Spec.TestSelector.LabelSelector)
+	assert.Equal(t, map[string]string{"suite": "true"}, parsed.Spec.TestSelector.LabelSelector.MatchLabels)
+	assert.Equal(t, []metav1.LabelSelectorRequirement{
+		{Key: "kind", Operator: "In", Values: []string{"smoke", "e2e"}},
+	}, parsed.Spec.TestSelector.LabelSelector.MatchExpressions)
 }

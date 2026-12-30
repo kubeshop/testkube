@@ -6,7 +6,7 @@ metadata:
   {{- if ne (len .Labels) 0 }}
   labels:
   {{- range $key, $value := .Labels }}
-    {{ $key }}: {{ $value }}
+    {{ printf "%q" $key }}: {{ printf "%q" $value }}
   {{- end }}
   {{- end }}
 spec:
@@ -15,15 +15,20 @@ spec:
     {{- if .Selector.MatchLabels }}
     matchLabels:
         {{- range $key, $value := .Selector.MatchLabels }}
-        {{ $key }}: {{ $value }}
+        {{ printf "%q" $key }}: {{ printf "%q" $value }}
         {{- end }}
     {{- end }}
     {{- if .Selector.MatchExpressions }}
     matchExpressions:
         {{- range $exp := .Selector.MatchExpressions }}
-      - key: {{ $exp.Key }}
+      - key: {{ printf "%q" $exp.Key }}
         operator: {{ $exp.Operator }}
-        values: {{ $exp.Values }}
+        {{- if ne (len $exp.Values) 0 }}
+        values:
+          {{- range $val := $exp.Values }}
+          - {{ printf "%q" $val }}
+          {{- end }}
+        {{- end }}
         {{- end }}
     {{- end }}
   {{- end }}
@@ -59,15 +64,20 @@ spec:
         {{- if .ResourceSelector.LabelSelector.MatchLabels }}
         matchLabels:
             {{- range $key, $value := .ResourceSelector.LabelSelector.MatchLabels }}
-            {{ $key }}: {{ $value }}
+            {{ printf "%q" $key }}: {{ printf "%q" $value }}
             {{- end }}
         {{- end }}
         {{- if .ResourceSelector.LabelSelector.MatchExpressions }}
         matchExpressions:
             {{- range $exp := .ResourceSelector.LabelSelector.MatchExpressions }}
-          - key: {{ $exp.Key }}
+          - key: {{ printf "%q" $exp.Key }}
             operator: {{ $exp.Operator }}
-            values: {{ $exp.Values }}
+            {{- if ne (len $exp.Values) 0 }}
+            values:
+              {{- range $val := $exp.Values }}
+              - {{ printf "%q" $val }}
+              {{- end }}
+            {{- end }}
             {{- end }}
         {{- end }}
     {{- end }}
@@ -87,7 +97,7 @@ spec:
     - path: {{ $m.Path }}
       operator: {{ $m.Operator }}
       {{- if $m.Value }}
-      value: {{ $m.Value }}
+      value: {{ printf "%q" $m.Value }}
       {{- end }}
     {{- end }}
   {{- end }}
@@ -96,25 +106,25 @@ spec:
     {{- if .Listener.Match }}
     match:
       {{- range $key, $value := .Listener.Match }}
-      {{ $key }}:
+      {{ printf "%q" $key }}:
         {{- range $value }}
-        - {{.}}
+        - {{ printf "%q" . }}
         {{- end }}
       {{- end }}
     {{- end }}
     {{- if .Listener.Not }}
     not:
       {{- range $key, $value := .Listener.Not }}
-      {{ $key }}:
+      {{ printf "%q" $key }}:
         {{- range $value }}
-        - {{.}}
+        - {{ printf "%q" . }}
         {{- end }}
       {{- end }}
     {{- end }}
     {{- if .Listener.Replicate }}
     replicate:
       {{- range .Listener.Replicate }}
-      - {{.}}
+      - {{ printf "%q" . }}
       {{- end }}
     {{- end }}
   {{- end }}
@@ -130,9 +140,11 @@ spec:
     conditions:
     {{- range $exp := .ConditionSpec.Conditions }}
     - type: {{ $exp.Type_ }}
-      status: {{ $exp.Status }}
+      {{- if $exp.Status }}
+      status: "{{ $exp.Status }}"
+      {{- end }}
       {{- if $exp.Reason }}
-      reason: {{ $exp.Reason }}
+      reason: {{ printf "%q" $exp.Reason }}
       {{- end }}
       {{- if $exp.Ttl }}
       ttl: {{ $exp.Ttl }}
@@ -167,7 +179,7 @@ spec:
       {{- if ne (len $exp.Headers) 0 }}
       headers:
       {{- range $key, $value := $exp.Headers }}
-        {{ $key }}: {{ $value }}
+        {{ printf "%q" $key }}: {{ printf "%q" $value }}
       {{- end }}
       {{- end }}
     {{- end }}
@@ -336,13 +348,13 @@ spec:
     {{- if ne (len .ActionParameters.Config) 0 }}
     config:
       {{- range $key, $value := .ActionParameters.Config }}
-      {{ $key }}: {{ $value }}
+      {{ printf "%q" $key }}: {{ printf "%q" $value }}
       {{- end }}
     {{- end }}
     {{- if ne (len .ActionParameters.Tags) 0 }}
     tags:
       {{- range $key, $value := .ActionParameters.Tags }}
-      {{ $key }}: {{ $value }}
+      {{ printf "%q" $key }}: {{ printf "%q" $value }}
       {{- end }}
     {{- end }}
     {{- if .ActionParameters.Target }}
@@ -350,25 +362,25 @@ spec:
       {{- if .ActionParameters.Target.Match }}
       match:
         {{- range $key, $value := .ActionParameters.Target.Match }}
-        {{ $key }}:
+        {{ printf "%q" $key }}:
           {{- range $value }}
-          - {{.}}
+          - {{ printf "%q" . }}
           {{- end }}
         {{- end }}
       {{- end }}
       {{- if .ActionParameters.Target.Not }}
       not:
         {{- range $key, $value := .ActionParameters.Target.Not }}
-        {{ $key }}:
+        {{ printf "%q" $key }}:
           {{- range $value }}
-          - {{.}}
+          - {{ printf "%q" . }}
           {{- end }}
         {{- end }}
       {{- end }}
       {{- if .ActionParameters.Target.Replicate }}
       replicate:
         {{- range .ActionParameters.Target.Replicate }}
-        - {{.}}
+        - {{ printf "%q" . }}
         {{- end }}
       {{- end }}
     {{- end }}
@@ -398,15 +410,20 @@ spec:
         {{- if .TestSelector.LabelSelector.MatchLabels }}
         matchLabels:
             {{- range $key, $value := .TestSelector.LabelSelector.MatchLabels }}
-            {{ $key }}: {{ $value }}
+            {{ printf "%q" $key }}: {{ printf "%q" $value }}
             {{- end }}
         {{- end }}
         {{- if .TestSelector.LabelSelector.MatchExpressions }}
         matchExpressions:
             {{- range $exp := .TestSelector.LabelSelector.MatchExpressions }}
-          - key: {{ $exp.Key }}
+          - key: {{ printf "%q" $exp.Key }}
             operator: {{ $exp.Operator }}
-            values: {{ $exp.Values }}
+            {{- if ne (len $exp.Values) 0 }}
+            values:
+              {{- range $val := $exp.Values }}
+              - {{ printf "%q" $val }}
+              {{- end }}
+            {{- end }}
             {{- end }}
         {{- end }}
     {{- end }}
