@@ -41,7 +41,7 @@ const completedTask = `{"id":"t1","contextId":"c1","status":{"state":"TASK_STATE
 	"findings":[{"title":"f"}],"executionStatus":"failed","executionUrl":"https://x/e1"}}]}]}`
 
 func TestAPIClient_StartVerificationSendsTheCommitAndDecodesTheTask(t *testing.T) {
-	client, got := verificationServer(t, http.StatusOK, `{"jsonrpc":"2.0","id":1,"result":{"task":{"id":"t1","contextId":"c1","status":{"state":"TASK_STATE_WORKING"}}}}`)
+	client, got := verificationServer(t, http.StatusOK, `{"jsonrpc":"2.0","id":1,"result":{"task":{"id":"t1","contextId":"c1","status":{"state":"TASK_STATE_WORKING"},"metadata":{"testkube.io/chatUrl":"https://app/chat/c1"}}}}`)
 
 	v, err := client.StartVerification(context.Background(), tools.VerificationRequest{Repository: "org/repo", Branch: "feat", Commit: "abc123", Prompt: "focus on api"})
 	require.NoError(t, err)
@@ -60,7 +60,7 @@ func TestAPIClient_StartVerificationSendsTheCommitAndDecodesTheTask(t *testing.T
 		map[string]any{"data": map[string]any{"repository": "org/repo", "branch": "feat", "commit": "abc123"}},
 		map[string]any{"text": "focus on api"},
 	}, msg["parts"])
-	assert.Equal(t, tools.Verification{TaskID: "t1", State: "TASK_STATE_WORKING"}, v)
+	assert.Equal(t, tools.Verification{TaskID: "t1", State: "TASK_STATE_WORKING", ChatURL: "https://app/chat/c1"}, v)
 }
 
 func TestAPIClient_StartVerificationOmitsAnEmptyPrompt(t *testing.T) {

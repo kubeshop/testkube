@@ -49,6 +49,8 @@ type Verification struct {
 	Findings        []json.RawMessage
 	ExecutionStatus string
 	ExecutionURL    string
+	// ChatURL opens the verification's chat in the dashboard, to follow the AI Agent's turn.
+	ChatURL string
 	// StatusMessage is why the task is in its state; Answer is its text when no result could be read.
 	StatusMessage string
 	Answer        string
@@ -220,6 +222,9 @@ func formatVerification(v Verification) string {
 		}
 	default:
 		b.WriteString("Still running. Call get_commit_verification again with the same taskId.\n")
+	}
+	if v.ChatURL != "" {
+		fmt.Fprintf(&b, "Chat: %s\n", v.ChatURL)
 	}
 	if v.Commit != "" {
 		fmt.Fprintf(&b, "Commit: %s\n", v.Commit)

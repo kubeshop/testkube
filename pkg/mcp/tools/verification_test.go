@@ -26,7 +26,7 @@ func (f *fakeVerificationClient) StartVerification(_ context.Context, req Verifi
 	if f.startErr != nil {
 		return Verification{}, f.startErr
 	}
-	return Verification{TaskID: "t1", State: "TASK_STATE_WORKING"}, nil
+	return Verification{TaskID: "t1", State: "TASK_STATE_WORKING", ChatURL: "https://app/chat/c1"}, nil
 }
 
 func (f *fakeVerificationClient) GetVerification(ctx context.Context, _ string) (Verification, error) {
@@ -73,6 +73,7 @@ func TestVerifyCommit_StartsAndSaysItIsRunning(t *testing.T) {
 	assert.Equal(t, []VerificationRequest{{Repository: "acme/shop", Branch: "feat", Commit: "abc", Prompt: "check login"}}, f.started)
 	assert.Contains(t, resultText(t, result), "t1")
 	assert.Contains(t, resultText(t, result), "Still running")
+	assert.Contains(t, resultText(t, result), "Chat: https://app/chat/c1", "the start links the chat, to follow the turn in the dashboard")
 }
 
 func TestVerifyCommit_PassesRefusalOn(t *testing.T) {

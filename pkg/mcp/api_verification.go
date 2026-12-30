@@ -51,6 +51,7 @@ type a2aTask struct {
 	Artifacts []struct {
 		Parts []a2aPart `json:"parts"`
 	} `json:"artifacts"`
+	Metadata map[string]any `json:"metadata"`
 }
 
 type verificationResult struct {
@@ -136,8 +137,12 @@ func (c *APIClient) verificationCall(ctx context.Context, method string, params 
 	return resp.Result, nil
 }
 
+// chatURLKey is the task metadata key under which the Control Plane links the verification's chat.
+const chatURLKey = "testkube.io/chatUrl"
+
 func verificationOf(task *a2aTask) tools.Verification {
 	v := tools.Verification{TaskID: task.ID, State: task.Status.State}
+	v.ChatURL, _ = task.Metadata[chatURLKey].(string)
 	if task.Status.Message != nil {
 		v.StatusMessage = textOf(task.Status.Message.Parts)
 	}
