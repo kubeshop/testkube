@@ -1,0 +1,17 @@
+# The AI Agent of the ai-tests-agent-steps workflow. Of the Testkube tools it has only the three that read
+# the log and the artifacts of an execution. Without the testkube link, a new AI Agent gets the default
+# Testkube tools. A step cannot wait for a person, so each tool is auto-approved.
+# It has no displayName: the step finds an AI Agent by its name, and the name defaults to metadata.name.
+apiVersion: ai.testkube.io/v1alpha1
+kind: AIAgent
+metadata:
+  name: agent-step-e2e
+spec:
+  description: The AI Agent of the ai-tests-agent-steps workflow. It reads the log and the artifacts of an execution and reports the failed tests.
+  instructions: You are an automated test. Do exactly what the prompt says and nothing else.
+  mcpServers:
+  - name: testkube
+    tools:
+      fetch_execution_logs: { enabled: true, autoApproved: true }
+      list_artifacts: { enabled: true, autoApproved: true }
+      read_artifact: { enabled: true, autoApproved: true }
