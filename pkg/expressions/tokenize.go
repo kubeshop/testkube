@@ -15,7 +15,10 @@ var accessorRe = regexp.MustCompile(`^[a-zA-Z\d_]+(?:\s*\.\s*([a-zA-Z\d_]+|\*))*
 var propertyAccessorRe = regexp.MustCompile(`^\.\s*([a-zA-Z\d_]+|\*)`)
 var spreadRe = regexp.MustCompile(`^\.\.\.`)
 var spaceRe = regexp.MustCompile(`^\s+`)
-var singleQuoteStringRe = regexp.MustCompile(`^'(\\'|[^'])*'`)
+
+// An escape takes the character after the backslash with it, so the second quote in '\\' ends the
+// string. The optional backslash at the end keeps a string that ends in \' a decoding error.
+var singleQuoteStringRe = regexp.MustCompile(`(?s)^'(?:\\.|[^'\\])*\\?'`)
 
 func tokenizeNext(exp string, i int) (token, int, error) {
 	for i < len(exp) {
