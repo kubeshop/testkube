@@ -39,6 +39,20 @@ func TestTokenizeJson(t *testing.T) {
 	assert.Equal(t, []token{tokenJson(false)}, mustTokenize(`false`))
 }
 
+func TestTokenizeSingleQuoteEscapes(t *testing.T) {
+	assert.Equal(t, []token{tokenJson(`it's`)}, mustTokenize(`'it\'s'`))
+	assert.Equal(t, []token{tokenJson(`C:\`), tokenMath("+"), tokenJson("dir")}, mustTokenize(`'C:\\' + 'dir'`))
+	assert.Equal(t, []token{tokenJson(`\'`), tokenMath("+"), tokenJson("b")}, mustTokenize(`'\\\'' + 'b'`))
+	assert.Equal(t, []token{
+		tokenAccessor("split"), tokenOpen, tokenAccessor("path"), tokenComma, tokenJson(`\`), tokenClose,
+		tokenMath("+"), tokenJson("b"),
+	}, mustTokenize(`split(path, '\\') + 'b'`))
+	assert.Equal(t, []token{tokenJson("a\nb")}, mustTokenize("'a\nb'"))
+
+	_, _, err := tokenize(`'abc\'`, 0)
+	assert.Error(t, err)
+}
+
 func TestTokenizeComplex(t *testing.T) {
 	want := []token{
 		tokenAccessor("env.value"), tokenMath("&&"), tokenOpen, tokenAccessor("env.alternative"), tokenMath("+"), tokenJson("cd"), tokenClose, tokenMath("=="), tokenJson("abc"),
