@@ -897,6 +897,19 @@ metadata:
   annotations: {{- include "global.tplvalues.render" ( dict "value" .Values.global.annotations "context" $ ) | nindent 4 }}
   {{- end }}
 rules:
+  # Narrowed on purpose: workflow pods run under this role, so it must not allow
+  # creating pods (the Job controller does that) or touching secrets (pull secrets are mounted files).
+  {{- if .Values.legacyJobSecretsAccess }}
+  # Temporary, for images from before the narrowed role: their toolkit reads pull secrets through the API and deletes
+  # Secrets when it stops services.
+  - apiGroups:
+      - ""
+    resources:
+      - secrets
+    verbs:
+      - get
+      - deletecollection
+  {{- end }}
   - apiGroups:
       - batch
     resources:
@@ -913,15 +926,33 @@ rules:
       - ""
     resources:
       - pods
-      - configmaps
-      - secrets
-      - persistentvolumeclaims
     verbs:
       - get
       - watch
-      - patch
-      - update
       - list
+      - delete
+      - deletecollection
+  - apiGroups:
+      - ""
+    resources:
+      - configmaps
+    verbs:
+      - get
+      - list
+      - watch
+      - create
+      - update
+      - patch
+      - delete
+      - deletecollection
+  - apiGroups:
+      - ""
+    resources:
+      - persistentvolumeclaims
+    verbs:
+      - get
+      - list
+      - watch
       - create
       - delete
       - deletecollection
@@ -1148,6 +1179,19 @@ metadata:
   annotations: {{- include "global.tplvalues.render" ( dict "value" .Values.global.annotations "context" $ ) | nindent 4 }}
   {{- end }}
 rules:
+  # Narrowed on purpose: workflow pods run under this role, so it must not allow
+  # creating pods (the Job controller does that) or touching secrets (pull secrets are mounted files).
+  {{- if .Values.legacyJobSecretsAccess }}
+  # Temporary, for images from before the narrowed role: their toolkit reads pull secrets through the API and deletes
+  # Secrets when it stops services.
+  - apiGroups:
+      - ""
+    resources:
+      - secrets
+    verbs:
+      - get
+      - deletecollection
+  {{- end }}
   - apiGroups:
       - batch
     resources:
@@ -1164,15 +1208,33 @@ rules:
       - ""
     resources:
       - pods
-      - configmaps
-      - secrets
-      - persistentvolumeclaims
     verbs:
       - get
       - watch
-      - patch
-      - update
       - list
+      - delete
+      - deletecollection
+  - apiGroups:
+      - ""
+    resources:
+      - configmaps
+    verbs:
+      - get
+      - list
+      - watch
+      - create
+      - update
+      - patch
+      - delete
+      - deletecollection
+  - apiGroups:
+      - ""
+    resources:
+      - persistentvolumeclaims
+    verbs:
+      - get
+      - list
+      - watch
       - create
       - delete
       - deletecollection

@@ -157,7 +157,9 @@ func ImageInspector() imageinspector.Inspector {
 	return imageinspector.NewInspector(
 		config2.Config().Worker.DefaultRegistry,
 		imageinspector.NewCraneFetcher(config2.Config().Worker.InsecureRegistries...),
-		imageinspector.NewSecretFetcher(secretClient, cache.NewInMemoryCache[*corev1.Secret](), imageinspector.WithSecretCacheTTL(config2.Config().Worker.ImageInspectorPersistenceCacheTTL)),
+		// The job service account may not read Secrets, so the pull secrets come from the files the processor mounts.
+		imageinspector.NewFileSecretFetcher(imageinspector.PullSecretsMountPath,
+			imageinspector.NewSecretFetcher(secretClient, cache.NewInMemoryCache[*corev1.Secret](), imageinspector.WithSecretCacheTTL(config2.Config().Worker.ImageInspectorPersistenceCacheTTL))),
 		inspectorStorages...,
 	)
 }

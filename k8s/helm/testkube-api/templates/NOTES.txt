@@ -18,3 +18,8 @@
   echo "Visit http://127.0.0.1:8088 to use your application"
   kubectl --namespace {{ .Release.Namespace }} port-forward $POD_NAME 8088:$CONTAINER_PORT
 {{- end }}
+{{- if .Values.legacyJobSecretsAccess }}
+
+WARNING: legacyJobSecretsAccess is on, so the job service account can read the Secrets of the execution namespaces. It is
+only for agent, toolkit and init images older than this chart. Turn it off once the images are up to date.
+{{- end }}

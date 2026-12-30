@@ -1,6 +1,7 @@
 package common
 
 import (
+	"encoding/base64"
 	"strings"
 	"testing"
 
@@ -142,4 +143,39 @@ func Test_decideDemoAgentSecretKey(t *testing.T) {
 		assert.False(t, generate)
 		assert.Equal(t, "", reuseKey)
 	})
+}
+
+func Test_demoRunnerSecretKey(t *testing.T) {
+	t.Parallel()
+
+	const key = "tkckey_agent_existingexistingexistingexist0123"
+	tests := map[string]struct {
+		value, secretName, secretData string
+		want                          string
+		wantErr                       bool
+	}{
+		"plain value of an older chart": {value: key, want: key},
+		"key in a Secret":               {secretName: "creds", secretData: base64.StdEncoding.EncodeToString([]byte(key)), want: key},
+		"no key at all":                 {},
+		"unreadable Secret data":        {secretName: "creds", secretData: "%", wantErr: true},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			got, cliErr := demoRunnerSecretKey(func(args ...string) (string, *CLIError) {
+				query := strings.Join(args, " ")
+				switch {
+				case strings.HasPrefix(query, "get secret creds "):
+					return tt.secretData, nil
+				case strings.HasSuffix(query, ".valueFrom.secretKeyRef.name}"):
+					return tt.secretName, nil
+				default:
+					return tt.value, nil
+				}
+			})
+			assert.Equal(t, tt.wantErr, cliErr != nil)
+			assert.Equal(t, tt.want, got)
+		})
+	}
 }

@@ -89,7 +89,7 @@ tests:
             name: TESTKUBE_REGISTRY
             value: ""
 
-  - it: passes runner credentials as direct env vars when set inline
+  - it: passes the runner identity as plain env vars and its key through a Secret when set inline
     set:
       runner.id: agent-123
       runner.orgId: org-456
@@ -115,7 +115,13 @@ tests:
           path: spec.template.spec.containers[0].env
           content:
             name: TESTKUBE_PRO_API_KEY
-            value: shhh
+            valueFrom:
+              secretKeyRef:
+                name: tk-testkube-runner-agent-credentials
+                key: TESTKUBE_PRO_API_KEY
+      - matchRegex:
+          path: spec.template.metadata.annotations["checksum/credentials"]
+          pattern: '^[0-9a-f]{64}$'
 
   - it: reads runner credentials from secretRef when provided
     set:
@@ -213,7 +219,10 @@ tests:
           path: spec.template.spec.containers[0].env
           content:
             name: TESTKUBE_PRO_AGENT_REGISTRATION_TOKEN
-            value: tok-abc123
+            valueFrom:
+              secretKeyRef:
+                name: tk-testkube-runner-agent-credentials
+                key: TESTKUBE_PRO_AGENT_REGISTRATION_TOKEN
       - contains:
           path: spec.template.spec.containers[0].env
           content:

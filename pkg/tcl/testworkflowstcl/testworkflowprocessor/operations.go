@@ -287,6 +287,7 @@ func ProcessParallel(_ testworkflowprocessor.InternalProcessor, layer testworkfl
 
 	stage := stage.NewContainerStage(layer.NextRef(), container.CreateChild())
 	stage.SetCategory("Run in parallel")
+	stage.SetStartsWorkers(true)
 
 	// Allow to combine it within other containers
 	stage.SetPure(true)
@@ -332,6 +333,7 @@ func ProcessServicesStart(_ testworkflowprocessor.InternalProcessor, layer testw
 
 	stage := stage.NewContainerStage(layer.NextRef(), container.CreateChild())
 	stage.SetCategory("Start services")
+	stage.SetStartsWorkers(true)
 
 	// Allow to combine it within other containers
 	stage.SetPure(true)
@@ -390,6 +392,8 @@ func ProcessServicesStop(_ testworkflowprocessor.InternalProcessor, layer testwo
 	stage := stage.NewContainerStage(layer.NextRef(), container.CreateChild())
 	stage.SetCondition("always") // TODO: actually, it's enough to do it when "Start services" is not skipped
 	stage.SetCategory("Stop services")
+
+	stage.SetStopsServices(true)
 
 	// Allow to combine it within other containers
 	stage.SetPure(true)

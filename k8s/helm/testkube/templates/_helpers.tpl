@@ -154,6 +154,13 @@ app.kubernetes.io/name: testkube-convert
 {{- end }}
 
 {{/*
+Secret with the DSNs of the convert Job that are given as plain values
+*/}}
+{{- define "testkube.convert.credentialsName" -}}
+{{- printf "%s-convert-credentials" .Release.Name -}}
+{{- end }}
+
+{{/*
 Convert Job MongoDB environment.
 
 Sourced from the testkube-api subchart values rather than from a dedicated
@@ -164,15 +171,15 @@ once the API has been pointed at PostgreSQL.
 */}}
 {{- define "testkube.convert.mongoEnv" -}}
 {{- $mongo := (index .Values "testkube-api").mongodb -}}
+{{- if $mongo.secretName }}
 - name: API_MONGO_DSN
-  {{- if $mongo.secretName }}
   valueFrom:
     secretKeyRef:
       name: {{ $mongo.secretName }}
       key: {{ required "testkube-api.mongodb.secretKey is required when secretName is set" $mongo.secretKey }}
-  {{- else }}
-  value: {{ required "testkube-api.mongodb.dsn is required to run the convert Job" $mongo.dsn | quote }}
-  {{- end }}
+{{- else }}
+{{ include "testkube-api.credentials.env" (dict "secret" (include "testkube.convert.credentialsName" .) "name" "API_MONGO_DSN" "value" (required "testkube-api.mongodb.dsn is required to run the convert Job" $mongo.dsn)) }}
+{{- end }}
 {{- with $mongo.dbType }}
 - name: API_MONGO_DB_TYPE
   value: {{ . | quote }}
@@ -188,15 +195,15 @@ Convert Job PostgreSQL environment.
 */}}
 {{- define "testkube.convert.postgresEnv" -}}
 {{- $postgres := (index .Values "testkube-api").postgresql -}}
+{{- if $postgres.secretName }}
 - name: API_POSTGRES_DSN
-  {{- if $postgres.secretName }}
   valueFrom:
     secretKeyRef:
       name: {{ $postgres.secretName }}
       key: {{ required "testkube-api.postgresql.secretKey is required when secretName is set" $postgres.secretKey }}
-  {{- else }}
-  value: {{ required "testkube-api.postgresql.dsn is required to run the convert Job" $postgres.dsn | quote }}
-  {{- end }}
+{{- else }}
+{{ include "testkube-api.credentials.env" (dict "secret" (include "testkube.convert.credentialsName" .) "name" "API_POSTGRES_DSN" "value" (required "testkube-api.postgresql.dsn is required to run the convert Job" $postgres.dsn)) }}
+{{- end }}
 {{- end }}
 
 {{/*

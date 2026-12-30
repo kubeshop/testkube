@@ -422,6 +422,7 @@ func (p *processor) Bundle(ctx context.Context, workflow *testworkflowsv1.TestWo
 	if err != nil {
 		return nil, errors.Wrap(err, "analyzing Kubernetes container operations")
 	}
+	action.MarkPullSecretSteps(actions, len(workflowPullSecrets(podConfig.ImagePullSecrets, workflow.Spec)) > 0)
 	usesToolkit := false
 	for _, a := range actions {
 		if a.Type() == lite.ActionTypeExecute && a.Execute.Toolkit {
@@ -648,6 +649,9 @@ func (p *processor) Bundle(ctx context.Context, workflow *testworkflowsv1.TestWo
 	AnnotateControlledBy(&podSpec, options.Config.Resource.RootId, options.Config.Resource.Id)
 	podSpec.Spec.InitContainers = containers[:len(containers)-1]
 	podSpec.Spec.Containers = containers[len(containers)-1:]
+
+	// Service account token and pull secrets, see clusteraccess.go
+	limitClusterAccess(options.Config.Worker, &podSpec.Spec, actionGroups, workflow.Spec)
 
 	// Build job spec
 	// TODO: Add ownerReferences in case of parent pod?

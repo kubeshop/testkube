@@ -31,7 +31,7 @@ runner:
   orgId: ""
   ## Environment ID
   envId: ""
-  ## Secret Key
+  ## Secret Key. The chart keeps it in a Secret; use secretRef to bring your own.
   secret: ""
   ## Retrieve credential information from an existing secret
   secretRef:
@@ -304,6 +304,15 @@ analyticsEnabled: true
 
 ## allow using low-security fields for test workflow pod and container configurations
 allowLowSecurityFields: false
+
+## Mount the service account token in every workflow pod. By default only a pod with a parallel step or services gets it,
+## or one whose workflow names a service account other than the default one.
+allowStepServiceAccountToken: false
+
+## Temporary: give the job service account back the rights on Secrets that images from before the narrowed role need (get
+## and deletecollection). Without them, their toolkit fails every workflow with services. Turn it on when the images are
+## older than the chart, or while executions with services run during the upgrade, and off again afterwards.
+legacyJobSecretsAccess: false
 
 ## default sizeLimit for internally generated emptyDir volumes (e.g. "256Mi", "1Gi")
 ## set this if your cluster enforces sizeLimit on emptyDir volumes via admission policies

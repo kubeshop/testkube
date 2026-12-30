@@ -115,6 +115,10 @@ type WorkerConfig struct {
 	DisableResourceMetrics bool                   `json:"m,omitempty"`
 	EmptyDirSizeLimit      string                 `json:"z,omitempty"`
 
+	// AllowStepServiceAccountToken mounts the service account token in every pod. The toolkit runs the processor again for
+	// parallel steps and services, so it travels with the worker config.
+	AllowStepServiceAccountToken bool `json:"at,omitempty"`
+
 	DefaultImagePullPolicy string                  `json:"Y,omitempty"`
 	DefaultRunnerResources ContainerResourceConfig `json:"D,omitempty"`
 

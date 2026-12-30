@@ -77,10 +77,13 @@ func buildKubernetesWorkerConfig(cfg *testworkflowconfig.InternalConfig, debug b
 		CommonEnvVariables:     cfg.Worker.CommonEnvVariables,
 		LogAbortedDetails:      debug,
 		AllowLowSecurityFields: cfg.Worker.AllowLowSecurityFields,
-		DisableResourceMetrics: cfg.Worker.DisableResourceMetrics,
-		EmptyDirSizeLimit:      cfg.Worker.EmptyDirSizeLimit,
-		DefaultImagePullPolicy: cfg.Worker.DefaultImagePullPolicy,
-		DefaultRunnerResources: cfg.Worker.DefaultRunnerResources,
+		// The pods of a parallel step or a service follow the same token rule as their parent.
+		AllowStepServiceAccountToken: cfg.Worker.AllowStepServiceAccountToken,
+		SkipSecretsCleanup:           true,
+		DisableResourceMetrics:       cfg.Worker.DisableResourceMetrics,
+		EmptyDirSizeLimit:            cfg.Worker.EmptyDirSizeLimit,
+		DefaultImagePullPolicy:       cfg.Worker.DefaultImagePullPolicy,
+		DefaultRunnerResources:       cfg.Worker.DefaultRunnerResources,
 		TLSRetry: controller.TLSRetryConfig{
 			MaxAttempts:  cfg.Worker.LogsTLSRetryMaxAttempts,
 			InitialDelay: cfg.Worker.LogsTLSRetryInitialDelay,

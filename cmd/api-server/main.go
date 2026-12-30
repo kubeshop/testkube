@@ -604,6 +604,7 @@ func main() {
 	if mode == common.ModeAgent {
 		testWorkflowProcessor = presets.NewPro(inspector)
 	}
+	services.WarnAboutLegacyJobSecretsAccess(cfg, log.DefaultLogger)
 	executionWorker := services.CreateExecutionWorker(clientset, cfg, clusterId, proContext.Agent.ID, serviceAccountNames, testWorkflowProcessor, map[string]string{
 		testworkflowconfig.FeatureFlagCloudStorage: fmt.Sprintf("%v", cfg.FeatureCloudStorage),
 	}, commonEnvVariables, true, defaultExecutionNamespace)

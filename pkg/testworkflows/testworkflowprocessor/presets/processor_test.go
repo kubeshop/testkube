@@ -228,10 +228,11 @@ func TestProcessBasic(t *testing.T) {
 					},
 				},
 				Spec: corev1.PodSpec{
-					RestartPolicy:      corev1.RestartPolicyNever,
-					EnableServiceLinks: common.Ptr(false),
-					Volumes:            volumes,
-					InitContainers:     []corev1.Container{},
+					AutomountServiceAccountToken: common.Ptr(false),
+					RestartPolicy:                corev1.RestartPolicyNever,
+					EnableServiceLinks:           common.Ptr(false),
+					Volumes:                      volumes,
+					InitContainers:               []corev1.Container{},
 					Containers: []corev1.Container{
 						{
 							Name:            "1",
@@ -356,9 +357,10 @@ func TestProcessShellWithNonStandardImage(t *testing.T) {
 					},
 				},
 				Spec: corev1.PodSpec{
-					RestartPolicy:      corev1.RestartPolicyNever,
-					EnableServiceLinks: common.Ptr(false),
-					Volumes:            volumes,
+					AutomountServiceAccountToken: common.Ptr(false),
+					RestartPolicy:                corev1.RestartPolicyNever,
+					EnableServiceLinks:           common.Ptr(false),
+					Volumes:                      volumes,
 					InitContainers: []corev1.Container{
 						{
 							Name:            "1",
@@ -569,10 +571,11 @@ func TestProcessBasicEnvReference(t *testing.T) {
 	}
 	wantEnv = append(append(wantEnv, newResourceEnvVars("1")...), newRuntimeEnvVar("1"))
 	wantPod := corev1.PodSpec{
-		RestartPolicy:      corev1.RestartPolicyNever,
-		EnableServiceLinks: common.Ptr(false),
-		Volumes:            volumes,
-		InitContainers:     []corev1.Container{},
+		AutomountServiceAccountToken: common.Ptr(false),
+		RestartPolicy:                corev1.RestartPolicyNever,
+		EnableServiceLinks:           common.Ptr(false),
+		Volumes:                      volumes,
+		InitContainers:               []corev1.Container{},
 		Containers: []corev1.Container{
 			{
 				Name:            "1",
@@ -665,9 +668,10 @@ func TestProcessMultipleSteps(t *testing.T) {
 	}
 	wantEnv2 = append(append(wantEnv2, newResourceEnvVars("2")...), newRuntimeEnvVar("2"))
 	want := corev1.PodSpec{
-		RestartPolicy:      corev1.RestartPolicyNever,
-		EnableServiceLinks: common.Ptr(false),
-		Volumes:            volumes,
+		AutomountServiceAccountToken: common.Ptr(false),
+		RestartPolicy:                corev1.RestartPolicyNever,
+		EnableServiceLinks:           common.Ptr(false),
+		Volumes:                      volumes,
 		InitContainers: []corev1.Container{
 			{
 				Name:            "1",
@@ -817,9 +821,10 @@ func TestProcessNestedSteps(t *testing.T) {
 	}
 	wantEnv4 = append(append(wantEnv4, newResourceEnvVars("4")...), newRuntimeEnvVar("4"))
 	want := corev1.PodSpec{
-		RestartPolicy:      corev1.RestartPolicyNever,
-		EnableServiceLinks: common.Ptr(false),
-		Volumes:            volumes,
+		AutomountServiceAccountToken: common.Ptr(false),
+		RestartPolicy:                corev1.RestartPolicyNever,
+		EnableServiceLinks:           common.Ptr(false),
+		Volumes:                      volumes,
 		InitContainers: []corev1.Container{
 			{
 				Name:            "1",
@@ -920,9 +925,10 @@ func TestProcessLocalContent(t *testing.T) {
 	}
 	wantEnv2 = append(append(wantEnv2, newResourceEnvVars("2")...), newRuntimeEnvVar("2"))
 	want := corev1.PodSpec{
-		RestartPolicy:      corev1.RestartPolicyNever,
-		EnableServiceLinks: common.Ptr(false),
-		Volumes:            volumes,
+		AutomountServiceAccountToken: common.Ptr(false),
+		RestartPolicy:                corev1.RestartPolicyNever,
+		EnableServiceLinks:           common.Ptr(false),
+		Volumes:                      volumes,
 		InitContainers: []corev1.Container{
 			{
 				Name:            "1",
@@ -1005,9 +1011,10 @@ func TestProcessGlobalContent(t *testing.T) {
 	}
 	wantEnv2 = append(append(wantEnv2, newResourceEnvVars("2")...), newRuntimeEnvVar("2"))
 	want := corev1.PodSpec{
-		RestartPolicy:      corev1.RestartPolicyNever,
-		EnableServiceLinks: common.Ptr(false),
-		Volumes:            volumes,
+		AutomountServiceAccountToken: common.Ptr(false),
+		RestartPolicy:                corev1.RestartPolicyNever,
+		EnableServiceLinks:           common.Ptr(false),
+		Volumes:                      volumes,
 		InitContainers: []corev1.Container{
 			{
 				Name:            "1",

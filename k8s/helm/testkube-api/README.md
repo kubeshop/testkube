@@ -21,6 +21,8 @@ A Helm chart for Testkube api
 | additionalVolumes | list | `[]` |  |
 | affinity | object | `{}` |  |
 | allowLowSecurityFields |  bool | `false` |  |
+| allowStepServiceAccountToken | bool | `false` | Mount the service account token in every workflow pod, also when no step needs it. |
+| legacyJobSecretsAccess | bool | `false` | Temporary: give the job service account back the rights on Secrets that images older than the chart need. |
 | analyticsEnabled | bool | `true` |  |
 | autoscaling.annotations | object | `{}` |  |
 | autoscaling.enabled | bool | `false` |  |

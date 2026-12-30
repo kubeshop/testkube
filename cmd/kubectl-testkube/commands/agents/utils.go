@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Masterminds/semver/v3"
 	"github.com/gookit/color"
 	"github.com/pkg/errors"
 	"github.com/spf13/cobra"
@@ -640,6 +641,18 @@ type ControlPlaneConfig struct {
 	Agent          cloudclient.Agent
 }
 
+// firstVersionWithoutSecretsAccess is the first release whose toolkit works without rights on Secrets.
+var firstVersionWithoutSecretsAccess = semver.MustParse("2.18.0-0")
+
+// setLegacyJobSecretsAccess gives the job service account the Secrets rights that images older than the installed
+// chart, which is always the latest one, still need. A version that is not semantic counts as current.
+func setLegacyJobSecretsAccess(values map[string]interface{}, version string) {
+	v, err := semver.NewVersion(version)
+	if err == nil && v.LessThan(firstVersionWithoutSecretsAccess) {
+		values["legacyJobSecretsAccess"] = true
+	}
+}
+
 func CreateHelmOptions(
 	controlPlane ControlPlaneConfig,
 	installationNamespace string,
@@ -694,6 +707,7 @@ func CreateHelmOptions(
 		values["image.tag"] = version
 		values["twToolkitImage.tag"] = version
 		values["twInitImage.tag"] = version
+		setLegacyJobSecretsAccess(values, version)
 	}
 	return common2.HelmGenericOptions{
 		DryRun:         dryRun,
@@ -729,6 +743,7 @@ func CreateRunnerHelmOptions(
 		values["images.agent.tag"] = version
 		values["images.toolkit.tag"] = version
 		values["images.init.tag"] = version
+		setLegacyJobSecretsAccess(values, version)
 	}
 	return common2.HelmGenericOptions{
 		DryRun:         dryRun,

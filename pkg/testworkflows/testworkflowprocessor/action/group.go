@@ -62,6 +62,61 @@ func getContainerConfigs(actions actiontypes.ActionList) (configs []testworkflow
 	return
 }
 
+// MarkPullSecretSteps marks the steps that start parallel workers or services, when the workflow has pull secrets.
+func MarkPullSecretSteps(actions actiontypes.ActionList, hasPullSecrets bool) {
+	for i := range actions {
+		if actions[i].Execute != nil {
+			actions[i].Execute.ReadsPullSecrets = hasPullSecrets && actions[i].Execute.StartsWorkers
+		}
+	}
+}
+
+// NeedsKubernetes reports whether any step in the containers of a pod calls the Kubernetes API.
+func NeedsKubernetes(groups actiontypes.ActionGroups) bool {
+	for i := range groups {
+		for j := range groups[i] {
+			if groups[i][j].Execute != nil && groups[i][j].Execute.NeedsKubernetes {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// pullSecretSteps reports whether the actions run a step that reads the pull secrets, and whether they run any other.
+func pullSecretSteps(actions actiontypes.ActionList) (reads, other bool) {
+	for i := range actions {
+		if actions[i].Execute != nil {
+			reads = reads || actions[i].Execute.ReadsPullSecrets
+			other = other || !actions[i].Execute.ReadsPullSecrets
+		}
+	}
+	return
+}
+
+// ReadsPullSecrets reports whether a container group runs a step that reads the pull secrets from files.
+func ReadsPullSecrets(actions actiontypes.ActionList) bool {
+	reads, _ := pullSecretSteps(actions)
+	return reads
+}
+
+// mustStayApart reports whether two groups may not share a container: one reads the pull secrets and the other runs
+// any other step, such as a user command, that could read them too.
+func mustStayApart(g1, g2 actiontypes.ActionList) bool {
+	r1, o1 := pullSecretSteps(g1)
+	r2, o2 := pullSecretSteps(g2)
+	return (r1 && o2) || (r2 && o1)
+}
+
+// mergeablePurity returns the purity of two groups for the merge. Groups that must stay apart count as not pure, so they
+// never share a container.
+func mergeablePurity(g1, g2 actiontypes.ActionList, p1, p2 bool) (bool, bool) {
+	if mustStayApart(g1, g2) {
+		return false, false
+	}
+	return p1, p2
+}
+
 func Group(actions actiontypes.ActionList, isolatedContainers bool) (groups actiontypes.ActionGroups) {
 	// Detect "start" and "execute" instructions
 	startIndexes := make([]int, 0)
@@ -129,6 +184,7 @@ merging:
 		// Analyze consecutive groups
 		g1, p1 := getContainerConfigs(groups[i])
 		g2, p2 := getContainerConfigs(groups[i+1])
+		p1, p2 = mergeablePurity(groups[i], groups[i+1], p1, p2)
 
 		// The groups are not pure
 		if !p1 && !p2 {
