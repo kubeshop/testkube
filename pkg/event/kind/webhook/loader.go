@@ -54,7 +54,7 @@ type WebhooksLoader struct {
 	testWorkflowResultsRepository testworkflow.Repository
 	webhookResultsRepository      cloudwebhook.WebhookRepository
 	webhookTemplateClient         executorsclientv1.WebhookTemplatesInterface
-	secretClient                  secret.Interface
+	secretClient                  secret.Getter
 	metrics                       v1.Metrics
 	envs                          map[string]string
 	dashboardURI                  string
@@ -95,7 +95,7 @@ func WithWebhookTemplateClient(client executorsclientv1.WebhookTemplatesInterfac
 }
 
 // WithSecretClient sets the secret client
-func WithSecretClient(client secret.Interface) WebhookLoaderOption {
+func WithSecretClient(client secret.Getter) WebhookLoaderOption {
 	return func(loader *WebhooksLoader) {
 		loader.secretClient = client
 	}

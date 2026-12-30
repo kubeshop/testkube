@@ -98,7 +98,7 @@ type WebhookListener struct {
 	// Optional fields
 	testWorkflowResultsRepository testworkflow.Repository
 	webhookResultsRepository      cloudwebhook.WebhookRepository
-	secretClient                  secret.Interface
+	secretClient                  secret.Getter
 	metrics                       v1.Metrics
 	envs                          map[string]string
 	dashboardURI                  string
@@ -124,7 +124,7 @@ func listenerWithWebhookResultsRepository(repo cloudwebhook.WebhookRepository) W
 }
 
 // listenerWithSecretClient configures the secret client for the webhook listener.
-func listenerWithSecretClient(secretClient secret.Interface) WebhookListenerOption {
+func listenerWithSecretClient(secretClient secret.Getter) WebhookListenerOption {
 	return func(wl *WebhookListener) {
 		wl.secretClient = secretClient
 	}
@@ -363,8 +363,15 @@ func (l *WebhookListener) Notify(event testkube.Event) (result testkube.EventRes
 
 	body := bytes.NewBuffer([]byte{})
 
+	config, err := l.resolveConfig(event)
+	if err != nil {
+		log.Errorw("webhook config resolution error", "error", err)
+		result = testkube.NewFailedEventResult(event.Id, err)
+		return
+	}
+
 	var uri []byte
-	uri, err = l.processTemplate("uri", l.Uri, event)
+	uri, err = l.processTemplate("uri", l.Uri, event, config)
 	if err != nil {
 		log.Errorw("uri template processing error", "error", err)
 		result = testkube.NewFailedEventResult(event.Id, err)
@@ -373,7 +380,7 @@ func (l *WebhookListener) Notify(event testkube.Event) (result testkube.EventRes
 
 	if l.payloadTemplate != "" {
 		var data []byte
-		data, err = l.processTemplate("payload", l.payloadTemplate, event)
+		data, err = l.processTemplate("payload", l.payloadTemplate, event, config)
 		if err != nil {
 			log.Errorw("payload template processing error", "error", err)
 			result = testkube.NewFailedEventResult(event.Id, err)
@@ -409,7 +416,7 @@ func (l *WebhookListener) Notify(event testkube.Event) (result testkube.EventRes
 	for key, value := range l.headers {
 		values := []*string{&key, &value}
 		for i := range values {
-			data, err := l.processTemplate("header", *values[i], event)
+			data, err := l.processTemplate("header", *values[i], event, config)
 			if err != nil {
 				log.Errorw("header template processing error", "error", err)
 				result = testkube.NewFailedEventResult(event.Id, err)
@@ -519,7 +526,7 @@ func (l *WebhookListener) Group() string {
 // credentialPattern matches {{credential("name")}} or {{credential('name')}} patterns
 var credentialPattern = regexp.MustCompile(`\{\{credential\(["']([^"']+)["']\)\}\}`)
 
-func (l *WebhookListener) processTemplate(field, body string, event testkube.Event) ([]byte, error) {
+func (l *WebhookListener) processTemplate(field, body string, event testkube.Event, config map[string]string) ([]byte, error) {
 	log := l.Log.With(event.Log()...)
 
 	// Pre-process template to convert function call syntax to Go template syntax
@@ -566,6 +573,20 @@ func (l *WebhookListener) processTemplate(field, body string, event testkube.Eve
 		log.Errorw(fmt.Sprintf("creating webhook %s error", field), "error", err)
 		return nil, err
 	}
+
+	var buffer bytes.Buffer
+	if err = tmpl.ExecuteTemplate(&buffer, field, NewTemplateVars(event, l.dashboardURI, l.orgID, l.envID, config)); err != nil {
+		log.Errorw(fmt.Sprintf("executing webhook %s error", field), "error", err)
+		return nil, err
+	}
+
+	return buffer.Bytes(), nil
+}
+
+// resolveConfig builds the config values of the webhook once for a notification. It reads each secret
+// reference once, so a notification does not read a secret again for each templated field.
+func (l *WebhookListener) resolveConfig(event testkube.Event) (map[string]string, error) {
+	log := l.Log.With(event.Log()...)
 
 	config := make(map[string]string)
 	for key, val := range l.config {
@@ -624,14 +645,7 @@ func (l *WebhookListener) processTemplate(field, body string, event testkube.Eve
 			}
 		}
 	}
-
-	var buffer bytes.Buffer
-	if err = tmpl.ExecuteTemplate(&buffer, field, NewTemplateVars(event, l.dashboardURI, l.orgID, l.envID, config)); err != nil {
-		log.Errorw(fmt.Sprintf("executing webhook %s error", field), "error", err)
-		return nil, err
-	}
-
-	return buffer.Bytes(), nil
+	return config, nil
 }
 
 func (l *WebhookListener) hasBecomeState(event testkube.Event) (bool, error) {
