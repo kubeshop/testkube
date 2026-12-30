@@ -3,7 +3,9 @@ package scheduling
 import (
 	"context"
 	"testing"
+	"time"
 
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -52,5 +54,60 @@ func TestPostgresStopExecution_Integration(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// The scheduler claims the execution while a stop is on its way: the stop has to wait for the claim and then stop the
+// started execution.
+func TestPostgresStopExecution_ClaimedMeanwhile_Integration(t *testing.T) {
+	test.IntegrationTest(t)
+	db, _ := testpostgres.PreparePostgresTestDatabase(t, "stop_claimed_execution")
+	db.Queries = sqlc.New(db.Pool)
+	controller := NewPostgresExecutionController(db)
+	repo := postgres.NewPostgresRepository(db.Pool)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	for _, action := range []struct {
+		name    string
+		stop    func(context.Context, string) error
+		outcome testkube.TestWorkflowStatus
+	}{
+		{"abort", controller.AbortExecution, testkube.ABORTED_TestWorkflowStatus},
+		{"cancel", controller.CancelExecution, testkube.CANCELED_TestWorkflowStatus},
+	} {
+		t.Run(action.name, func(t *testing.T) {
+			exec := fixtures.NewExecution("stop-test", fixtures.WithStatus(testkube.ASSIGNED_TestWorkflowStatus))
+			require.NoError(t, repo.Insert(ctx, exec))
+
+			claim, err := db.Pool.Begin(ctx)
+			require.NoError(t, err)
+			defer claim.Rollback(ctx)
+			queries := db.WithTx(claim)
+			claimed, err := queries.ClaimExecutionsToStart(ctx, []string{exec.Id})
+			require.NoError(t, err)
+			require.Equal(t, []string{exec.Id}, claimed)
+			require.NoError(t, queries.StampExecutionsDispatched(ctx, sqlc.StampExecutionsDispatchedParams{
+				ExecutionIds: claimed,
+				StatusAt:     pgtype.Timestamptz{Time: time.Now(), Valid: true},
+			}))
+
+			stopped := make(chan error, 1)
+			go func() { stopped <- action.stop(ctx, exec.Id) }()
+			require.Eventually(t, func() bool {
+				var waiting int
+				err := db.Pool.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity
+					WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&waiting)
+				return err == nil && waiting == 1
+			}, 10*time.Second, 10*time.Millisecond)
+			require.NoError(t, claim.Commit(ctx))
+			require.NoError(t, <-stopped)
+
+			got, err := repo.Get(ctx, exec.Id)
+			require.NoError(t, err)
+			require.NotNil(t, got.Result)
+			assert.Equal(t, fixtures.Ptr(testkube.STOPPING_TestWorkflowStatus), got.Result.Status)
+			assert.Equal(t, &action.outcome, got.Result.PredictedStatus)
+		})
 	}
 }

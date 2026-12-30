@@ -364,6 +364,19 @@ func (q *Queries) GetExecutionForceCancel(ctx context.Context, executionID strin
 	return i, err
 }
 
+const lockExecutionResult = `-- name: LockExecutionResult :exec
+SELECT status FROM test_workflow_results
+WHERE execution_id = $1
+FOR UPDATE
+`
+
+// Holds the status until the transaction ends, so a claim by the scheduler can't
+// slip in between the updates of a stop. The claim locks the result first as well.
+func (q *Queries) LockExecutionResult(ctx context.Context, executionID string) error {
+	_, err := q.db.Exec(ctx, lockExecutionResult, executionID)
+	return err
+}
+
 const pauseExecution = `-- name: PauseExecution :exec
 UPDATE test_workflow_executions 
 SET status_at = $1

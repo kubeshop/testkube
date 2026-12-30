@@ -40,6 +40,13 @@ SET status = 'resuming'
 WHERE execution_id = @execution_id
   AND status = 'paused';
 
+-- name: LockExecutionResult :exec
+-- Holds the status until the transaction ends, so a claim by the scheduler can't
+-- slip in between the updates of a stop. The claim locks the result first as well.
+SELECT status FROM test_workflow_results
+WHERE execution_id = @execution_id
+FOR UPDATE;
+
 -- name: AbortExecutionRunning :exec
 UPDATE test_workflow_executions 
 SET status_at = @status_at

@@ -161,6 +161,11 @@ func (a PostgresExecutionController) AbortExecution(ctx context.Context, executi
 	qtx := a.db.WithTx(tx)
 	now := time.Now()
 
+	// Without the lock, an execution that is claimed between the two paths below would match neither
+	if err = qtx.LockExecutionResult(ctx, executionId); err != nil {
+		return fmt.Errorf("failed to lock execution result: %w", err)
+	}
+
 	// Try to abort running execution first
 	err = qtx.AbortExecutionRunning(ctx, sqlc.AbortExecutionRunningParams{
 		ExecutionID: executionId,
@@ -209,6 +214,11 @@ func (a PostgresExecutionController) CancelExecution(ctx context.Context, execut
 
 	qtx := a.db.WithTx(tx)
 	now := time.Now()
+
+	// Without the lock, an execution that is claimed between the two paths below would match neither
+	if err = qtx.LockExecutionResult(ctx, executionId); err != nil {
+		return fmt.Errorf("failed to lock execution result: %w", err)
+	}
 
 	// Try to cancel running execution first
 	err = qtx.CancelExecutionRunning(ctx, sqlc.CancelExecutionRunningParams{
