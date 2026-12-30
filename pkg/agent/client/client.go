@@ -266,21 +266,14 @@ func AddMetadata(ctx context.Context, apiKey, orgID, envID, agentID string) cont
 	return metadata.NewOutgoingContext(ctx, md)
 }
 
-// NewVeryInsecureGRPCClientDoNotUseThisClientUnlessYouAreReallySureYouKnowWhatYouAreDoing
-// creates an insecure gRPC connection to a server. By default it will create a TLS connection
-// that will perform no certificate verification, whilst this probably looks kind of like
-// a TLS connection it actually provides no security whatsoever.
-// Optionally you can choose to make your gRPC connection even less secure by setting the
-// isInsecure flag to true. In this mode the gRPC connection won't even have an unverified
-// TLS configuration and all communication will be in the clear.
-// DO NOT USE THIS FUNCTION!
-func NewVeryInsecureGRPCClientDoNotUseThisClientUnlessYouAreReallySureYouKnowWhatYouAreDoing(
+// NewGRPCConnectionWithTLSConfig creates a gRPC connection that uses tlsConfig as given.
+// A nil tlsConfig gives a connection without TLS.
+func NewGRPCConnectionWithTLSConfig(
 	ctx context.Context,
-	isInsecure bool,
+	tlsConfig *tls.Config,
 	server string,
 	logger *zap.SugaredLogger,
 ) (*grpc.ClientConn, error) {
-	// Build dial options
 	opts := append(dialOpts,
 		grpc.WithChainStreamInterceptor(
 			logging.StreamClientInterceptor(grpcutils.ZapGRPCLogger(logger.Desugar())),
@@ -290,15 +283,12 @@ func NewVeryInsecureGRPCClientDoNotUseThisClientUnlessYouAreReallySureYouKnowWha
 		),
 	)
 
-	creds := credentials.NewTLS(&tls.Config{
-		MinVersion:         tls.VersionTLS12,
-		InsecureSkipVerify: true,
-	})
-	if isInsecure {
-		creds = insecure.NewCredentials()
+	creds := insecure.NewCredentials()
+	if tlsConfig != nil {
+		creds = credentials.NewTLS(tlsConfig)
 	}
 
-	insecureDialOptions := append(opts, grpc.WithTransportCredentials(creds))
-
-	return attemptConnection(ctx, server, true, insecureDialOptions...)
+	// The caller chose one mode, so there is no other mode to try. A failed
+	// TLS handshake shows as an error of the first RPC.
+	return attemptConnection(ctx, server, true, append(opts, grpc.WithTransportCredentials(creds))...)
 }

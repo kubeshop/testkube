@@ -1,10 +1,17 @@
 package services
 
 import (
+	"encoding/pem"
+	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/kubeshop/testkube/pkg/utils/test"
 )
 
 func TestClusterDomainFromResolvConf(t *testing.T) {
@@ -22,6 +29,122 @@ func TestClusterDomainFromResolvConf(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			assert.Equal(t, tt.want, clusterDomainFromResolvConf(strings.NewReader(tt.resolvConf), "agent"))
+		})
+	}
+}
+
+func TestControlPlaneCAs(t *testing.T) {
+	certA := test.CACertificatePEM(t, "a")
+	certB := test.CACertificatePEM(t, "b")
+	keyPEM := string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: []byte("key")}))
+	largeBundle := strings.Builder{}
+	for i := 0; largeBundle.Len() <= maxRootCAsSize; i++ {
+		largeBundle.WriteString(test.CACertificatePEM(t, fmt.Sprintf("ca-%d", i)))
+	}
+
+	writeFile := func(t *testing.T, path, content string) string {
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+		require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+		return path
+	}
+	join := func(dirs ...string) string { return strings.Join(dirs, string(os.PathListSeparator)) }
+
+	tests := map[string]struct {
+		setup       func(t *testing.T, dir string) (caFile, certDirs string)
+		wantPinned  string
+		wantRoots   string
+		wantCAError string
+	}{
+		"returns nothing without a CA file or a CA directory": {
+			setup: func(t *testing.T, dir string) (string, string) { return "", "" },
+		},
+		"pins the certificates of the CA file": {
+			setup: func(t *testing.T, dir string) (string, string) {
+				return writeFile(t, filepath.Join(dir, "ca.crt"), certA), ""
+			},
+			wantPinned: certA,
+		},
+		"ignores the CA directories when a CA file is set": {
+			setup: func(t *testing.T, dir string) (string, string) {
+				writeFile(t, filepath.Join(dir, "certs", "b.pem"), certB)
+				return writeFile(t, filepath.Join(dir, "ca.crt"), certA), filepath.Join(dir, "certs")
+			},
+			wantPinned: certA,
+		},
+		"adds the certificates of each file in each CA directory to the roots": {
+			setup: func(t *testing.T, dir string) (string, string) {
+				writeFile(t, filepath.Join(dir, "one", "a.pem"), certA)
+				writeFile(t, filepath.Join(dir, "two", "b.pem"), certB)
+				return "", join(filepath.Join(dir, "one"), filepath.Join(dir, "two"))
+			},
+			wantRoots: certA + certB,
+		},
+		"keeps only the certificates of a file": {
+			setup: func(t *testing.T, dir string) (string, string) {
+				return writeFile(t, filepath.Join(dir, "ca.crt"), "text\n"+keyPEM+certA), ""
+			},
+			wantPinned: certA,
+		},
+		"adds a certificate that is in two files only once": {
+			setup: func(t *testing.T, dir string) (string, string) {
+				writeFile(t, filepath.Join(dir, "certs", "a.pem"), certA)
+				writeFile(t, filepath.Join(dir, "certs", "copy.pem"), certA)
+				return "", filepath.Join(dir, "certs")
+			},
+			wantRoots: certA,
+		},
+		"skips a CA directory that does not exist": {
+			setup: func(t *testing.T, dir string) (string, string) {
+				writeFile(t, filepath.Join(dir, "certs", "a.pem"), certA)
+				return "", join(filepath.Join(dir, "missing"), filepath.Join(dir, "certs"))
+			},
+			wantRoots: certA,
+		},
+		"skips a folder in a CA directory, such as the data folder of a Secret volume": {
+			setup: func(t *testing.T, dir string) (string, string) {
+				writeFile(t, filepath.Join(dir, "certs", "a.pem"), certA)
+				require.NoError(t, os.MkdirAll(filepath.Join(dir, "certs", "..data"), 0o755))
+				return "", filepath.Join(dir, "certs")
+			},
+			wantRoots: certA,
+		},
+		"sends no roots when the certificates of the CA directories are larger than the limit": {
+			setup: func(t *testing.T, dir string) (string, string) {
+				writeFile(t, filepath.Join(dir, "certs", "bundle.pem"), largeBundle.String())
+				return "", filepath.Join(dir, "certs")
+			},
+		},
+		"refuses the connection when the CA file does not exist": {
+			setup: func(t *testing.T, dir string) (string, string) {
+				return filepath.Join(dir, "missing.crt"), ""
+			},
+			wantCAError: "read the CA file",
+		},
+		"refuses the connection when the CA file has no certificate": {
+			setup: func(t *testing.T, dir string) (string, string) {
+				return writeFile(t, filepath.Join(dir, "ca.crt"), keyPEM), ""
+			},
+			wantCAError: "has no PEM certificate",
+		},
+		"refuses the connection when the certificates of the CA file are larger than the limit": {
+			setup: func(t *testing.T, dir string) (string, string) {
+				return writeFile(t, filepath.Join(dir, "ca.crt"), largeBundle.String()), ""
+			},
+			wantCAError: "are larger than 32768 bytes",
+		},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			caFile, certDirs := tt.setup(t, t.TempDir())
+			pinned, roots, caError := controlPlaneCAs(caFile, certDirs)
+			assert.Equal(t, tt.wantPinned, pinned)
+			assert.Equal(t, tt.wantRoots, roots)
+			if tt.wantCAError == "" {
+				assert.Empty(t, caError)
+			} else {
+				assert.Contains(t, caError, tt.wantCAError)
+			}
 		})
 	}
 }
