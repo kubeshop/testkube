@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/klauspost/compress/gzip"
 	"github.com/klauspost/compress/zstd"
 	"github.com/klauspost/pgzip"
 	"github.com/pkg/errors"
@@ -31,17 +32,14 @@ const copyBufferSize = 1 << 20
 
 const (
 	// compressBlockSize is how much input one thread compresses at a time.
-	compressBlockSize = 1 << 20
+	compressBlockSize = 256 << 10
 	// maxCompressThreads limits the memory and the CPU of a pack. A container without a
 	// CPU limit sees every CPU of its node.
 	maxCompressThreads = 4
 
-	// The read-ahead of an unpack. It stays small, because one transfer server can unpack
-	// the archives of many workers at the same time.
-	readAheadBlockSize = 256 << 10
-	readAheadBlocks    = 4
-
 	zstdMagic = "\x28\xb5\x2f\xfd"
+	// zstdWindow is how far back a match can be. It decides the memory of each thread.
+	zstdWindow = 1 << 20
 	// maxZstdWindow limits the memory that an archive can request from its reader.
 	maxZstdWindow = 32 << 20
 )
@@ -66,26 +64,34 @@ func WithZstd() PackOption {
 // newCompressor compresses blocks in parallel into one ordinary gzip or zstd stream.
 func newCompressor(stream io.Writer, useZstd bool) (io.WriteCloser, error) {
 	threads := min(runtime.GOMAXPROCS(0), maxCompressThreads)
-	if useZstd {
-		return zstd.NewWriter(stream,
-			zstd.WithEncoderConcurrency(threads),
-			zstd.WithConcurrentBlocks(true),
-			zstd.WithWindowSize(compressBlockSize))
+	if !useZstd {
+		writer := pgzip.NewWriter(stream)
+		return writer, writer.SetConcurrency(compressBlockSize, threads)
 	}
-	writer := pgzip.NewWriter(stream)
-	return writer, writer.SetConcurrency(compressBlockSize, threads)
+	// Go reports two CPUs also for a container with a limit of one or less. There, a second
+	// thread gives no speed, and its buffers can be too much for the memory limit.
+	if threads <= 2 {
+		threads = 1
+	}
+	return zstd.NewWriter(stream,
+		zstd.WithEncoderConcurrency(threads),
+		zstd.WithConcurrentBlocks(threads > 1),
+		zstd.WithWindowSize(zstdWindow))
 }
 
-// newDecompressor reads a gzip or a zstd stream ahead of its consumer. The first bytes
-// decide the format, so the caller does not need the name of the archive.
+// newDecompressor reads a gzip or a zstd stream. The first bytes decide the format, so the
+// caller does not need the name of the archive.
 func newDecompressor(stream io.Reader) (io.ReadCloser, error) {
 	buffered := bufio.NewReader(stream)
 	// A stream that is too short to have a format fails in the gzip reader.
 	if magic, _ := buffered.Peek(len(zstdMagic)); string(magic) != zstdMagic {
-		return pgzip.NewReaderN(buffered, readAheadBlockSize, readAheadBlocks)
+		return gzip.NewReader(buffered)
 	}
+	// One thread is as fast as more, because the file writes are the slower part. It also
+	// starts no goroutine that could still read the stream after a failed unpack.
 	decoder, err := zstd.NewReader(buffered,
-		zstd.WithDecoderConcurrency(min(runtime.GOMAXPROCS(0), maxCompressThreads)),
+		zstd.WithDecoderConcurrency(1),
+		zstd.WithDecoderLowmem(true),
 		zstd.WithDecoderMaxWindow(maxZstdWindow))
 	if err != nil {
 		return nil, err
@@ -367,9 +373,6 @@ func (e *UnpackLimitError) Error() string {
 // by a regular file 'dep/etc/x', whose own name contains neither '..' nor a leading
 // slash. Writing that second entry with os.OpenFile would follow the link straight out
 // of the destination. os.Root refuses it instead, and refuses the whole class with it.
-//
-// The stream is read ahead, so one read can still be in progress after the return. The
-// caller must not use the stream again, only close it.
 func UnpackTarball(dirPath string, stream io.Reader, opts ...UnpackOption) error {
 	var options UnpackOptions
 	for _, opt := range opts {
@@ -388,16 +391,13 @@ func UnpackTarball(dirPath string, stream io.Reader, opts ...UnpackOption) error
 	defer root.Close()
 
 	// Process the files
-	//
-	// The stream is decompressed ahead of the file writes, in a thread of its own.
 	uncompressedStream, err := newDecompressor(stream)
 	if err != nil {
 		return errors.Wrap(err, "start reading the compressed stream")
 	}
-	// Close stops the read-ahead, but it waits for a read of the stream that is in
-	// progress. On a stalled transfer, that read ends only when the caller closes the
-	// stream, so the return must not wait for it.
-	defer func() { go uncompressedStream.Close() }()
+	// Close releases the buffers of the decoder. It does not touch the stream, which the
+	// caller owns and closes. An error it could report has already come from a read below.
+	defer uncompressedStream.Close()
 	tarReader := tar.NewReader(uncompressedStream)
 
 	var entries int

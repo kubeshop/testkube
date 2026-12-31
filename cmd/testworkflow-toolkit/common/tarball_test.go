@@ -614,7 +614,8 @@ func TestWriteTarballFromReportsFinalizationFailures(t *testing.T) {
 	assert.ErrorIs(t, err, boom)
 }
 
-// writeLargeFile creates a file that spans many compressed blocks and compresses badly.
+// writeLargeFile creates a file that spans many compressed blocks. The content is random, so
+// each block fills the writer.
 func writeLargeFile(t *testing.T, dir string) []byte {
 	t.Helper()
 
@@ -710,31 +711,6 @@ func TestUnpackTarball_RefusesADamagedArchive(t *testing.T) {
 				assert.ErrorContains(t, UnpackTarball(t.TempDir(), bytes.NewReader(tt.archive), tt.opts...), tt.want)
 			})
 		}
-	}
-}
-
-// TestUnpackTarball_ReturnsWhileTheStreamStandsStill guards a transfer that stops in the
-// middle: the caller gets the error first and only then closes the stream.
-func TestUnpackTarball_ReturnsWhileTheStreamStandsStill(t *testing.T) {
-	for format, opts := range packFormats {
-		t.Run(format, func(t *testing.T) {
-			archive, _ := packLargeFile(t, opts...)
-			reader, writer := io.Pipe()
-			t.Cleanup(func() { _ = reader.Close() })
-			// Enough for the first entry, but not enough to fill the read-ahead.
-			go func() { _, _ = writer.Write(archive[:2*readAheadBlockSize]) }()
-
-			result := make(chan error, 1)
-			destination := t.TempDir()
-			go func() { result <- UnpackTarball(destination, reader, WithMaxTotalBytes(1024)) }()
-
-			select {
-			case err := <-result:
-				assert.ErrorContains(t, err, "expands to more than 1024 bytes")
-			case <-time.After(10 * time.Second):
-				t.Fatal("the unpack waits for a stream that sends no more data")
-			}
-		})
 	}
 }
 
