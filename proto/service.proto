@@ -693,6 +693,15 @@ enum ExecutionCacheScope {
   EXECUTION_CACHE_SCOPE_ENVIRONMENT = 1;
 }
 
+// ExecutionCacheFormat is how the archive of a cache entry is compressed.
+//
+// The zero value is the format that every agent reads, so a side that does not know this
+// enum gets and stores nothing else.
+enum ExecutionCacheFormat {
+  EXECUTION_CACHE_FORMAT_GZIP = 0;
+  EXECUTION_CACHE_FORMAT_ZSTD = 1;
+}
+
 // GetExecutionCachePresignedRequest asks whether a dependency cache entry exists for
 // the workflow of this execution, and for a temporary URL to download it from.
 //
@@ -704,6 +713,7 @@ message GetExecutionCachePresignedRequest {
   string key = 2;                   // exact key to look for
   repeated string restore_keys = 3; // fallback key prefixes, in priority order
   ExecutionCacheScope scope = 4;
+  repeated ExecutionCacheFormat accepted_formats = 5; // what the agent can unpack besides gzip
 }
 
 message GetExecutionCachePresignedResponse {
@@ -720,6 +730,7 @@ message SaveExecutionCachePresignedRequest {
   ExecutionCacheScope scope = 3;
   int64 size = 4; // size the agent intends to upload, so a quota can be refused
                   // before the transfer rather than after it
+  ExecutionCacheFormat format = 5; // how the archive is compressed
 }
 
 message SaveExecutionCachePresignedResponse {
@@ -734,6 +745,9 @@ message SaveExecutionCachePresignedResponse {
   // overwriting. The header differs between object stores, which is why the control
   // plane names it instead of the agent assuming one.
   map<string, string> required_headers = 3;
+  // The format that the grant is for. An agent does not upload an archive of another
+  // format, because the entry would carry the wrong name.
+  ExecutionCacheFormat format = 4;
 }
 
 message AppendExecutionReportRequest {

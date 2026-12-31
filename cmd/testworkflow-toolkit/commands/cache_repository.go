@@ -19,6 +19,17 @@ type controlPlaneCacheRepository struct {
 	client        controlplaneclient.ExecutionCacheClient
 	environmentID string
 	executionID   string
+	// saveFormat is the best format that the Control Plane can store.
+	saveFormat executioncache.Format
+}
+
+// cacheSaveFormat returns the format for a new entry. An archive is packed before the
+// Control Plane is asked where to put it, so the format cannot come from that answer.
+func cacheSaveFormat(repository executioncache.Repository) executioncache.Format {
+	if controlPlane, ok := repository.(controlPlaneCacheRepository); ok {
+		return controlPlane.saveFormat
+	}
+	return executioncache.FormatGzip
 }
 
 func (r controlPlaneCacheRepository) Restore(ctx context.Context, req executioncache.RestoreRequest) (executioncache.RestoreResult, error) {
@@ -57,9 +68,15 @@ func newCacheRepository() executioncache.Repository {
 		return executioncache.Unsupported("cannot reach the control plane (" + err.Error() + "), so nothing is cached")
 	}
 
+	saveFormat := executioncache.FormatGzip
+	if capabilities.Enabled(env.GetCapabilities(), capabilities.CapabilityDependencyCacheZstd) {
+		saveFormat = executioncache.FormatZstd
+	}
+
 	return controlPlaneCacheRepository{
 		client:        client,
 		environmentID: cfg.Execution.EnvironmentId,
 		executionID:   cfg.Execution.Id,
+		saveFormat:    saveFormat,
 	}
 }

@@ -51,7 +51,7 @@ func TestObjectNameConfinesHostileKeys(t *testing.T) {
 	for _, key := range hostile {
 		t.Run(key, func(t *testing.T) {
 			for _, scope := range []Scope{ScopeWorkflow, ScopeEnvironment} {
-				name := ObjectName("env-1", "wf-1", scope, BaseNamespace, key)
+				name := ObjectName("env-1", "wf-1", scope, BaseNamespace, key, FormatGzip)
 
 				assert.Regexp(t, safeObject, name)
 				assert.NotContains(t, strings.TrimSuffix(name, ObjectSuffix), "..")
@@ -96,7 +96,7 @@ func TestPullRequestNamespaceConfinesHostileIdentifiers(t *testing.T) {
 			assert.NotContains(t, namespace, "..")
 
 			// And the whole object name still holds its shape.
-			assert.Regexp(t, safeObject, ObjectName("env-1", "wf-1", ScopeWorkflow, namespace, "npm-abc"))
+			assert.Regexp(t, safeObject, ObjectName("env-1", "wf-1", ScopeWorkflow, namespace, "npm-abc", FormatGzip))
 		})
 	}
 
@@ -138,13 +138,13 @@ func TestEncodeKeyPreservesPrefixes(t *testing.T) {
 		require.True(t, strings.HasPrefix(full, prefix), "test data must itself be a prefix")
 
 		queried := ObjectNamePrefix("env-1", "wf-1", ScopeWorkflow, BaseNamespace, prefix)
-		stored := ObjectName("env-1", "wf-1", ScopeWorkflow, BaseNamespace, full)
+		stored := ObjectName("env-1", "wf-1", ScopeWorkflow, BaseNamespace, full, FormatGzip)
 		assert.True(t, strings.HasPrefix(stored, queried),
 			"%q should be found by a query for %q", full, prefix)
 	}
 
 	// And a key that merely looks similar must not be matched.
-	stored := ObjectName("env-1", "wf-1", ScopeWorkflow, BaseNamespace, "pip-abc")
+	stored := ObjectName("env-1", "wf-1", ScopeWorkflow, BaseNamespace, "pip-abc", FormatGzip)
 	queried := ObjectNamePrefix("env-1", "wf-1", ScopeWorkflow, BaseNamespace, "npm-")
 	assert.False(t, strings.HasPrefix(stored, queried))
 }
@@ -208,8 +208,10 @@ func TestKeyFromObjectNameRoundTrips(t *testing.T) {
 		t.Run(key, func(t *testing.T) {
 			for _, scope := range []Scope{ScopeWorkflow, ScopeEnvironment} {
 				prefix := ScopePrefix("env-1", "wf-1", scope, BaseNamespace)
-				name := ObjectName("env-1", "wf-1", scope, BaseNamespace, key)
-				assert.Equal(t, key, KeyFromObjectName(prefix, name))
+				for _, format := range []Format{FormatGzip, FormatZstd} {
+					name := ObjectName("env-1", "wf-1", scope, BaseNamespace, key, format)
+					assert.Equal(t, key, KeyFromObjectName(prefix, name))
+				}
 			}
 		})
 	}
@@ -362,7 +364,8 @@ func TestObjectNameFitsTheStore(t *testing.T) {
 			"%s: the namespace has to stay inside the budget the key was sized against", label)
 
 		for _, scope := range []Scope{ScopeWorkflow, ScopeEnvironment} {
-			object := ObjectName(name, name, scope, namespace, key)
+			// The zstd suffix is the longest one.
+			object := ObjectName(name, name, scope, namespace, key, FormatZstd)
 			assert.LessOrEqual(t, len(object), s3MaxKeyBytes,
 				"%s / %s: an accepted key must produce a storable object name", label, scope)
 

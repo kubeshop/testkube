@@ -2,6 +2,7 @@ package common
 
 import (
 	"archive/tar"
+	"bufio"
 	"fmt"
 	"io"
 	"io/fs"
@@ -13,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/klauspost/compress/zstd"
 	"github.com/klauspost/pgzip"
 	"github.com/pkg/errors"
 
@@ -38,11 +40,58 @@ const (
 	// the archives of many workers at the same time.
 	readAheadBlockSize = 256 << 10
 	readAheadBlocks    = 4
+
+	zstdMagic = "\x28\xb5\x2f\xfd"
+	// maxZstdWindow limits the memory that an archive can request from its reader.
+	maxZstdWindow = 32 << 20
 )
 
 var (
 	relativeCheckRe = regexp.MustCompile(`(^|/)\.\.(/|$)`)
 )
+
+type packOptions struct {
+	zstd bool
+}
+
+// PackOption configures a call to WriteTarballFrom.
+type PackOption func(*packOptions)
+
+// WithZstd compresses the archive with zstd. The default is gzip, which a runner of any
+// version can unpack.
+func WithZstd() PackOption {
+	return func(o *packOptions) { o.zstd = true }
+}
+
+// newCompressor compresses blocks in parallel into one ordinary gzip or zstd stream.
+func newCompressor(stream io.Writer, useZstd bool) (io.WriteCloser, error) {
+	threads := min(runtime.GOMAXPROCS(0), maxCompressThreads)
+	if useZstd {
+		return zstd.NewWriter(stream,
+			zstd.WithEncoderConcurrency(threads),
+			zstd.WithConcurrentBlocks(true),
+			zstd.WithWindowSize(compressBlockSize))
+	}
+	writer := pgzip.NewWriter(stream)
+	return writer, writer.SetConcurrency(compressBlockSize, threads)
+}
+
+// newDecompressor reads a gzip or a zstd stream ahead of its consumer. The first bytes
+// decide the format, so the caller does not need the name of the archive.
+func newDecompressor(stream io.Reader) (io.ReadCloser, error) {
+	buffered := bufio.NewReader(stream)
+	// A stream that is too short to have a format fails in the gzip reader.
+	if magic, _ := buffered.Peek(len(zstdMagic)); string(magic) != zstdMagic {
+		return pgzip.NewReaderN(buffered, readAheadBlockSize, readAheadBlocks)
+	}
+	decoder, err := zstd.NewReader(buffered,
+		zstd.WithDecoderConcurrency(min(runtime.GOMAXPROCS(0), maxCompressThreads)),
+		zstd.WithDecoderMaxWindow(maxZstdWindow))
+	if err != nil {
+		return nil, err
+	}
+	return decoder.IOReadCloser(), nil
+}
 
 // WriteTarball packs files matching the patterns, resolved against dirPath.
 func WriteTarball(stream io.Writer, dirPath string, files []string) error {
@@ -63,7 +112,12 @@ func WriteTarball(stream io.Writer, dirPath string, files []string) error {
 // Returns how many entries were written, because "matched nothing" and "matched
 // something" are not the same outcome to the caller and the archive itself cannot be
 // told apart by size: an empty tarball is a valid one, a few dozen bytes long.
-func WriteTarballFrom(stream io.Writer, dirPath string, files []string, mounts []string) (entries int, err error) {
+func WriteTarballFrom(stream io.Writer, dirPath string, files []string, mounts []string, opts ...PackOption) (entries int, err error) {
+	var options packOptions
+	for _, opt := range opts {
+		opt(&options)
+	}
+
 	// Ensure the absolute path
 	if !filepath.IsAbs(dirPath) {
 		dirPath, err = filepath.Abs(dirPath)
@@ -77,15 +131,13 @@ func WriteTarballFrom(stream io.Writer, dirPath string, files []string, mounts [
 
 	// Prepare files archive.
 	//
-	// The blocks are compressed in parallel, but the output is one ordinary gzip stream.
-	// A runner of any version can unpack it.
-	gzipStream := pgzip.NewWriter(stream)
-	if err := gzipStream.SetConcurrency(compressBlockSize, min(runtime.GOMAXPROCS(0), maxCompressThreads)); err != nil {
+	compressedStream, err := newCompressor(stream, options.zstd)
+	if err != nil {
 		return 0, errors.Wrap(err, "configuring the compressed stream")
 	}
-	tarStream := tar.NewWriter(gzipStream)
+	tarStream := tar.NewWriter(compressedStream)
 	// Closed explicitly at the end rather than deferred, because both writers do real
-	// work there - tar writes the end-of-archive marker, gzip the CRC and length - and
+	// work there - tar writes the end-of-archive marker, the other its checksum - and
 	// a deferred Close discards whatever it reports. A bounded writer that reaches its
 	// limit during finalization, or a disk that fills at that moment, would then be
 	// invisible: the caller would be handed a truncated archive with no error, store it
@@ -152,14 +204,14 @@ func WriteTarballFrom(stream io.Writer, dirPath string, files []string, mounts [
 	// Both are closed whatever the walk did, so the encoder's buffers are released even
 	// on the failing path; only the walk's own error outranks what they report.
 	tarErr := tarStream.Close()
-	gzipErr := gzipStream.Close()
+	compressErr := compressedStream.Close()
 	switch {
 	case err != nil:
 		return entries, err
 	case tarErr != nil:
 		return entries, errors.Wrap(tarErr, "finalizing the archive")
-	case gzipErr != nil:
-		return entries, errors.Wrap(gzipErr, "finalizing the compressed stream")
+	case compressErr != nil:
+		return entries, errors.Wrap(compressErr, "finalizing the compressed stream")
 	}
 	return entries, nil
 }
@@ -338,9 +390,9 @@ func UnpackTarball(dirPath string, stream io.Reader, opts ...UnpackOption) error
 	// Process the files
 	//
 	// The stream is decompressed ahead of the file writes, in a thread of its own.
-	uncompressedStream, err := pgzip.NewReaderN(stream, readAheadBlockSize, readAheadBlocks)
+	uncompressedStream, err := newDecompressor(stream)
 	if err != nil {
-		return errors.Wrap(err, "start reading gzip")
+		return errors.Wrap(err, "start reading the compressed stream")
 	}
 	// Close stops the read-ahead, but it waits for a read of the stream that is in
 	// progress. On a stalled transfer, that read ends only when the caller closes the
