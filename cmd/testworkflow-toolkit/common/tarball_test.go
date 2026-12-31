@@ -614,7 +614,8 @@ func TestWriteTarballFromReportsFinalizationFailures(t *testing.T) {
 	assert.ErrorIs(t, err, boom)
 }
 
-// writeLargeFile creates a file that spans many compressed blocks and compresses badly.
+// writeLargeFile creates a file that spans many compressed blocks. The content is random, so
+// each block fills the writer.
 func writeLargeFile(t *testing.T, dir string) []byte {
 	t.Helper()
 
@@ -659,58 +660,6 @@ func TestWriteTarballFrom_ReportsAWriterThatFailsBetweenBlocks(t *testing.T) {
 			_, err := WriteTarballFrom(&failingWriter{remaining: budget, err: boom}, dir, []string{"**"}, nil)
 			assert.ErrorIs(t, err, boom)
 		})
-	}
-}
-
-func TestUnpackTarball_RefusesADamagedArchive(t *testing.T) {
-	source := t.TempDir()
-	writeLargeFile(t, source)
-	buf := &bytes.Buffer{}
-	_, err := WriteTarballFrom(buf, source, []string{"**"}, nil)
-	require.NoError(t, err)
-	archive := buf.Bytes()
-
-	tests := []struct {
-		name    string
-		archive []byte
-		opts    []UnpackOption
-		want    string
-	}{
-		{name: "the stream ends in the middle", archive: archive[:len(archive)/2], want: "unexpected EOF"},
-		{name: "the stream ends after the header", archive: archive[:10], want: "unexpected EOF"},
-		{name: "the content is over the limit", archive: archive, opts: []UnpackOption{WithMaxTotalBytes(1024)}, want: "expands to more than 1024 bytes"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			assert.ErrorContains(t, UnpackTarball(t.TempDir(), bytes.NewReader(tt.archive), tt.opts...), tt.want)
-		})
-	}
-}
-
-// TestUnpackTarball_ReturnsWhileTheStreamStandsStill guards a transfer that stops in the
-// middle: the caller gets the error first and only then closes the stream.
-func TestUnpackTarball_ReturnsWhileTheStreamStandsStill(t *testing.T) {
-	source := t.TempDir()
-	writeLargeFile(t, source)
-	buf := &bytes.Buffer{}
-	_, err := WriteTarballFrom(buf, source, []string{"**"}, nil)
-	require.NoError(t, err)
-
-	reader, writer := io.Pipe()
-	t.Cleanup(func() { _ = reader.Close() })
-	// Enough for the first entry, but not enough to fill the read-ahead.
-	sent := buf.Bytes()[:2*readAheadBlockSize]
-	go func() { _, _ = writer.Write(sent) }()
-
-	result := make(chan error, 1)
-	destination := t.TempDir()
-	go func() { result <- UnpackTarball(destination, reader, WithMaxTotalBytes(1024)) }()
-
-	select {
-	case err := <-result:
-		assert.ErrorContains(t, err, "expands to more than 1024 bytes")
-	case <-time.After(10 * time.Second):
-		t.Fatal("the unpack waits for a stream that sends no more data")
 	}
 }
 

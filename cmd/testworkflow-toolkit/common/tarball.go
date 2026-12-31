@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/klauspost/compress/gzip"
 	"github.com/klauspost/pgzip"
 	"github.com/pkg/errors"
 
@@ -29,15 +30,10 @@ const copyBufferSize = 1 << 20
 
 const (
 	// compressBlockSize is how much input one thread compresses at a time.
-	compressBlockSize = 1 << 20
+	compressBlockSize = 256 << 10
 	// maxCompressThreads limits the memory and the CPU of a pack. A container without a
 	// CPU limit sees every CPU of its node.
 	maxCompressThreads = 4
-
-	// The read-ahead of an unpack. It stays small, because one transfer server can unpack
-	// the archives of many workers at the same time.
-	readAheadBlockSize = 256 << 10
-	readAheadBlocks    = 4
 )
 
 var (
@@ -315,9 +311,6 @@ func (e *UnpackLimitError) Error() string {
 // by a regular file 'dep/etc/x', whose own name contains neither '..' nor a leading
 // slash. Writing that second entry with os.OpenFile would follow the link straight out
 // of the destination. os.Root refuses it instead, and refuses the whole class with it.
-//
-// The stream is read ahead, so one read can still be in progress after the return. The
-// caller must not use the stream again, only close it.
 func UnpackTarball(dirPath string, stream io.Reader, opts ...UnpackOption) error {
 	var options UnpackOptions
 	for _, opt := range opts {
@@ -336,16 +329,24 @@ func UnpackTarball(dirPath string, stream io.Reader, opts ...UnpackOption) error
 	defer root.Close()
 
 	// Process the files
-	//
-	// The stream is decompressed ahead of the file writes, in a thread of its own.
-	uncompressedStream, err := pgzip.NewReaderN(stream, readAheadBlockSize, readAheadBlocks)
+	uncompressedStream, err := gzip.NewReader(stream)
 	if err != nil {
 		return errors.Wrap(err, "start reading gzip")
 	}
-	// Close stops the read-ahead, but it waits for a read of the stream that is in
-	// progress. On a stalled transfer, that read ends only when the caller closes the
-	// stream, so the return must not wait for it.
-	defer func() { go uncompressedStream.Close() }()
+	// Closed to honour the contract and for symmetry with the writer above, not to
+	// release anything. The writer's Close is load-bearing - it flushes the trailer -
+	// where this one reports a stored error and does nothing else:
+	//
+	//	func (f *decompressor) Close() error {
+	//		if f.err == io.EOF { return nil }
+	//		return f.err
+	//	}
+	//
+	// There is no pool to hand a buffer back to and no descriptor in play: it does not
+	// touch the underlying reader, which the caller owns and closes. Any error it could
+	// report has already surfaced through tarReader.Next or the copy below. Written down
+	// because "an unclosed reader" reads like a leak, and this one is not.
+	defer uncompressedStream.Close()
 	tarReader := tar.NewReader(uncompressedStream)
 
 	var entries int
