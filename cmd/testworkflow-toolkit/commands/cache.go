@@ -258,6 +258,7 @@ func runCacheRestore(ctx context.Context, encoded string, repository executionca
 		Key:         spec.Key,
 		RestoreKeys: spec.RestoreKeys,
 		Scope:       executioncache.ParseScope(spec.Scope),
+		Formats:     []executioncache.Format{executioncache.FormatZstd},
 	})
 	if err != nil {
 		if reason, degraded := executioncache.Degraded(err); degraded {
@@ -346,7 +347,8 @@ func runCacheSave(ctx context.Context, encoded string, mounts []string, statePat
 	// number that had little to do with how long the step waited.
 	started := time.Now()
 
-	archive, size, entries, err := packCache(paths, mounts, maxSize)
+	format := cacheSaveFormat(repository)
+	archive, size, entries, err := packCache(paths, mounts, maxSize, format)
 	if err != nil {
 		if errors.Is(err, errArchiveTooLarge) {
 			fmt.Fprintf(out, "cache: not saving %q: the archive is over the %s limit\n",
@@ -372,9 +374,10 @@ func runCacheSave(ctx context.Context, encoded string, mounts []string, statePat
 	}
 
 	upload, err := repository.Save(ctx, executioncache.SaveRequest{
-		Key:   key,
-		Scope: executioncache.ParseScope(spec.Scope),
-		Size:  size,
+		Key:    key,
+		Scope:  executioncache.ParseScope(spec.Scope),
+		Size:   size,
+		Format: format,
 	})
 	if err != nil {
 		if reason, degraded := executioncache.Degraded(err); degraded {
@@ -390,8 +393,16 @@ func runCacheSave(ctx context.Context, encoded string, mounts []string, statePat
 		return nil
 	}
 
+	if upload.Format != format {
+		// During an upgrade, the replica that answers can be older than the one that
+		// announced the format. It would store the archive under the name of a gzip entry,
+		// and a runner that reads only gzip would then get it.
+		fmt.Fprintf(out, "cache: not saving %q: the control plane does not store this archive format yet\n", key)
+		return nil
+	}
+
 	uploadStarted := time.Now()
-	if err := uploadCache(ctx, upload.URL, upload.Headers, archive, size); err != nil {
+	if err := uploadCache(ctx, upload.URL, upload.Headers, archive, size, format.ContentType()); err != nil {
 		if errors.Is(err, errCacheEntryWon) {
 			// Losing the race is not a failure. Both executions reached the same
 			// content-derived key, so the entry now stored is the one this step would
@@ -459,8 +470,8 @@ func (b *boundedWriter) Write(p []byte) (int, error) {
 	return n, err
 }
 
-func packCache(paths []string, mounts []string, maxSize int64) (file *os.File, size int64, entries int, err error) {
-	file, err = os.CreateTemp(cacheTempDir(), "cache-*.tar.gz")
+func packCache(paths []string, mounts []string, maxSize int64, format executioncache.Format) (file *os.File, size int64, entries int, err error) {
+	file, err = os.CreateTemp(cacheTempDir(), "cache-*.tar")
 	if err != nil {
 		return nil, 0, 0, err
 	}
@@ -471,7 +482,11 @@ func packCache(paths []string, mounts []string, maxSize int64) (file *os.File, s
 
 	// Root at "/" with the absolute paths as patterns: cached paths may live in several
 	// volumes at once and have no common ancestor below the root.
-	entries, err = common.WriteTarballFrom(&boundedWriter{w: file, limit: maxSize}, "/", cachePackPatterns(paths), mounts)
+	var opts []common.PackOption
+	if format == executioncache.FormatZstd {
+		opts = append(opts, common.WithZstd())
+	}
+	entries, err = common.WriteTarballFrom(&boundedWriter{w: file, limit: maxSize}, "/", cachePackPatterns(paths), mounts, opts...)
 	if err != nil {
 		discard()
 		return nil, 0, 0, err
@@ -568,7 +583,7 @@ var errCacheEntryWon = errors.New("another execution stored this key first")
 // The headers are covered by the signature, so they are not optional decoration: an
 // upload that omits them is rejected, which is deliberate - it means the condition
 // cannot be dropped to turn the request back into a plain overwrite.
-func uploadCache(ctx context.Context, url string, headers map[string]string, archive *os.File, size int64) error {
+func uploadCache(ctx context.Context, url string, headers map[string]string, archive *os.File, size int64, contentType string) error {
 	client := &http.Client{Timeout: cacheTransferTimeout}
 
 	var lastErr error
@@ -591,7 +606,7 @@ func uploadCache(ctx context.Context, url string, headers map[string]string, arc
 			return err
 		}
 		req.ContentLength = size
-		req.Header.Set("Content-Type", "application/gzip")
+		req.Header.Set("Content-Type", contentType)
 		for name, value := range headers {
 			req.Header.Set(name, value)
 		}

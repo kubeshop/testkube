@@ -23,6 +23,16 @@
 // so every run would miss its own cache and quietly reinstall everything. The
 // commercial plane must import this package rather than reimplement it.
 //
+// # Archive formats
+//
+// Gzip is the default, and every agent reads it. An agent names what else it can unpack in
+// accepted_formats of the restore request, and gets an entry in another format only then.
+// The archive is packed before the save request, so the tw-cache-zstd capability tells the
+// agent that the control plane can store zstd. The answer to the save names the format of
+// the grant, and the agent does not upload when it differs from the archive: replicas of
+// different versions can answer during an upgrade. format.go holds the names of the
+// formats, which both control planes share.
+//
 // # The rest of the feature
 //
 // ProcessCacheRestore and ProcessCacheSave in

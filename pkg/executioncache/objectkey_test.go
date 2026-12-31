@@ -51,7 +51,7 @@ func TestObjectNameConfinesHostileKeys(t *testing.T) {
 	for _, key := range hostile {
 		t.Run(key, func(t *testing.T) {
 			for _, scope := range []Scope{ScopeWorkflow, ScopeEnvironment} {
-				name := ObjectName("env-1", "wf-1", scope, BaseNamespace, key)
+				name := ObjectName("env-1", "wf-1", scope, BaseNamespace, key, FormatGzip)
 
 				assert.Regexp(t, safeObject, name)
 				assert.NotContains(t, strings.TrimSuffix(name, ObjectSuffix), "..")
@@ -96,7 +96,7 @@ func TestPullRequestNamespaceConfinesHostileIdentifiers(t *testing.T) {
 			assert.NotContains(t, namespace, "..")
 
 			// And the whole object name still holds its shape.
-			assert.Regexp(t, safeObject, ObjectName("env-1", "wf-1", ScopeWorkflow, namespace, "npm-abc"))
+			assert.Regexp(t, safeObject, ObjectName("env-1", "wf-1", ScopeWorkflow, namespace, "npm-abc", FormatGzip))
 		})
 	}
 
@@ -137,15 +137,15 @@ func TestEncodeKeyPreservesPrefixes(t *testing.T) {
 		prefix, full := pair[0], pair[1]
 		require.True(t, strings.HasPrefix(full, prefix), "test data must itself be a prefix")
 
-		queried := ObjectNamePrefix("env-1", "wf-1", ScopeWorkflow, BaseNamespace, prefix)
-		stored := ObjectName("env-1", "wf-1", ScopeWorkflow, BaseNamespace, full)
+		queried := ObjectNamePrefix("env-1", "wf-1", ScopeWorkflow, BaseNamespace, prefix, FormatGzip)
+		stored := ObjectName("env-1", "wf-1", ScopeWorkflow, BaseNamespace, full, FormatGzip)
 		assert.True(t, strings.HasPrefix(stored, queried),
 			"%q should be found by a query for %q", full, prefix)
 	}
 
 	// And a key that merely looks similar must not be matched.
-	stored := ObjectName("env-1", "wf-1", ScopeWorkflow, BaseNamespace, "pip-abc")
-	queried := ObjectNamePrefix("env-1", "wf-1", ScopeWorkflow, BaseNamespace, "npm-")
+	stored := ObjectName("env-1", "wf-1", ScopeWorkflow, BaseNamespace, "pip-abc", FormatGzip)
+	queried := ObjectNamePrefix("env-1", "wf-1", ScopeWorkflow, BaseNamespace, "npm-", FormatGzip)
 	assert.False(t, strings.HasPrefix(stored, queried))
 }
 
@@ -208,10 +208,22 @@ func TestKeyFromObjectNameRoundTrips(t *testing.T) {
 		t.Run(key, func(t *testing.T) {
 			for _, scope := range []Scope{ScopeWorkflow, ScopeEnvironment} {
 				prefix := ScopePrefix("env-1", "wf-1", scope, BaseNamespace)
-				name := ObjectName("env-1", "wf-1", scope, BaseNamespace, key)
-				assert.Equal(t, key, KeyFromObjectName(prefix, name))
+				for _, format := range []Format{FormatGzip, FormatZstd} {
+					name := ObjectName("env-1", "wf-1", scope, BaseNamespace, key, format)
+					assert.Equal(t, key, KeyFromObjectName(prefix, name))
+				}
 			}
 		})
+	}
+}
+
+// TestObjectNamePrefix_HidesOtherFormatsFromAGzipListing guards the control planes that do
+// not know zstd: they list the gzip prefix and offer every entry below it to every agent.
+func TestObjectNamePrefix_HidesOtherFormatsFromAGzipListing(t *testing.T) {
+	zstdEntry := ObjectName("env-1", "wf-1", ScopeWorkflow, BaseNamespace, "npm-abc", FormatZstd)
+	for _, restoreKey := range []string{"n", "npm-", ".", ".zstd", ".zstd/npm-"} {
+		listed := ObjectNamePrefix("env-1", "wf-1", ScopeWorkflow, BaseNamespace, restoreKey, FormatGzip)
+		assert.False(t, strings.HasPrefix(zstdEntry, listed), "the restore key %q lists %q", restoreKey, zstdEntry)
 	}
 }
 
@@ -362,13 +374,14 @@ func TestObjectNameFitsTheStore(t *testing.T) {
 			"%s: the namespace has to stay inside the budget the key was sized against", label)
 
 		for _, scope := range []Scope{ScopeWorkflow, ScopeEnvironment} {
-			object := ObjectName(name, name, scope, namespace, key)
+			// The names of zstd entries are the longest ones.
+			object := ObjectName(name, name, scope, namespace, key, FormatZstd)
 			assert.LessOrEqual(t, len(object), s3MaxKeyBytes,
 				"%s / %s: an accepted key must produce a storable object name", label, scope)
 
 			// The prefix a restore lists under has to fit too, or the lookup fails
 			// where the save would have succeeded.
-			assert.LessOrEqual(t, len(ObjectNamePrefix(name, name, scope, namespace, key)), s3MaxKeyBytes,
+			assert.LessOrEqual(t, len(ObjectNamePrefix(name, name, scope, namespace, key, FormatZstd)), s3MaxKeyBytes,
 				"%s / %s: the restore prefix has to fit as well", label, scope)
 		}
 	}

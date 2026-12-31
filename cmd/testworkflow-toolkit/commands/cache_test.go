@@ -769,6 +769,63 @@ func TestRunCacheSave_SendsTheConditionalHeaders(t *testing.T) {
 	assert.Contains(t, out.String(), "uploading")
 }
 
+// TestRunCacheSave_StoresTheFormatTheControlPlaneSupports also restores the uploaded
+// archive, because the format of an entry is known only from its content.
+func TestRunCacheSave_StoresTheFormatTheControlPlaneSupports(t *testing.T) {
+	tests := []struct {
+		name        string
+		supported   executioncache.Format
+		granted     executioncache.Format
+		contentType string // empty when nothing may be uploaded
+		magic       string
+	}{
+		{name: "gzip for a control plane without the zstd capability", contentType: "application/gzip", magic: "\x1f\x8b"},
+		{name: "zstd for a control plane with it", supported: executioncache.FormatZstd, granted: executioncache.FormatZstd, contentType: "application/zstd", magic: "\x28\xb5\x2f\xfd"},
+		{name: "nothing when an older replica grants gzip for a zstd archive", supported: executioncache.FormatZstd, granted: executioncache.FormatGzip},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			root := t.TempDir()
+			requireContainerPaths(t, root)
+			file := filepath.Join(root, "dep.txt")
+			require.NoError(t, os.WriteFile(file, []byte("installed"), 0o644))
+
+			var uploaded []byte
+			var contentType string
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodPut {
+					contentType = r.Header.Get("Content-Type")
+					uploaded, _ = io.ReadAll(r.Body)
+					return
+				}
+				_, _ = w.Write(uploaded)
+			}))
+			t.Cleanup(server.Close)
+
+			repository := controlPlaneCacheRepository{saveFormat: tt.supported, client: &stubCacheClient{
+				save:    executioncache.SaveResult{URL: server.URL, Format: tt.granted},
+				restore: executioncache.RestoreResult{Hit: true, Exact: true, URL: server.URL},
+			}}
+			spec := encodeCacheArgs(t, executioncache.Args{Key: "npm-abc", Paths: []string{root}})
+			out := &bytes.Buffer{}
+			require.NoError(t, runCacheSave(context.Background(), spec, []string{root}, "", cacheDefaultMaxSize, repository, out))
+
+			assert.Equal(t, tt.contentType, contentType)
+			if tt.contentType == "" {
+				assert.Contains(t, out.String(), "does not store this archive format yet")
+				return
+			}
+			assert.Equal(t, tt.magic, string(uploaded[:len(tt.magic)]))
+
+			require.NoError(t, os.Remove(file))
+			require.NoError(t, runCacheRestore(context.Background(), spec, repository, out))
+			restored, err := os.ReadFile(file)
+			require.NoError(t, err)
+			assert.Equal(t, "installed", string(restored))
+		})
+	}
+}
+
 // TestRunCacheSave_ARefusedUploadIsNotAFailure covers losing the race the condition
 // creates: exactly one of two executions saving a key can succeed, and the loser is
 // refused. That is a normal outcome, because the winner stored an equivalent tree under
@@ -831,7 +888,7 @@ func TestUploadCache_RetriesAfterAFailedAttempt(t *testing.T) {
 	stat, err := archive.Stat()
 	require.NoError(t, err)
 
-	err = uploadCache(context.Background(), server.URL, map[string]string{"If-None-Match": "*"}, archive, stat.Size())
+	err = uploadCache(context.Background(), server.URL, map[string]string{"If-None-Match": "*"}, archive, stat.Size(), "application/gzip")
 	require.NoError(t, err, "a retryable failure must not end the upload")
 	assert.Equal(t, 2, attempts)
 	// Both attempts have to send the whole archive: a body the first attempt consumed
@@ -853,7 +910,7 @@ func TestUploadCache_ReportsTheRealFailure(t *testing.T) {
 	stat, err := archive.Stat()
 	require.NoError(t, err)
 
-	err = uploadCache(context.Background(), server.URL, nil, archive, stat.Size())
+	err = uploadCache(context.Background(), server.URL, nil, archive, stat.Size(), "application/gzip")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "501", "the status the store answered with is the whole diagnosis")
 }

@@ -650,16 +650,67 @@ func TestWriteTarballFrom_WritesOneStandardGzipStream(t *testing.T) {
 	assert.NoError(t, err, "the checksum of the stream has to match")
 }
 
+// packFormats are the options of WriteTarballFrom for each compression format.
+var packFormats = map[string][]PackOption{"gzip": nil, "zstd": {WithZstd()}}
+
+// packLargeFile returns an archive that spans many compressed blocks.
+func packLargeFile(t *testing.T, opts ...PackOption) (archive, content []byte) {
+	t.Helper()
+
+	dir := t.TempDir()
+	content = writeLargeFile(t, dir)
+	buf := &bytes.Buffer{}
+	_, err := WriteTarballFrom(buf, dir, []string{"**"}, nil, opts...)
+	require.NoError(t, err)
+	return buf.Bytes(), content
+}
+
+func TestUnpackTarball_RestoresEachFormat(t *testing.T) {
+	for format, opts := range packFormats {
+		t.Run(format, func(t *testing.T) {
+			archive, content := packLargeFile(t, opts...)
+			dir := t.TempDir()
+			require.NoError(t, UnpackTarball(dir, bytes.NewReader(archive)))
+			got, err := os.ReadFile(filepath.Join(dir, "large.bin"))
+			require.NoError(t, err)
+			assert.True(t, bytes.Equal(content, got), "the content changed on the way through the archive")
+		})
+	}
+}
+
 func TestWriteTarballFrom_ReportsAWriterThatFailsBetweenBlocks(t *testing.T) {
 	dir := t.TempDir()
 	writeLargeFile(t, dir)
 	boom := errors.New("archive is over the size limit")
 
-	for _, budget := range []int{10, compressBlockSize / 2, 3 * compressBlockSize, 6 * compressBlockSize} {
-		t.Run(fmt.Sprintf("after %d bytes", budget), func(t *testing.T) {
-			_, err := WriteTarballFrom(&failingWriter{remaining: budget, err: boom}, dir, []string{"**"}, nil)
-			assert.ErrorIs(t, err, boom)
-		})
+	for format, opts := range packFormats {
+		for _, budget := range []int{0, 10, compressBlockSize / 2, 3 * compressBlockSize, 6 * compressBlockSize} {
+			t.Run(fmt.Sprintf("%s after %d bytes", format, budget), func(t *testing.T) {
+				_, err := WriteTarballFrom(&failingWriter{remaining: budget, err: boom}, dir, []string{"**"}, nil, opts...)
+				assert.ErrorIs(t, err, boom)
+			})
+		}
+	}
+}
+
+func TestUnpackTarball_RefusesADamagedArchive(t *testing.T) {
+	for format, opts := range packFormats {
+		archive, _ := packLargeFile(t, opts...)
+		tests := []struct {
+			name    string
+			archive []byte
+			opts    []UnpackOption
+			want    string
+		}{
+			{name: "the stream ends in the middle", archive: archive[:len(archive)/2], want: "unexpected EOF"},
+			{name: "the stream ends after the header", archive: archive[:10], want: "unexpected EOF"},
+			{name: "the content is over the limit", archive: archive, opts: []UnpackOption{WithMaxTotalBytes(1024)}, want: "expands to more than 1024 bytes"},
+		}
+		for _, tt := range tests {
+			t.Run(format+", "+tt.name, func(t *testing.T) {
+				assert.ErrorContains(t, UnpackTarball(t.TempDir(), bytes.NewReader(tt.archive), tt.opts...), tt.want)
+			})
+		}
 	}
 }
 

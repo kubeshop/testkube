@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -54,7 +55,11 @@ func expectExecution(repository *testworkflow.MockRepository, workflowName strin
 // cacheObject is where an entry for the given key belongs, computed the same way the
 // agent and the commercial control plane compute it.
 func cacheObject(scope executioncache.Scope, key string) string {
-	return executioncache.ObjectName(cacheTestEnv, cacheTestWorkflow, scope, executioncache.BaseNamespace, key)
+	return executioncache.ObjectName(cacheTestEnv, cacheTestWorkflow, scope, executioncache.BaseNamespace, key, executioncache.FormatGzip)
+}
+
+func cacheZstdObject(key string) string {
+	return executioncache.ObjectName(cacheTestEnv, cacheTestWorkflow, executioncache.ScopeWorkflow, executioncache.BaseNamespace, key, executioncache.FormatZstd)
 }
 
 // expectExactProbe mirrors the handler's direct lookup of the exact key.
@@ -278,6 +283,101 @@ func TestGetExecutionCachePresigned(t *testing.T) {
 	})
 }
 
+func TestGetExecutionCachePresigned_Formats(t *testing.T) {
+	gzipExact, zstdExact := cacheObject(executioncache.ScopeWorkflow, "npm-abc"), cacheZstdObject("npm-abc")
+	gzipOld, zstdNew := cacheObject(executioncache.ScopeWorkflow, "npm-old"), cacheZstdObject("npm-new")
+	acceptsZstd := []cloud.ExecutionCacheFormat{cloud.ExecutionCacheFormat_EXECUTION_CACHE_FORMAT_ZSTD}
+
+	tests := []struct {
+		name     string
+		accepted []cloud.ExecutionCacheFormat
+		stored   []string // oldest first
+		want     string
+		exact    bool
+	}{
+		{name: "an exact zstd entry goes to an agent that accepts it", accepted: acceptsZstd, stored: []string{gzipExact, zstdExact}, want: zstdExact, exact: true},
+		{name: "an exact gzip entry goes to an agent that accepts zstd", accepted: acceptsZstd, stored: []string{gzipExact, zstdNew}, want: gzipExact, exact: true},
+		{name: "an agent that names no format gets the exact gzip entry", stored: []string{gzipExact, zstdExact}, want: gzipExact, exact: true},
+		{name: "a restore key finds a zstd entry for an agent that accepts it", accepted: acceptsZstd, stored: []string{gzipOld, zstdNew}, want: zstdNew},
+		{name: "a restore key finds a newer gzip entry before a zstd entry", accepted: acceptsZstd, stored: []string{zstdNew, gzipOld}, want: gzipOld},
+		{name: "a restore key finds an older gzip entry for an agent that names no format", stored: []string{gzipOld, zstdNew}, want: gzipOld},
+		{name: "a scope with only zstd entries is a miss for an agent that names no format", stored: []string{zstdExact}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			server, storageClient, repository := newCacheServer(t)
+			expectExecution(repository, cacheTestWorkflow)
+
+			var objects []storage.ObjectInfo
+			for i, key := range tt.stored {
+				objects = append(objects, storage.ObjectInfo{Key: key, LastModified: time.Unix(int64(i), 0)})
+			}
+			storageClient.EXPECT().ListObjectsFromBucket(gomock.Any(), cacheTestBucket, gomock.Any(), 1).
+				DoAndReturn(func(_ context.Context, _, name string, _ int) ([]storage.ObjectInfo, error) {
+					for _, object := range objects {
+						if object.Key == name {
+							return []storage.ObjectInfo{object}, nil
+						}
+					}
+					return nil, nil
+				}).AnyTimes()
+			storageClient.EXPECT().StreamObjectsFromBucket(gomock.Any(), cacheTestBucket, gomock.Any(), gomock.Any()).
+				DoAndReturn(func(_ context.Context, _, prefix string, visit func(storage.ObjectInfo) error) error {
+					for _, object := range objects {
+						if strings.HasPrefix(object.Key, prefix) {
+							if err := visit(object); err != nil {
+								return err
+							}
+						}
+					}
+					return nil
+				}).AnyTimes()
+			storageClient.EXPECT().
+				PresignDownloadFileFromBucket(gomock.Any(), cacheTestBucket, "", gomock.Any(), CachePresignedURLExpiration).
+				DoAndReturn(func(_ context.Context, _, _, name string, _ time.Duration) (string, error) { return name, nil }).
+				AnyTimes()
+
+			res, err := server.GetExecutionCachePresigned(context.Background(), &cloud.GetExecutionCachePresignedRequest{
+				Id: "exec-1", Key: "npm-abc", RestoreKeys: []string{"npm-"}, AcceptedFormats: tt.accepted,
+			})
+
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, res.Url)
+			assert.Equal(t, tt.exact, res.Exact)
+		})
+	}
+}
+
+func TestSaveExecutionCachePresigned_Formats(t *testing.T) {
+	t.Run("a zstd archive gets a name of its own beside a gzip entry", func(t *testing.T) {
+		server, storageClient, repository := newCacheServer(t)
+		expectExecution(repository, cacheTestWorkflow)
+		wanted := cacheZstdObject("npm-abc")
+		expectExactProbe(storageClient, wanted)
+		storageClient.EXPECT().
+			PresignCreateFileToBucket(gomock.Any(), cacheTestBucket, "", wanted, CachePresignedURLExpiration).
+			Return("https://storage/put", nil, nil)
+
+		res, err := server.SaveExecutionCachePresigned(context.Background(), &cloud.SaveExecutionCachePresignedRequest{
+			Id: "exec-1", Key: "npm-abc", Format: cloud.ExecutionCacheFormat_EXECUTION_CACHE_FORMAT_ZSTD,
+		})
+
+		require.NoError(t, err)
+		assert.Equal(t, "https://storage/put", res.Url)
+		assert.Equal(t, cloud.ExecutionCacheFormat_EXECUTION_CACHE_FORMAT_ZSTD, res.Format)
+	})
+
+	t.Run("an unknown format is refused before the storage", func(t *testing.T) {
+		server, _, _ := newCacheServer(t)
+
+		_, err := server.SaveExecutionCachePresigned(context.Background(), &cloud.SaveExecutionCachePresignedRequest{
+			Id: "exec-1", Key: "npm-abc", Format: 99,
+		})
+
+		assert.Equal(t, codes.InvalidArgument, status.Code(err))
+	})
+}
+
 func TestSaveExecutionCachePresigned(t *testing.T) {
 	t.Run("grants an upload at the derived key", func(t *testing.T) {
 		server, storageClient, repository := newCacheServer(t)
@@ -453,7 +553,7 @@ const cacheTestPRRepository = "https://github.com/acme/api/pull/"
 
 func prCacheObject(prNumber string, scope executioncache.Scope, key string) string {
 	return executioncache.ObjectName(cacheTestEnv, cacheTestWorkflow, scope,
-		executioncache.PullRequestNamespace(cacheTestPRRepository+prNumber, prNumber), key)
+		executioncache.PullRequestNamespace(cacheTestPRRepository+prNumber, prNumber), key, executioncache.FormatGzip)
 }
 
 // TestResolveNamespaces pins which runs are treated as a pull request's.
@@ -541,7 +641,7 @@ func TestPullRequestCannotWriteWhereATrustedRunReads(t *testing.T) {
 		expectExecution(repository, cacheTestWorkflow)
 
 		basePrefix := executioncache.ObjectNamePrefix(cacheTestEnv, cacheTestWorkflow,
-			executioncache.ScopeWorkflow, executioncache.BaseNamespace, "npm-")
+			executioncache.ScopeWorkflow, executioncache.BaseNamespace, "npm-", executioncache.FormatGzip)
 		require.Contains(t, basePrefix, "/"+executioncache.BaseNamespace+"/",
 			"the restore key is searched under the base namespace, not across the scope")
 
@@ -593,7 +693,7 @@ func TestPullRequestFallsBackToTheBaseNamespace(t *testing.T) {
 
 		ownPrefix := executioncache.ObjectNamePrefix(cacheTestEnv, cacheTestWorkflow,
 			executioncache.ScopeWorkflow,
-			executioncache.PullRequestNamespace(cacheTestPRRepository+"42", "42"), "npm-")
+			executioncache.PullRequestNamespace(cacheTestPRRepository+"42", "42"), "npm-", executioncache.FormatGzip)
 
 		// Its own namespace: nothing, either exactly or by prefix.
 		expectExactProbe(storageClient, own)
@@ -639,9 +739,9 @@ func TestRestoreListsUnderEachKeyRatherThanTheScope(t *testing.T) {
 		scopePrefix := executioncache.ScopePrefix(cacheTestEnv, cacheTestWorkflow,
 			executioncache.ScopeWorkflow, executioncache.BaseNamespace) + "/"
 		npm := executioncache.ObjectNamePrefix(cacheTestEnv, cacheTestWorkflow,
-			executioncache.ScopeWorkflow, executioncache.BaseNamespace, "npm-")
+			executioncache.ScopeWorkflow, executioncache.BaseNamespace, "npm-", executioncache.FormatGzip)
 		yarn := executioncache.ObjectNamePrefix(cacheTestEnv, cacheTestWorkflow,
-			executioncache.ScopeWorkflow, executioncache.BaseNamespace, "yarn-")
+			executioncache.ScopeWorkflow, executioncache.BaseNamespace, "yarn-", executioncache.FormatGzip)
 		require.NotEqual(t, scopePrefix, npm, "the fixture asserts nothing if these are the same")
 
 		var listed []string
@@ -674,7 +774,7 @@ func TestRestoreListsUnderEachKeyRatherThanTheScope(t *testing.T) {
 
 		shared := cacheObject(executioncache.ScopeWorkflow, "npm-v3-abc")
 		narrow := executioncache.ObjectNamePrefix(cacheTestEnv, cacheTestWorkflow,
-			executioncache.ScopeWorkflow, executioncache.BaseNamespace, "npm-v3-")
+			executioncache.ScopeWorkflow, executioncache.BaseNamespace, "npm-v3-", executioncache.FormatGzip)
 
 		expectExactProbe(storageClient, cacheObject(executioncache.ScopeWorkflow, "npm-absent"))
 		storageClient.EXPECT().

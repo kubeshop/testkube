@@ -41,12 +41,12 @@ func (c cacheScope) prefix() string {
 	return executioncache.ScopePrefix(c.environmentID, c.workflowName, c.scope, c.namespace)
 }
 
-func (c cacheScope) objectName(key string) string {
-	return executioncache.ObjectName(c.environmentID, c.workflowName, c.scope, c.namespace, key)
+func (c cacheScope) objectName(key string, format executioncache.Format) string {
+	return executioncache.ObjectName(c.environmentID, c.workflowName, c.scope, c.namespace, key, format)
 }
 
-func (c cacheScope) objectNamePrefix(keyPrefix string) string {
-	return executioncache.ObjectNamePrefix(c.environmentID, c.workflowName, c.scope, c.namespace, keyPrefix)
+func (c cacheScope) objectNamePrefix(keyPrefix string, format executioncache.Format) string {
+	return executioncache.ObjectNamePrefix(c.environmentID, c.workflowName, c.scope, c.namespace, keyPrefix, format)
 }
 
 // readOnly returns the scope a restore falls back to, and whether there is one.
@@ -172,7 +172,8 @@ func (s *Server) GetExecutionCachePresigned(ctx context.Context, req *cloud.GetE
 	// The execution's own namespace first. For a trusted run that is the only one there
 	// is; for a pull request it holds whatever its own earlier runs stored, which is
 	// fresher than anything the base namespace could offer.
-	response, err := s.lookupCacheEntry(ctx, scope, req.Key, req.RestoreKeys)
+	formats := executioncache.AcceptedFormats(req.AcceptedFormats)
+	response, err := s.lookupCacheEntry(ctx, scope, req.Key, req.RestoreKeys, formats)
 	if err != nil {
 		return nil, err
 	}
@@ -182,7 +183,7 @@ func (s *Server) GetExecutionCachePresigned(ctx context.Context, req *cloud.GetE
 	// to change what the default branch will later restore.
 	if response == nil {
 		if fallback, ok := scope.readOnly(); ok {
-			response, err = s.lookupCacheEntry(ctx, fallback, req.Key, req.RestoreKeys)
+			response, err = s.lookupCacheEntry(ctx, fallback, req.Key, req.RestoreKeys, formats)
 			if err != nil {
 				return nil, err
 			}
@@ -202,43 +203,30 @@ func (s *Server) GetExecutionCachePresigned(ctx context.Context, req *cloud.GetE
 // Confined to the namespace it is given, which is what makes the fallback safe to run:
 // the prefixes it builds are rooted at that namespace, so a restore key cannot reach
 // entries belonging to anyone else even when the query is deliberately broad.
-func (s *Server) lookupCacheEntry(ctx context.Context, scope cacheScope, key string, restoreKeys []string) (*cloud.GetExecutionCachePresignedResponse, error) {
-	exactObject := scope.objectName(key)
-
+func (s *Server) lookupCacheEntry(ctx context.Context, scope cacheScope, key string, restoreKeys []string, formats []executioncache.Format) (*cloud.GetExecutionCachePresignedResponse, error) {
 	// Check the exact key directly so a large scope cannot hide an exact hit behind the listing limit.
-	exactEntries, err := s.listCacheEntries(ctx, exactObject, 1)
-	if err != nil {
-		return nil, err
-	}
-	for _, entry := range exactEntries {
-		if entry.Key != exactObject {
-			continue
-		}
-		url, err := s.storageClient.PresignDownloadFileFromBucket(ctx, s.cfg.StorageBucket, "", entry.Key, CachePresignedURLExpiration)
+	for _, format := range formats {
+		exactObject := scope.objectName(key, format)
+		exactEntries, err := s.listCacheEntries(ctx, exactObject, 1)
 		if err != nil {
 			return nil, err
 		}
-		return &cloud.GetExecutionCachePresignedResponse{
-			Hit:        true,
-			Exact:      true,
-			MatchedKey: key,
-			Url:        url,
-			Size:       entry.Size,
-		}, nil
-	}
-
-	prefixes := make([]string, 0, len(restoreKeys))
-	for _, restoreKey := range restoreKeys {
-		if restoreKey == "" {
-			// Would match the whole scope, which no workflow meant to ask for - and
-			// under an environment scope that is another team's cache.
-			continue
+		for _, entry := range exactEntries {
+			if entry.Key != exactObject {
+				continue
+			}
+			url, err := s.storageClient.PresignDownloadFileFromBucket(ctx, s.cfg.StorageBucket, "", entry.Key, CachePresignedURLExpiration)
+			if err != nil {
+				return nil, err
+			}
+			return &cloud.GetExecutionCachePresignedResponse{
+				Hit:        true,
+				Exact:      true,
+				MatchedKey: key,
+				Url:        url,
+				Size:       entry.Size,
+			}, nil
 		}
-		prefixes = append(prefixes, scope.objectNamePrefix(restoreKey))
-	}
-	if len(prefixes) == 0 {
-		// Nothing left to try, so there is no reason to list anything at all.
-		return nil, nil
 	}
 
 	// Streamed under each restore key, in the order the workflow declared them, keeping
@@ -259,27 +247,46 @@ func (s *Server) lookupCacheEntry(ctx context.Context, scope cacheScope, key str
 	// because the order is the author stating which fallback they prefer. That is why
 	// each is streamed separately rather than all at once: the loop stops at the first
 	// one that matched, and never reads the rest.
+	//
+	// The entries of each format have a folder of their own, so a restore key takes one
+	// listing per format, and the newest entry of all of them wins. When one listing is too
+	// large to choose from, the newest entry is not known, so the key has no match.
 	var match executioncache.Entry
-	for _, prefix := range prefixes {
-		candidate := executioncache.NewRestoreCandidate(prefix)
-		if err := s.streamCacheEntries(ctx, prefix, candidate.Consider); err != nil {
-			return nil, err
+	for _, restoreKey := range restoreKeys {
+		if restoreKey == "" {
+			// Would match the whole scope, which no workflow meant to ask for - and
+			// under an environment scope that is another team's cache.
+			continue
 		}
-		if candidate.Overflowed() {
-			// Said out loud, because it is not an empty prefix and the workflow's author
-			// is the only one who can narrow the key.
-			s.cfg.Logger.Warnw("cache restore key matches more entries than can be chosen from, treating it as a miss",
-				"prefix", prefix, "limit", executioncache.MaxRestoreCandidates)
+		var newest executioncache.Entry
+		overflowed := false
+		for _, format := range formats {
+			prefix := scope.objectNamePrefix(restoreKey, format)
+			candidate := executioncache.NewRestoreCandidate(prefix)
+			if err := s.streamCacheEntries(ctx, prefix, candidate.Consider); err != nil {
+				return nil, err
+			}
+			if candidate.Overflowed() {
+				// Said out loud, because it is not an empty prefix and the workflow's author
+				// is the only one who can narrow the key.
+				s.cfg.Logger.Warnw("cache restore key matches more entries than can be chosen from, treating it as a miss",
+					"prefix", prefix, "limit", executioncache.MaxRestoreCandidates)
+				overflowed = true
+				break
+			}
+			if best, ok := candidate.Best(); ok && (newest.Key == "" || best.LastModified.After(newest.LastModified)) {
+				newest = best
+			}
 		}
-		if best, ok := candidate.Best(); ok {
-			match = best
+		if newest.Key != "" && !overflowed {
+			match = newest
 			break
 		}
 	}
 	if match.Key == "" {
 		return nil, nil
 	}
-	exact := match.Key == exactObject
+	matchedKey := executioncache.KeyFromObjectName(scope.prefix(), match.Key)
 
 	// The folder is left empty and the whole object name passed as the file, so the key
 	// that was matched is exactly the key that gets signed.
@@ -290,8 +297,8 @@ func (s *Server) lookupCacheEntry(ctx context.Context, scope cacheScope, key str
 
 	return &cloud.GetExecutionCachePresignedResponse{
 		Hit:        true,
-		Exact:      exact,
-		MatchedKey: executioncache.KeyFromObjectName(scope.prefix(), match.Key),
+		Exact:      matchedKey == key,
+		MatchedKey: matchedKey,
 		Url:        url,
 		Size:       match.Size,
 	}, nil
@@ -313,13 +320,17 @@ func (s *Server) SaveExecutionCachePresigned(ctx context.Context, req *cloud.Sav
 	if req.Size < 0 {
 		return nil, status.Errorf(codes.InvalidArgument, "cache entry size cannot be negative, %d provided", req.Size)
 	}
+	format, ok := executioncache.ParseFormat(req.Format)
+	if !ok {
+		return nil, status.Errorf(codes.InvalidArgument, "unknown cache format %d", req.Format)
+	}
 
 	scope, err := s.resolveCacheScope(ctx, req.Id, req.Scope)
 	if err != nil {
 		return nil, err
 	}
 
-	objectName := scope.objectName(req.Key)
+	objectName := scope.objectName(req.Key, format)
 
 	// Skip the upload when the key is already stored. This is only the cheap path: the
 	// lookup and the grant are two steps, so two executions saving the same key can
@@ -330,7 +341,7 @@ func (s *Server) SaveExecutionCachePresigned(ctx context.Context, req *cloud.Sav
 	}
 	for _, entry := range existing {
 		if entry.Key == objectName {
-			return &cloud.SaveExecutionCachePresignedResponse{AlreadyExists: true}, nil
+			return &cloud.SaveExecutionCachePresignedResponse{AlreadyExists: true, Format: req.Format}, nil
 		}
 	}
 
@@ -344,5 +355,5 @@ func (s *Server) SaveExecutionCachePresigned(ctx context.Context, req *cloud.Sav
 		return nil, err
 	}
 
-	return &cloud.SaveExecutionCachePresignedResponse{Url: url, RequiredHeaders: headers}, nil
+	return &cloud.SaveExecutionCachePresignedResponse{Url: url, RequiredHeaders: headers, Format: req.Format}, nil
 }

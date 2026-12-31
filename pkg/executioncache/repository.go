@@ -16,6 +16,8 @@ type RestoreRequest struct {
 	// RestoreKeys are fallback prefixes, in the order the workflow declared them.
 	RestoreKeys []string
 	Scope       Scope
+	// Formats are the formats this side can unpack besides gzip.
+	Formats []Format
 }
 
 // RestoreResult is where to fetch a restorable entry from.
@@ -39,6 +41,8 @@ type SaveRequest struct {
 	// Size is the compressed size about to be uploaded, so that a quota can be
 	// refused before the transfer rather than part-way through it.
 	Size int64
+	// Format is how the archive is compressed.
+	Format Format
 }
 
 // SaveResult is where to upload to.
@@ -62,6 +66,9 @@ type SaveResult struct {
 	// content-derived key. Callers should treat a refusal the way they treat
 	// AlreadyExists.
 	Headers map[string]string
+	// Format is the format the grant is for, which is gzip from a control plane that does
+	// not know the format of the request.
+	Format Format
 }
 
 // UploadRefused reports whether an upload was rejected because the entry already

@@ -25,6 +25,10 @@ const CapabilityArtifactRead Capability = "tw-artifact-read"
 // capability existed has to keep running after.
 const CapabilityDependencyCache Capability = "tw-cache"
 
+// CapabilityDependencyCacheZstd is whether the control plane can store and serve a
+// dependency cache that is compressed with zstd. Without it, the agent stores gzip.
+const CapabilityDependencyCacheZstd Capability = "tw-cache-zstd"
+
 // CapabilityAgentStep is whether the control plane can run a turn of an AI Agent for the
 // `agent` step of a Test Workflow.
 const CapabilityAgentStep Capability = "tw-agent-step"
