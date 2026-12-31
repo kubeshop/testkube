@@ -40,10 +40,11 @@ const (
 	//	/testworkflows 1 + 13  the wider of the two scope segments
 	//	/<workflow>   1 + 253 a Kubernetes name
 	//	/<namespace>  1 + 68  see maxNamespaceChars
+	//	/.zstd        6       the folder of a format
 	//	/<key>        1 + ?
 	//	.tar.zst      8       the longest suffix of a format
 	//
-	// That fixed part is 611, leaving 413. Rounded down to leave the commercial plane,
+	// That fixed part is 617, leaving 407. Rounded down to leave the commercial plane,
 	// which nests deeper, a little room to share this constant.
 	//
 	// TestObjectNameFitsTheStore holds this to the arithmetic. It exists because the
@@ -378,15 +379,16 @@ func ScopePrefix(environmentID, workflowName string, scope Scope, namespace stri
 
 // ObjectName is the object holding the entry for an exact key in one format.
 func ObjectName(environmentID, workflowName string, scope Scope, namespace, key string, format Format) string {
-	return ScopePrefix(environmentID, workflowName, scope, namespace) + "/" + EncodeKey(key) + format.Suffix()
+	return ObjectNamePrefix(environmentID, workflowName, scope, namespace, key, format) + format.Suffix()
 }
 
-// ObjectNamePrefix is the prefix matching every entry whose key starts with keyPrefix.
+// ObjectNamePrefix is the prefix matching every entry in one format whose key starts with
+// keyPrefix.
 //
 // Deliberately has no ObjectSuffix: a restore key matches on the start of a key, so the
 // query has to stay open-ended.
-func ObjectNamePrefix(environmentID, workflowName string, scope Scope, namespace, keyPrefix string) string {
-	return ScopePrefix(environmentID, workflowName, scope, namespace) + "/" + EncodeKey(keyPrefix)
+func ObjectNamePrefix(environmentID, workflowName string, scope Scope, namespace, keyPrefix string, format Format) string {
+	return ScopePrefix(environmentID, workflowName, scope, namespace) + "/" + format.Folder() + EncodeKey(keyPrefix)
 }
 
 // KeyFromObjectName recovers the key a workflow wrote from a stored object's name, so
@@ -397,7 +399,9 @@ func ObjectNamePrefix(environmentID, workflowName string, scope Scope, namespace
 // useful than reporting nothing, and it is not worth an error on a reporting path.
 func KeyFromObjectName(prefix, objectName string) string {
 	encoded := strings.TrimPrefix(objectName, prefix+"/")
-	encoded = strings.TrimSuffix(encoded, formatOf(encoded).Suffix())
+	for _, format := range formats {
+		encoded = strings.TrimSuffix(strings.TrimPrefix(encoded, format.Folder()), format.Suffix())
+	}
 
 	var out strings.Builder
 	out.Grow(len(encoded))

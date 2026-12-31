@@ -1,10 +1,6 @@
 package executioncache
 
-import (
-	"slices"
-	"strings"
-	"time"
-)
+import "time"
 
 // Entry is a stored cache entry as a listing reports it.
 type Entry struct {
@@ -79,7 +75,6 @@ func MatchRestore(entries []Entry, exactName string, prefixes []string) (match E
 // entry a restore key selects, and a disagreement would not fail loudly.
 type RestoreCandidate struct {
 	prefix     string
-	formats    []Format
 	seen       int
 	best       Entry
 	found      bool
@@ -116,23 +111,17 @@ const MaxRestoreCandidates = 100_000
 // depend on - so a change to either is a change to both.
 const MaxRestoreKeys = 10
 
-// NewRestoreCandidate starts a selection for one restore key's object-name prefix, among
-// the gzip entries and the entries in the other formats that the agent accepts.
-func NewRestoreCandidate(prefix string, formats ...Format) *RestoreCandidate {
-	return &RestoreCandidate{prefix: prefix, formats: formats}
-}
-
-func (c *RestoreCandidate) accepts(objectName string) bool {
-	format := formatOf(objectName)
-	return format == FormatGzip || slices.Contains(c.formats, format)
+// NewRestoreCandidate starts a selection for one restore key's object-name prefix.
+func NewRestoreCandidate(prefix string) *RestoreCandidate {
+	return &RestoreCandidate{prefix: prefix}
 }
 
 // Consider offers an entry, and reports whether more are wanted.
 //
-// Entries outside the prefix or in a format the agent does not accept are ignored, so a
-// caller may hand it everything a listing produced without filtering first - but they
-// still count towards the cap, because the cap bounds what a single restore asks of the
-// store and an entry costs the same to read whether or not it matches.
+// Entries outside the prefix are ignored, so a caller may hand it everything a listing
+// produced without filtering first - but they still count towards the cap, because the
+// cap bounds what a single restore asks of the store and an entry costs the same to read
+// whether or not it matches.
 //
 // A false return means stop: the caller should end the listing there.
 func (c *RestoreCandidate) Consider(entry Entry) bool {
@@ -146,7 +135,7 @@ func (c *RestoreCandidate) Consider(entry Entry) bool {
 	if c.prefix == "" {
 		return true
 	}
-	if !strings.HasPrefix(entry.Key, c.prefix) || !c.accepts(entry.Key) {
+	if len(entry.Key) < len(c.prefix) || entry.Key[:len(c.prefix)] != c.prefix {
 		return true
 	}
 	if !c.found || entry.LastModified.After(c.best.LastModified) {

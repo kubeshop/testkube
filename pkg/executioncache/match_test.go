@@ -164,32 +164,6 @@ func TestRestoreCandidateMatchesTheListingPolicy(t *testing.T) {
 	})
 }
 
-func TestRestoreCandidate_OffersOnlyFormatsTheAgentAccepts(t *testing.T) {
-	entries := []Entry{
-		{Key: "npm-old.tar.gz", LastModified: time.Unix(1, 0)},
-		{Key: "npm-new.tar.zst", LastModified: time.Unix(2, 0)},
-	}
-	tests := []struct {
-		name    string
-		formats []Format
-		want    string
-	}{
-		{name: "an agent that names no format gets the older gzip entry", want: "npm-old.tar.gz"},
-		{name: "an agent that accepts zstd gets the newest entry", formats: []Format{FormatZstd}, want: "npm-new.tar.zst"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			candidate := NewRestoreCandidate("npm-", tt.formats...)
-			for _, entry := range entries {
-				candidate.Consider(entry)
-			}
-			best, found := candidate.Best()
-			require.True(t, found)
-			assert.Equal(t, tt.want, best.Key)
-		})
-	}
-}
-
 // TestRestoreCandidateRefusesToGuessPastTheCap covers what happens when a prefix is too
 // broad to choose from.
 //

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -298,6 +299,7 @@ func TestGetExecutionCachePresigned_Formats(t *testing.T) {
 		{name: "an exact gzip entry goes to an agent that accepts zstd", accepted: acceptsZstd, stored: []string{gzipExact, zstdNew}, want: gzipExact, exact: true},
 		{name: "an agent that names no format gets the exact gzip entry", stored: []string{gzipExact, zstdExact}, want: gzipExact, exact: true},
 		{name: "a restore key finds a zstd entry for an agent that accepts it", accepted: acceptsZstd, stored: []string{gzipOld, zstdNew}, want: zstdNew},
+		{name: "a restore key finds a newer gzip entry before a zstd entry", accepted: acceptsZstd, stored: []string{zstdNew, gzipOld}, want: gzipOld},
 		{name: "a restore key finds an older gzip entry for an agent that names no format", stored: []string{gzipOld, zstdNew}, want: gzipOld},
 		{name: "a scope with only zstd entries is a miss for an agent that names no format", stored: []string{zstdExact}},
 	}
@@ -319,7 +321,17 @@ func TestGetExecutionCachePresigned_Formats(t *testing.T) {
 					}
 					return nil, nil
 				}).AnyTimes()
-			expectScopeListing(storageClient, objects, nil).AnyTimes()
+			storageClient.EXPECT().StreamObjectsFromBucket(gomock.Any(), cacheTestBucket, gomock.Any(), gomock.Any()).
+				DoAndReturn(func(_ context.Context, _, prefix string, visit func(storage.ObjectInfo) error) error {
+					for _, object := range objects {
+						if strings.HasPrefix(object.Key, prefix) {
+							if err := visit(object); err != nil {
+								return err
+							}
+						}
+					}
+					return nil
+				}).AnyTimes()
 			storageClient.EXPECT().
 				PresignDownloadFileFromBucket(gomock.Any(), cacheTestBucket, "", gomock.Any(), CachePresignedURLExpiration).
 				DoAndReturn(func(_ context.Context, _, _, name string, _ time.Duration) (string, error) { return name, nil }).
@@ -629,7 +641,7 @@ func TestPullRequestCannotWriteWhereATrustedRunReads(t *testing.T) {
 		expectExecution(repository, cacheTestWorkflow)
 
 		basePrefix := executioncache.ObjectNamePrefix(cacheTestEnv, cacheTestWorkflow,
-			executioncache.ScopeWorkflow, executioncache.BaseNamespace, "npm-")
+			executioncache.ScopeWorkflow, executioncache.BaseNamespace, "npm-", executioncache.FormatGzip)
 		require.Contains(t, basePrefix, "/"+executioncache.BaseNamespace+"/",
 			"the restore key is searched under the base namespace, not across the scope")
 
@@ -681,7 +693,7 @@ func TestPullRequestFallsBackToTheBaseNamespace(t *testing.T) {
 
 		ownPrefix := executioncache.ObjectNamePrefix(cacheTestEnv, cacheTestWorkflow,
 			executioncache.ScopeWorkflow,
-			executioncache.PullRequestNamespace(cacheTestPRRepository+"42", "42"), "npm-")
+			executioncache.PullRequestNamespace(cacheTestPRRepository+"42", "42"), "npm-", executioncache.FormatGzip)
 
 		// Its own namespace: nothing, either exactly or by prefix.
 		expectExactProbe(storageClient, own)
@@ -727,9 +739,9 @@ func TestRestoreListsUnderEachKeyRatherThanTheScope(t *testing.T) {
 		scopePrefix := executioncache.ScopePrefix(cacheTestEnv, cacheTestWorkflow,
 			executioncache.ScopeWorkflow, executioncache.BaseNamespace) + "/"
 		npm := executioncache.ObjectNamePrefix(cacheTestEnv, cacheTestWorkflow,
-			executioncache.ScopeWorkflow, executioncache.BaseNamespace, "npm-")
+			executioncache.ScopeWorkflow, executioncache.BaseNamespace, "npm-", executioncache.FormatGzip)
 		yarn := executioncache.ObjectNamePrefix(cacheTestEnv, cacheTestWorkflow,
-			executioncache.ScopeWorkflow, executioncache.BaseNamespace, "yarn-")
+			executioncache.ScopeWorkflow, executioncache.BaseNamespace, "yarn-", executioncache.FormatGzip)
 		require.NotEqual(t, scopePrefix, npm, "the fixture asserts nothing if these are the same")
 
 		var listed []string
@@ -762,7 +774,7 @@ func TestRestoreListsUnderEachKeyRatherThanTheScope(t *testing.T) {
 
 		shared := cacheObject(executioncache.ScopeWorkflow, "npm-v3-abc")
 		narrow := executioncache.ObjectNamePrefix(cacheTestEnv, cacheTestWorkflow,
-			executioncache.ScopeWorkflow, executioncache.BaseNamespace, "npm-v3-")
+			executioncache.ScopeWorkflow, executioncache.BaseNamespace, "npm-v3-", executioncache.FormatGzip)
 
 		expectExactProbe(storageClient, cacheObject(executioncache.ScopeWorkflow, "npm-absent"))
 		storageClient.EXPECT().

@@ -2,7 +2,6 @@ package executioncache
 
 import (
 	"slices"
-	"strings"
 
 	"github.com/kubeshop/testkube/pkg/cloud"
 )
@@ -11,6 +10,9 @@ import (
 //
 // The format is part of the object name and not of the key. One key can then have an entry
 // per format, and an agent that reads only gzip never gets an archive it cannot unpack.
+//
+// Entries in another format than gzip have a folder of their own. A control plane that does
+// not know the format lists only what is beside the gzip entries, so it cannot offer them.
 type Format string
 
 const (
@@ -21,6 +23,15 @@ const (
 
 // formats lists every format, the preferred one first.
 var formats = []Format{FormatZstd, FormatGzip}
+
+// Folder is where entries in this format are, below the prefix of their scope. It ends with
+// a slash, or is empty. An encoded key has no dot, so no key can spell the name of a folder.
+func (f Format) Folder() string {
+	if f == FormatZstd {
+		return ".zstd/"
+	}
+	return ""
+}
 
 // Suffix ends the object name of an entry in this format.
 func (f Format) Suffix() string {
@@ -65,12 +76,4 @@ func AcceptedFormats(values []cloud.ExecutionCacheFormat) []Format {
 		}
 	}
 	return accepted
-}
-
-// formatOf returns the format that the name of an object declares.
-func formatOf(objectName string) Format {
-	if strings.HasSuffix(objectName, FormatZstd.Suffix()) {
-		return FormatZstd
-	}
-	return FormatGzip
 }

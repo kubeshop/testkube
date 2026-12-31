@@ -45,8 +45,8 @@ func (c cacheScope) objectName(key string, format executioncache.Format) string 
 	return executioncache.ObjectName(c.environmentID, c.workflowName, c.scope, c.namespace, key, format)
 }
 
-func (c cacheScope) objectNamePrefix(keyPrefix string) string {
-	return executioncache.ObjectNamePrefix(c.environmentID, c.workflowName, c.scope, c.namespace, keyPrefix)
+func (c cacheScope) objectNamePrefix(keyPrefix string, format executioncache.Format) string {
+	return executioncache.ObjectNamePrefix(c.environmentID, c.workflowName, c.scope, c.namespace, keyPrefix, format)
 }
 
 // readOnly returns the scope a restore falls back to, and whether there is one.
@@ -229,20 +229,6 @@ func (s *Server) lookupCacheEntry(ctx context.Context, scope cacheScope, key str
 		}
 	}
 
-	prefixes := make([]string, 0, len(restoreKeys))
-	for _, restoreKey := range restoreKeys {
-		if restoreKey == "" {
-			// Would match the whole scope, which no workflow meant to ask for - and
-			// under an environment scope that is another team's cache.
-			continue
-		}
-		prefixes = append(prefixes, scope.objectNamePrefix(restoreKey))
-	}
-	if len(prefixes) == 0 {
-		// Nothing left to try, so there is no reason to list anything at all.
-		return nil, nil
-	}
-
 	// Streamed under each restore key, in the order the workflow declared them, keeping
 	// only the best candidate for each.
 	//
@@ -261,20 +247,39 @@ func (s *Server) lookupCacheEntry(ctx context.Context, scope cacheScope, key str
 	// because the order is the author stating which fallback they prefer. That is why
 	// each is streamed separately rather than all at once: the loop stops at the first
 	// one that matched, and never reads the rest.
+	//
+	// The entries of each format have a folder of their own, so a restore key takes one
+	// listing per format, and the newest entry of all of them wins. When one listing is too
+	// large to choose from, the newest entry is not known, so the key has no match.
 	var match executioncache.Entry
-	for _, prefix := range prefixes {
-		candidate := executioncache.NewRestoreCandidate(prefix, formats...)
-		if err := s.streamCacheEntries(ctx, prefix, candidate.Consider); err != nil {
-			return nil, err
+	for _, restoreKey := range restoreKeys {
+		if restoreKey == "" {
+			// Would match the whole scope, which no workflow meant to ask for - and
+			// under an environment scope that is another team's cache.
+			continue
 		}
-		if candidate.Overflowed() {
-			// Said out loud, because it is not an empty prefix and the workflow's author
-			// is the only one who can narrow the key.
-			s.cfg.Logger.Warnw("cache restore key matches more entries than can be chosen from, treating it as a miss",
-				"prefix", prefix, "limit", executioncache.MaxRestoreCandidates)
+		var newest executioncache.Entry
+		overflowed := false
+		for _, format := range formats {
+			prefix := scope.objectNamePrefix(restoreKey, format)
+			candidate := executioncache.NewRestoreCandidate(prefix)
+			if err := s.streamCacheEntries(ctx, prefix, candidate.Consider); err != nil {
+				return nil, err
+			}
+			if candidate.Overflowed() {
+				// Said out loud, because it is not an empty prefix and the workflow's author
+				// is the only one who can narrow the key.
+				s.cfg.Logger.Warnw("cache restore key matches more entries than can be chosen from, treating it as a miss",
+					"prefix", prefix, "limit", executioncache.MaxRestoreCandidates)
+				overflowed = true
+				break
+			}
+			if best, ok := candidate.Best(); ok && (newest.Key == "" || best.LastModified.After(newest.LastModified)) {
+				newest = best
+			}
 		}
-		if best, ok := candidate.Best(); ok {
-			match = best
+		if newest.Key != "" && !overflowed {
+			match = newest
 			break
 		}
 	}
