@@ -315,6 +315,9 @@ func (e *UnpackLimitError) Error() string {
 // by a regular file 'dep/etc/x', whose own name contains neither '..' nor a leading
 // slash. Writing that second entry with os.OpenFile would follow the link straight out
 // of the destination. os.Root refuses it instead, and refuses the whole class with it.
+//
+// The stream is read ahead, so one read can still be in progress after the return. The
+// caller must not use the stream again, only close it.
 func UnpackTarball(dirPath string, stream io.Reader, opts ...UnpackOption) error {
 	var options UnpackOptions
 	for _, opt := range opts {
@@ -339,9 +342,10 @@ func UnpackTarball(dirPath string, stream io.Reader, opts ...UnpackOption) error
 	if err != nil {
 		return errors.Wrap(err, "start reading gzip")
 	}
-	// Close stops the read-ahead. Without it, an archive that is refused early leaves a
-	// goroutine that still reads the stream of the caller.
-	defer uncompressedStream.Close()
+	// Close stops the read-ahead, but it waits for a read of the stream that is in
+	// progress. On a stalled transfer, that read ends only when the caller closes the
+	// stream, so the return must not wait for it.
+	defer func() { go uncompressedStream.Close() }()
 	tarReader := tar.NewReader(uncompressedStream)
 
 	var entries int

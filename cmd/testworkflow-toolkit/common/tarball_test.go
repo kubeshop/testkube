@@ -687,6 +687,33 @@ func TestUnpackTarball_RefusesADamagedArchive(t *testing.T) {
 	}
 }
 
+// TestUnpackTarball_ReturnsWhileTheStreamStandsStill guards a transfer that stops in the
+// middle: the caller gets the error first and only then closes the stream.
+func TestUnpackTarball_ReturnsWhileTheStreamStandsStill(t *testing.T) {
+	source := t.TempDir()
+	writeLargeFile(t, source)
+	buf := &bytes.Buffer{}
+	_, err := WriteTarballFrom(buf, source, []string{"**"}, nil)
+	require.NoError(t, err)
+
+	reader, writer := io.Pipe()
+	t.Cleanup(func() { _ = reader.Close() })
+	// Enough for the first entry, but not enough to fill the read-ahead.
+	sent := buf.Bytes()[:2*readAheadBlockSize]
+	go func() { _, _ = writer.Write(sent) }()
+
+	result := make(chan error, 1)
+	destination := t.TempDir()
+	go func() { result <- UnpackTarball(destination, reader, WithMaxTotalBytes(1024)) }()
+
+	select {
+	case err := <-result:
+		assert.ErrorContains(t, err, "expands to more than 1024 bytes")
+	case <-time.After(10 * time.Second):
+		t.Fatal("the unpack waits for a stream that sends no more data")
+	}
+}
+
 // TestUnpackTarballReportsWhenItStartsWriting pins the difference between "extraction was
 // attempted" and "extraction created something".
 //
