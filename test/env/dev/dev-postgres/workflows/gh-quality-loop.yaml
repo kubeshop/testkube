@@ -195,11 +195,11 @@ spec:
     activeDeadlineSeconds: 1200
   steps:
   - name: Install
-    shell: corepack enable npm && npm ci --prefer-offline
+    shell: corepack enable npm && npm ci --prefer-offline -w @testkube-ai/runspace-controller --include-workspace-root
     cache:
-      key: cloud-runspace-controller-unit-v1-npm-{{hash_files("/data/repo/js/package-lock.json")}}
+      key: cloud-runspace-controller-unit-v2-npm-{{hash_files("/data/repo/js/package-lock.json")}}
       restoreKeys:
-      - cloud-runspace-controller-unit-v1-npm-
+      - cloud-runspace-controller-unit-v2-npm-
       paths:
       - /root/.npm/_cacache
   - name: Test
@@ -267,11 +267,11 @@ spec:
   steps:
   - name: Install
     # .npmrc sets ignore-scripts, so patch-package (langchain) runs by hand, as in the copilot Dockerfile.
-    shell: corepack enable npm && npm ci --prefer-offline && npx patch-package
+    shell: corepack enable npm && npm ci --prefer-offline -w @testkube-ai/copilot --include-workspace-root && npx patch-package
     cache:
-      key: copilot-unit-v1-npm-{{hash_files("/data/repo/js/package-lock.json")}}
+      key: copilot-unit-v2-npm-{{hash_files("/data/repo/js/package-lock.json")}}
       restoreKeys:
-      - copilot-unit-v1-npm-
+      - copilot-unit-v2-npm-
       paths:
       - /root/.npm/_cacache
   - name: Test
@@ -350,11 +350,11 @@ spec:
   steps:
   - name: Install
     # .npmrc sets ignore-scripts, so patch-package (langchain) runs by hand, as in the copilot Dockerfile.
-    shell: corepack enable npm && npm ci --prefer-offline && npx patch-package
+    shell: corepack enable npm && npm ci --prefer-offline -w @testkube-ai/copilot --include-workspace-root && npx patch-package
     cache:
-      key: cloud-ai-service-v1-npm-{{hash_files("/data/repo/js/package-lock.json")}}
+      key: cloud-ai-service-v2-npm-{{hash_files("/data/repo/js/package-lock.json")}}
       restoreKeys:
-      - cloud-ai-service-v1-npm-
+      - cloud-ai-service-v2-npm-
       paths:
       - /root/.npm/_cacache
   - name: Build MCP bridge
