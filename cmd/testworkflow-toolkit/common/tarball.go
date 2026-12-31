@@ -9,10 +9,12 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"time"
 
 	"github.com/klauspost/compress/gzip"
+	"github.com/klauspost/pgzip"
 	"github.com/pkg/errors"
 
 	"github.com/kubeshop/testkube/cmd/testworkflow-toolkit/artifacts"
@@ -25,6 +27,14 @@ import (
 // allocation per file; one reused buffer removes the second entirely and divides the
 // first by 32.
 const copyBufferSize = 1 << 20
+
+const (
+	// compressBlockSize is how much input one thread compresses at a time.
+	compressBlockSize = 256 << 10
+	// maxCompressThreads limits the memory and the CPU of a pack. A container without a
+	// CPU limit sees every CPU of its node.
+	maxCompressThreads = 4
+)
 
 var (
 	relativeCheckRe = regexp.MustCompile(`(^|/)\.\.(/|$)`)
@@ -63,12 +73,12 @@ func WriteTarballFrom(stream io.Writer, dirPath string, files []string, mounts [
 
 	// Prepare files archive.
 	//
-	// klauspost/compress is a drop-in for compress/gzip and its encoder is around
-	// seventeen times faster here at the same ratio, measured on a corpus mixed to match
-	// a Go module cache - which is half already-compressed module zips, so most of what
-	// the standard library's default level spends its time on cannot pay off. Packing
-	// 2.2 GiB went from tens of seconds to a few.
-	gzipStream := gzip.NewWriter(stream)
+	// The blocks are compressed in parallel, but the output is one ordinary gzip stream.
+	// A runner of any version can unpack it.
+	gzipStream := pgzip.NewWriter(stream)
+	if err := gzipStream.SetConcurrency(compressBlockSize, min(runtime.GOMAXPROCS(0), maxCompressThreads)); err != nil {
+		return 0, errors.Wrap(err, "configuring the compressed stream")
+	}
 	tarStream := tar.NewWriter(gzipStream)
 	// Closed explicitly at the end rather than deferred, because both writers do real
 	// work there - tar writes the end-of-archive marker, gzip the CRC and length - and
