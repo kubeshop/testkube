@@ -5,6 +5,9 @@ import (
 	"bytes"
 	"compress/gzip"
 	"errors"
+	"fmt"
+	"io"
+	"math/rand"
 	"os"
 	"path"
 	"path/filepath"
@@ -609,6 +612,79 @@ func TestWriteTarballFromReportsFinalizationFailures(t *testing.T) {
 	_, err := WriteTarballFrom(immediate, dir, []string{"**"}, nil)
 	require.Error(t, err)
 	assert.ErrorIs(t, err, boom)
+}
+
+// writeLargeFile creates a file that spans many compressed blocks and compresses badly.
+func writeLargeFile(t *testing.T, dir string) []byte {
+	t.Helper()
+
+	content := make([]byte, 6*compressBlockSize+123)
+	rand.New(rand.NewSource(1)).Read(content)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "large.bin"), content, 0o644))
+	return content
+}
+
+// TestWriteTarballFrom_WritesOneStandardGzipStream guards the runners of older versions,
+// which unpack the archives of this one with an ordinary gzip reader.
+func TestWriteTarballFrom_WritesOneStandardGzipStream(t *testing.T) {
+	dir := t.TempDir()
+	content := writeLargeFile(t, dir)
+
+	buf := &bytes.Buffer{}
+	entries, err := WriteTarballFrom(buf, dir, []string{"**"}, nil)
+	require.NoError(t, err)
+	require.Equal(t, 1, entries)
+
+	stream, err := gzip.NewReader(buf)
+	require.NoError(t, err)
+	stream.Multistream(false)
+	reader := tar.NewReader(stream)
+	header, err := reader.Next()
+	require.NoError(t, err)
+	assert.Equal(t, "large.bin", path.Base(header.Name))
+	got, err := io.ReadAll(reader)
+	require.NoError(t, err)
+	assert.True(t, bytes.Equal(content, got), "the content changed on the way through the archive")
+	_, err = io.Copy(io.Discard, stream)
+	assert.NoError(t, err, "the checksum of the stream has to match")
+}
+
+func TestWriteTarballFrom_ReportsAWriterThatFailsBetweenBlocks(t *testing.T) {
+	dir := t.TempDir()
+	writeLargeFile(t, dir)
+	boom := errors.New("archive is over the size limit")
+
+	for _, budget := range []int{10, compressBlockSize / 2, 3 * compressBlockSize, 6 * compressBlockSize} {
+		t.Run(fmt.Sprintf("after %d bytes", budget), func(t *testing.T) {
+			_, err := WriteTarballFrom(&failingWriter{remaining: budget, err: boom}, dir, []string{"**"}, nil)
+			assert.ErrorIs(t, err, boom)
+		})
+	}
+}
+
+func TestUnpackTarball_RefusesADamagedArchive(t *testing.T) {
+	source := t.TempDir()
+	writeLargeFile(t, source)
+	buf := &bytes.Buffer{}
+	_, err := WriteTarballFrom(buf, source, []string{"**"}, nil)
+	require.NoError(t, err)
+	archive := buf.Bytes()
+
+	tests := []struct {
+		name    string
+		archive []byte
+		opts    []UnpackOption
+		want    string
+	}{
+		{name: "the stream ends in the middle", archive: archive[:len(archive)/2], want: "unexpected EOF"},
+		{name: "the stream ends after the header", archive: archive[:10], want: "unexpected EOF"},
+		{name: "the content is over the limit", archive: archive, opts: []UnpackOption{WithMaxTotalBytes(1024)}, want: "expands to more than 1024 bytes"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.ErrorContains(t, UnpackTarball(t.TempDir(), bytes.NewReader(tt.archive), tt.opts...), tt.want)
+		})
+	}
 }
 
 // TestUnpackTarballReportsWhenItStartsWriting pins the difference between "extraction was

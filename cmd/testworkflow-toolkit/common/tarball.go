@@ -9,10 +9,11 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"time"
 
-	"github.com/klauspost/compress/gzip"
+	"github.com/klauspost/pgzip"
 	"github.com/pkg/errors"
 
 	"github.com/kubeshop/testkube/cmd/testworkflow-toolkit/artifacts"
@@ -25,6 +26,19 @@ import (
 // allocation per file; one reused buffer removes the second entirely and divides the
 // first by 32.
 const copyBufferSize = 1 << 20
+
+const (
+	// compressBlockSize is how much input one thread compresses at a time.
+	compressBlockSize = 1 << 20
+	// maxCompressThreads limits the memory and the CPU of a pack. A container without a
+	// CPU limit sees every CPU of its node.
+	maxCompressThreads = 4
+
+	// The read-ahead of an unpack. It stays small, because one transfer server can unpack
+	// the archives of many workers at the same time.
+	readAheadBlockSize = 256 << 10
+	readAheadBlocks    = 4
+)
 
 var (
 	relativeCheckRe = regexp.MustCompile(`(^|/)\.\.(/|$)`)
@@ -63,12 +77,12 @@ func WriteTarballFrom(stream io.Writer, dirPath string, files []string, mounts [
 
 	// Prepare files archive.
 	//
-	// klauspost/compress is a drop-in for compress/gzip and its encoder is around
-	// seventeen times faster here at the same ratio, measured on a corpus mixed to match
-	// a Go module cache - which is half already-compressed module zips, so most of what
-	// the standard library's default level spends its time on cannot pay off. Packing
-	// 2.2 GiB went from tens of seconds to a few.
-	gzipStream := gzip.NewWriter(stream)
+	// The blocks are compressed in parallel, but the output is one ordinary gzip stream.
+	// A runner of any version can unpack it.
+	gzipStream := pgzip.NewWriter(stream)
+	if err := gzipStream.SetConcurrency(compressBlockSize, min(runtime.GOMAXPROCS(0), maxCompressThreads)); err != nil {
+		return 0, errors.Wrap(err, "configuring the compressed stream")
+	}
 	tarStream := tar.NewWriter(gzipStream)
 	// Closed explicitly at the end rather than deferred, because both writers do real
 	// work there - tar writes the end-of-archive marker, gzip the CRC and length - and
@@ -319,23 +333,14 @@ func UnpackTarball(dirPath string, stream io.Reader, opts ...UnpackOption) error
 	defer root.Close()
 
 	// Process the files
-	uncompressedStream, err := gzip.NewReader(stream)
+	//
+	// The stream is decompressed ahead of the file writes, in a thread of its own.
+	uncompressedStream, err := pgzip.NewReaderN(stream, readAheadBlockSize, readAheadBlocks)
 	if err != nil {
 		return errors.Wrap(err, "start reading gzip")
 	}
-	// Closed to honour the contract and for symmetry with the writer above, not to
-	// release anything. The writer's Close is load-bearing - it flushes the trailer -
-	// where this one reports a stored error and does nothing else:
-	//
-	//	func (f *decompressor) Close() error {
-	//		if f.err == io.EOF { return nil }
-	//		return f.err
-	//	}
-	//
-	// There is no pool to hand a buffer back to and no descriptor in play: it does not
-	// touch the underlying reader, which the caller owns and closes. Any error it could
-	// report has already surfaced through tarReader.Next or the copy below. Written down
-	// because "an unclosed reader" reads like a leak, and this one is not.
+	// Close stops the read-ahead. Without it, an archive that is refused early leaves a
+	// goroutine that still reads the stream of the caller.
 	defer uncompressedStream.Close()
 	tarReader := tar.NewReader(uncompressedStream)
 
