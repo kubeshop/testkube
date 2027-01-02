@@ -4254,6 +4254,7 @@ UPDATE test_workflow_results
 SET
     status = $1
 WHERE execution_id = $2
+    AND status IS DISTINCT FROM 'stopping'
 `
 
 type UpdateExecutionStatusParams struct {
@@ -4261,6 +4262,7 @@ type UpdateExecutionStatusParams struct {
 	ExecutionID string      `db:"execution_id" json:"execution_id"`
 }
 
+// A stop requested before the runner accepts the execution is kept.
 func (q *Queries) UpdateExecutionStatus(ctx context.Context, arg UpdateExecutionStatusParams) error {
 	_, err := q.db.Exec(ctx, updateExecutionStatus, arg.Status, arg.ExecutionID)
 	return err
@@ -4394,8 +4396,14 @@ func (q *Queries) UpdateTestWorkflowExecution(ctx context.Context, arg UpdateTes
 const updateTestWorkflowExecutionResult = `-- name: UpdateTestWorkflowExecutionResult :exec
 UPDATE test_workflow_results
 SET
-    status = $1,
-    predicted_status = $2,
+    status = CASE
+        WHEN status = 'stopping' AND $1::text NOT IN ('passed', 'failed', 'aborted', 'canceled') THEN status
+        ELSE $1::text
+    END,
+    predicted_status = CASE
+        WHEN status = 'stopping' AND $1::text NOT IN ('passed', 'failed', 'aborted', 'canceled') THEN predicted_status
+        ELSE $2
+    END,
     queued_at = $3,
     started_at = $4,
     finished_at = $5,
@@ -4429,6 +4437,7 @@ type UpdateTestWorkflowExecutionResultParams struct {
 	ExecutionID     string             `db:"execution_id" json:"execution_id"`
 }
 
+// A requested stop is kept until the runner reports a final status.
 func (q *Queries) UpdateTestWorkflowExecutionResult(ctx context.Context, arg UpdateTestWorkflowExecutionResultParams) error {
 	_, err := q.db.Exec(ctx, updateTestWorkflowExecutionResult,
 		arg.Status,

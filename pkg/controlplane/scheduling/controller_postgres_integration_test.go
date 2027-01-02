@@ -109,6 +109,63 @@ func TestPostgresStopExecution_ClaimedMeanwhile_Integration(t *testing.T) {
 	}
 }
 
+// The runner only learns of a stop by polling for it, so what it reports in the meantime must not replace the stop.
+func TestPostgresStopExecution_KeptUntilFinished_Integration(t *testing.T) {
+	test.IntegrationTest(t)
+	db, _ := testpostgres.PreparePostgresTestDatabase(t, "keep_stop_request")
+	db.Queries = sqlc.New(db.Pool)
+	controller := NewPostgresExecutionController(db)
+	repo := postgres.NewPostgresRepository(db.Pool)
+	ctx := context.Background()
+
+	for _, action := range []struct {
+		name    string
+		stop    func(context.Context, string) error
+		outcome testkube.TestWorkflowStatus
+	}{
+		{"abort", controller.AbortExecution, testkube.ABORTED_TestWorkflowStatus},
+		{"cancel", controller.CancelExecution, testkube.CANCELED_TestWorkflowStatus},
+	} {
+		for _, report := range []struct {
+			name   string
+			status testkube.TestWorkflowStatus
+			send   func(context.Context, string) error
+		}{
+			{"accept", testkube.STARTING_TestWorkflowStatus, func(ctx context.Context, id string) error {
+				return repo.Init(ctx, id, testworkflow.InitData{RunnerID: "runner"})
+			}},
+			{"progress", testkube.RUNNING_TestWorkflowStatus, func(ctx context.Context, id string) error {
+				return repo.UpdateResult(ctx, id, &testkube.TestWorkflowResult{
+					Status:          fixtures.Ptr(testkube.RUNNING_TestWorkflowStatus),
+					PredictedStatus: fixtures.Ptr(testkube.PASSED_TestWorkflowStatus),
+				})
+			}},
+		} {
+			t.Run(action.name+"/"+report.name, func(t *testing.T) {
+				exec := fixtures.NewExecution("stop-test", fixtures.WithStatus(report.status))
+				require.NoError(t, repo.Insert(ctx, exec))
+				require.NoError(t, action.stop(ctx, exec.Id))
+				require.NoError(t, report.send(ctx, exec.Id))
+
+				got, err := repo.Get(ctx, exec.Id)
+				require.NoError(t, err)
+				require.NotNil(t, got.Result)
+				assert.Equal(t, fixtures.Ptr(testkube.STOPPING_TestWorkflowStatus), got.Result.Status)
+				assert.Equal(t, &action.outcome, got.Result.PredictedStatus)
+
+				require.NoError(t, repo.UpdateResult(ctx, exec.Id, &testkube.TestWorkflowResult{
+					Status:          &action.outcome,
+					PredictedStatus: &action.outcome,
+					FinishedAt:      time.Now(),
+				}))
+				got, err = repo.Get(ctx, exec.Id)
+				require.NoError(t, err)
+				assert.Equal(t, &action.outcome, got.Result.Status)
+			})
+		}
+	}
+}
+
 // Every writer has to lock the result before the execution, or two of them deadlock.
 func TestPostgresExecutionLockOrder_Integration(t *testing.T) {
 	test.IntegrationTest(t)
