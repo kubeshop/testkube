@@ -497,10 +497,14 @@ spec:
     steps:
     - name: Analyze Go packages
       cache:
-        # Keyed on the modules and lint config, never the sources: both caches address
-        # their own contents, so one entry serves every commit until dependencies change.
-        # No restoreKeys. A fallback saves the old entry again with the new one, so the cache grows without limit.
-        key: cloud-lint-go-v4-golangci-2.12.2-{{hash_files("/data/repo/go.mod", "/data/repo/go.sum", "/data/repo/.golangci.yml")}}
+        # Both caches address their own contents, so one entry serves every commit and branch.
+        # The key changes twice a day, and when a dependency changes, because that can make
+        # most of the entry useless. The first green run after that starts from the newest entry and
+        # saves a new one, and all later runs only restore.
+        key: cloud-lint-go-v4-golangci-2.12.2-{{hash_files("/data/repo/go.mod", "/data/repo/go.sum")}}-{{date("2006-01-02-PM")}}
+        restoreKeys:
+        - cloud-lint-go-v4-golangci-2.12.2-{{hash_files("/data/repo/go.mod", "/data/repo/go.sum")}}-
+        - cloud-lint-go-v4-golangci-2.12.2-
         paths:
         - /root/.cache/go-build
         - /root/.cache/golangci-lint
@@ -521,6 +525,9 @@ spec:
             --issues-exit-code=1 \
             --max-issues-per-linter=0 \
             ./...
+          # Go sets the time of an entry when it uses it. Without this, each new cache also
+          # carries everything that the caches before it did not use, and grows.
+          find /root/.cache/go-build -mindepth 2 -maxdepth 2 -mtime +0 -exec rm -rf {} +
 ---
 kind: TestWorkflow
 apiVersion: testworkflows.testkube.io/v1
@@ -1027,12 +1034,15 @@ spec:
     steps:
     - name: Run test suite
       cache:
-        # Keyed on the modules only: the build cache addresses its own contents, so it
-        # stays correct across commits, where a key per commit would grow storage
-        # without bound. go.mod carries the toolchain directive, and the image tag covers
-        # an image newer than it: build outputs only serve the toolchain that made them.
-        # No restoreKeys. A fallback saves the old entry again with the new one, so the cache grows without limit.
-        key: cloud-test-app-v2-golang-1.26.12-{{hash_files("/data/repo/go.mod", "/data/repo/go.sum")}}
+        # The build cache addresses its own contents, so one entry serves every commit and
+        # branch. The key changes twice a day, and when a dependency changes, because that can make
+        # most of the entry useless. The first green run after that starts from the newest entry
+        # and saves a new one, and all later runs only restore. The image tag is in the key
+        # because build outputs only serve the toolchain that made them.
+        key: cloud-test-app-v2-golang-1.26.12-{{hash_files("/data/repo/go.mod", "/data/repo/go.sum")}}-{{date("2006-01-02-PM")}}
+        restoreKeys:
+        - cloud-test-app-v2-golang-1.26.12-{{hash_files("/data/repo/go.mod", "/data/repo/go.sum")}}-
+        - cloud-test-app-v2-golang-1.26.12-
         paths:
         - /root/.cache/go-build
         scope: workflow
@@ -1077,6 +1087,9 @@ spec:
           echo "gotestsum_exit=${{"{"}}code}"
           kill $(jobs -p) 2>/dev/null
           wait
+          # Go sets the time of an entry when it uses it. Without this, each new cache also
+          # carries everything that the caches before it did not use, and grows.
+          find /root/.cache/go-build -mindepth 2 -maxdepth 2 -mtime +0 -exec rm -rf {} +
           exit "${{"{"}}code}"
       artifacts:
         paths:
