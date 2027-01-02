@@ -23,6 +23,7 @@ func TestExpandCommand(t *testing.T) {
 		}).
 		Register("files", []interface{}{"a.js", "b.js"}).
 		Register("none", []interface{}{}).
+		Register("build", map[string]interface{}{"version": "1.2.0"}).
 		Register("retries", 3)
 
 	tests := []struct {
@@ -50,6 +51,11 @@ func TestExpandCommand(t *testing.T) {
 			name:    "keeps a single value as one argument",
 			command: []string{"--retries", "{{retries}}"},
 			want:    []string{"--retries", "3"},
+		},
+		{
+			name:    "keeps a null value as an empty argument",
+			command: []string{"--tag", "{{build.tag}}", "--version", "{{build.version}}"},
+			want:    []string{"--tag", "", "--version", "1.2.0"},
 		},
 		{
 			name:    "resolves an expression inside a longer argument",

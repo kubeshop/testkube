@@ -153,8 +153,9 @@ func expandArgument(argument string, machine expressions.Machine) ([]string, err
 		}
 		if expr.Static() != nil {
 			items, err := expr.Static().SliceValue()
-			if err != nil {
-				// The result is not a list.
+			if err != nil || expr.Static().IsNone() {
+				// The result is not a list. SliceValue() reads null as an empty list, but null is
+				// a single empty value, so it stays as an empty argument.
 				value, _ := expr.Static().StringValue()
 				return []string{value}, nil
 			}
