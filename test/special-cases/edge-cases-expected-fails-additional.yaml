@@ -1,6 +1,59 @@
 apiVersion: testworkflows.testkube.io/v1
 kind: TestWorkflow
 metadata:
+  name: expected-fail-execution-retry-exhausted
+  labels:
+    core-tests: expected-fail
+  annotations:
+    testkube.io/description: "Execution retry: a persistent retryable failure exhausts two retries, for three executions in total"
+spec:
+  execution:
+    retry:
+      count: 2
+      "on": [oom, timeout]
+  container:
+    image: python:3.14.3-slim-trixie
+    resources:
+      requests:
+        cpu: 32m
+        memory: 32Mi
+      limits:
+        memory: 50Mi
+  steps:
+  - name: Fail every execution with a retryable cause
+    shell: |
+      echo "Execution attempt {{ execution.lineage.attempt }}"
+      exec python3 -c "bytearray(10**9); raise SystemExit('expected OOM kill')"
+---
+apiVersion: testworkflows.testkube.io/v1
+kind: TestWorkflow
+metadata:
+  name: expected-fail-execution-retry-cause-excluded
+  labels:
+    core-tests: expected-fail
+  annotations:
+    testkube.io/description: "Execution retry: a failure outside retry.on is not retried despite the available budget"
+spec:
+  execution:
+    retry:
+      count: 2
+      "on": [infrastructure, timeout]
+  container:
+    image: python:3.14.3-slim-trixie
+    resources:
+      requests:
+        cpu: 32m
+        memory: 32Mi
+      limits:
+        memory: 50Mi
+  steps:
+  - name: Fail with a cause excluded from the retry policy
+    shell: |
+      exec python3 -c "bytearray(10**9); raise SystemExit('expected OOM kill')"
+---
+apiVersion: testworkflows.testkube.io/v1
+kind: TestWorkflow
+metadata:
   name: expected-fail-high-parallel-step-failed-sync-paused
   labels:
     core-tests: expected-fail
