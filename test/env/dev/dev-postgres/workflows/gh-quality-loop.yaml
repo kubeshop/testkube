@@ -562,10 +562,10 @@ spec:
     resources:
       limits:
         cpu: 4
-        memory: 8Gi
+        memory: 10Gi
       requests:
         cpu: 2
-        memory: 4Gi
+        memory: 8Gi
   job:
     activeDeadlineSeconds: 1200
   steps:
@@ -592,7 +592,7 @@ spec:
       - cloud-lint-js-v1-npm-
       paths:
       - /root/.npm/_cacache
-  - name: Checks
+  - name: Check types, formatting and lint
     cache:
       # Turbo's task cache, kept between runs: a package whose inputs are unchanged
       # skips its type check, format check and lint. Each run saves a new entry and
@@ -603,13 +603,9 @@ spec:
       - cloud-lint-js-v1-turbo-
       paths:
       - /data/repo/js/.turbo
-    steps:
-    - name: Check TypeScript types
-      shell: npx turbo run ts-check --cache-dir=.turbo
-    - name: Check formatting
-      shell: npx turbo run format:check --cache-dir=.turbo
-    - name: Check linters
-      shell: npx turbo run lint --cache-dir=.turbo
+    # The jobs run together, because one change in a large package repeats all of them for that package.
+    # Each job loads the package into memory, so the number of jobs at a time has a limit.
+    shell: npx turbo run ts-check format:check lint --concurrency=3 --continue --cache-dir=.turbo
 ---
 kind: TestWorkflow
 apiVersion: testworkflows.testkube.io/v1
