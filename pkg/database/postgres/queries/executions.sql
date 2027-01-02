@@ -910,10 +910,17 @@ ON CONFLICT (execution_id, workflow_type) DO UPDATE SET
     status = EXCLUDED.status;
 
 -- name: UpdateTestWorkflowExecutionResult :exec
+-- A requested stop is kept until the runner reports a final status.
 UPDATE test_workflow_results
 SET
-    status = @status,
-    predicted_status = @predicted_status,
+    status = CASE
+        WHEN status = 'stopping' AND sqlc.narg('status')::text NOT IN ('passed', 'failed', 'aborted', 'canceled') THEN status
+        ELSE sqlc.narg('status')::text
+    END,
+    predicted_status = CASE
+        WHEN status = 'stopping' AND sqlc.narg('status')::text NOT IN ('passed', 'failed', 'aborted', 'canceled') THEN predicted_status
+        ELSE @predicted_status
+    END,
     queued_at = @queued_at,
     started_at = @started_at,
     finished_at = @finished_at,
@@ -929,10 +936,12 @@ SET
 WHERE execution_id = @execution_id;
 
 -- name: UpdateExecutionStatus :exec
+-- A stop requested before the runner accepts the execution is kept.
 UPDATE test_workflow_results
 SET
     status = @status
-WHERE execution_id = @execution_id;
+WHERE execution_id = @execution_id
+    AND status IS DISTINCT FROM 'stopping';
 
 -- name: UpdateExecutionStatusAt :exec
 UPDATE test_workflow_executions
