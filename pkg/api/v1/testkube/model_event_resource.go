@@ -25,4 +25,5 @@ const (
 	TESTSOURCE_EventResource            EventResource = "testsource"
 	TESTWORKFLOW_EventResource          EventResource = "testworkflow"
 	TESTWORKFLOWEXECUTION_EventResource EventResource = "testworkflowexecution"
+	QUALITYGATEEVALUATION_EventResource EventResource = "qualitygateevaluation"
 )

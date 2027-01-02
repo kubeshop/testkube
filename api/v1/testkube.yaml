@@ -8002,6 +8002,8 @@ components:
           $ref: "#/components/schemas/TestSuiteExecution"
         testWorkflowExecution:
           $ref: "#/components/schemas/TestWorkflowExecution"
+        qualityGateVerdictChange:
+          $ref: "#/components/schemas/QualityGateVerdictChange"
         clusterName:
           type: string
           description: cluster name of event
@@ -8014,6 +8016,63 @@ components:
             WEBHOOK_PARAMETER: "any value"
         external:
           type: boolean
+
+    QualityGateVerdictChange:
+      description: >-
+        A change of a Quality Gate evaluation's verdict, sent by the Control Plane with the
+        become-qualitygate-* events.
+      type: object
+      required:
+        - gateId
+        - gateName
+        - evaluationId
+        - snapshotId
+        - previousVerdict
+        - verdict
+      properties:
+        gateId:
+          type: string
+          description: ID of the Quality Gate
+        gateName:
+          type: string
+          description: name of the Quality Gate
+        evaluationId:
+          type: string
+          description: ID of the evaluation whose verdict changed
+        snapshotId:
+          type: string
+          description: ID of the stored outcome that changed the verdict, unique for each change
+        subject:
+          type: object
+          description: the subject values of the evaluation
+          additionalProperties:
+            type: string
+        tags:
+          type: object
+          description: the tags of the gate's where clause
+          additionalProperties:
+            type: string
+        previousVerdict:
+          type: string
+          description: "the verdict before the change: passed, blocked, pending or held"
+        verdict:
+          type: string
+          description: "the verdict after the change: passed, blocked, pending or held"
+        computedResult:
+          type: string
+          description: "the result of the checks before decisions: passed, failed or pending"
+        waived:
+          type: boolean
+          description: a waiver turned a failed or pending result into a passed verdict
+        blockingChecks:
+          type: array
+          description: names of the checks that keep the gate from passing
+          items:
+            type: string
+        evaluatedAt:
+          type: string
+          format: date-time
+          description: when the new verdict was decided
 
     EventResource:
       type: string
@@ -8030,12 +8089,14 @@ components:
         - testsource
         - testworkflow
         - testworkflowexecution
+        - qualitygateevaluation
 
     EventType:
       type: string
       description: >-
         The type of an event. The events end-testworkflow-test-failure, end-testworkflow-infrastructure-failure
-        and end-testworkflow-configuration-error select executions by the cause of the failure.
+        and end-testworkflow-configuration-error select executions by the cause of the failure. The
+        become-qualitygate-* events report that a Quality Gate evaluation's verdict changed to that verdict.
       enum:
         - queue-testworkflow
         - start-testworkflow
@@ -8053,6 +8114,10 @@ components:
         - become-testworkflow-aborted
         - become-testworkflow-canceled
         - become-testworkflow-not-passed
+        - become-qualitygate-passed
+        - become-qualitygate-blocked
+        - become-qualitygate-pending
+        - become-qualitygate-held
         - created
         - updated
         - deleted

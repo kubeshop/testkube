@@ -4,7 +4,33 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
+
+func TestAllEventTypes_IncludesQualityGateVerdictChanges(t *testing.T) {
+	want := []EventType{
+		BECOME_QUALITYGATE_PASSED_EventType,
+		BECOME_QUALITYGATE_BLOCKED_EventType,
+		BECOME_QUALITYGATE_PENDING_EventType,
+		BECOME_QUALITYGATE_HELD_EventType,
+	}
+
+	for _, eventType := range want {
+		assert.Contains(t, AllEventTypes, eventType)
+		assert.False(t, eventType.IsBecome(), "%s is decided by the Control Plane, not by execution history", eventType)
+	}
+
+	blocked := BECOME_QUALITYGATE_BLOCKED_EventType
+	event := Event{
+		Type_: &blocked,
+		QualityGateVerdictChange: &QualityGateVerdictChange{
+			GateName: "release",
+		},
+	}
+	types, valid := event.Valid("", "", AllEventTypes)
+	require.True(t, valid)
+	assert.Equal(t, []EventType{blocked}, types)
+}
 
 func TestEventType_IsBecome(t *testing.T) {
 	t.Run("should return true for become events", func(t *testing.T) {

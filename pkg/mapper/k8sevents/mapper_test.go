@@ -3,8 +3,12 @@ package k8sevents
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/kubeshop/testkube/pkg/api/v1/testkube"
 )
 
 func TestSanitizeLabels(t *testing.T) {
@@ -277,6 +281,54 @@ func TestSanitizeDNSLabel(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			result := sanitizeDNSLabel(tt.input)
 			assert.Equal(t, tt.expected, result)
+		})
+	}
+}
+
+func TestMapAPIToCRD_QualityGateVerdictChange(t *testing.T) {
+	eventTime := time.Date(2026, 12, 25, 14, 1, 55, 0, time.UTC)
+	cases := []struct {
+		eventType testkube.EventType
+		action    string
+	}{
+		{testkube.BECOME_QUALITYGATE_PASSED_EventType, "passed"},
+		{testkube.BECOME_QUALITYGATE_BLOCKED_EventType, "blocked"},
+		{testkube.BECOME_QUALITYGATE_PENDING_EventType, "pending"},
+		{testkube.BECOME_QUALITYGATE_HELD_EventType, "held"},
+	}
+
+	for _, tc := range cases {
+		t.Run(string(tc.eventType), func(t *testing.T) {
+			eventType := tc.eventType
+			event := testkube.Event{
+				Id:    "d696c639-6938-4977-931a-23736d6bd58d",
+				Type_: &eventType,
+				QualityGateVerdictChange: &testkube.QualityGateVerdictChange{
+					GateId:          "898c4076-5553-4ab2-bb67-2905ec91dfa3",
+					GateName:        "qg-followup",
+					EvaluationId:    "bb5eadda-6568-4eb8-8114-617abef01fae",
+					PreviousVerdict: "pending",
+					Verdict:         tc.action,
+					Tags:            map[string]string{"team": "core"},
+					Subject:         map[string]string{"release": "2.0"},
+				},
+			}
+
+			got := MapAPIToCRD(event, "tk-dev", eventTime)
+
+			require.NotEmpty(t, got.Action, "Kubernetes rejects an Event with an empty action")
+			assert.Equal(t, tc.action, got.Action)
+			assert.Equal(t, string(tc.eventType), got.Reason)
+			assert.Equal(t, "QualityGate", got.InvolvedObject.Kind)
+			assert.Equal(t, "qg-followup", got.InvolvedObject.Name)
+			assert.Equal(t, "tk-dev", got.InvolvedObject.Namespace)
+			assert.Equal(t, map[string]string{
+				"team":                            "core",
+				"release":                         "2.0",
+				testkube.QualityGateSelectorLabel: "qg-followup",
+			}, got.Labels)
+			assert.Contains(t, got.Message, "evaluationId=bb5eadda-6568-4eb8-8114-617abef01fae")
+			assert.Contains(t, got.Message, "pending->"+tc.action)
 		})
 	}
 }

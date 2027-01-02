@@ -2,6 +2,7 @@ package webhook
 
 import (
 	"fmt"
+	"net/url"
 
 	"github.com/kubeshop/testkube/pkg/api/v1/testkube"
 )
@@ -14,7 +15,9 @@ type TemplateVars struct {
 	ArtifactCommand  string
 	LogsURL          string
 	LogsCommand      string
-	Config           map[string]string
+	// QualityGateURL is the dashboard page of the gate, for a Quality Gate verdict change.
+	QualityGateURL string
+	Config         map[string]string
 }
 
 func NewTemplateVars(event testkube.Event, dashboardURI, orgID, envID string, config map[string]string) TemplateVars {
@@ -51,6 +54,8 @@ func NewTemplateVars(event testkube.Event, dashboardURI, orgID, envID string, co
 		vars.ExecutionURL = fmt.Sprintf("%s/organization/%s/environment/%s/dashboard/test-workflows/%s/executions/%s", dashboardURI, orgID, envID, event.TestWorkflowExecution.Workflow.Name, event.TestWorkflowExecution.Id)
 		vars.ArtifactURL = fmt.Sprintf("%s/artifacts", vars.ExecutionURL)
 		vars.LogsURL = fmt.Sprintf("%s/log-output", vars.ExecutionURL)
+	case event.QualityGateVerdictChange != nil:
+		vars.QualityGateURL = fmt.Sprintf("%s/organization/%s/environment/%s/dashboard/quality-gates/%s", dashboardURI, orgID, envID, url.PathEscape(event.QualityGateVerdictChange.GateId))
 	}
 
 	return vars
