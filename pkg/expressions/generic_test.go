@@ -2,6 +2,7 @@ package expressions
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -379,6 +380,46 @@ func TestGenericSimplifyArrayExpansionNonArray(t *testing.T) {
 
 	assert.NoError(t, err)
 	assert.Equal(t, &[]string{"hello"}, obj.Args)
+}
+
+func TestGenericArrayExpansionKeepsPlaceOfNull(t *testing.T) {
+	// A missing key of a map is null. It is an empty string in any other field, so in a list
+	// it has to keep its place, or the next argument becomes the value of "--grep".
+	machine := NewMachine().Register("matrix", map[string]interface{}{
+		"run": map[string]interface{}{"project": "firefox"},
+	})
+	tests := map[string]struct {
+		args []string
+		want []string
+	}{
+		"missing key": {
+			args: []string{"--project", "{{ matrix.run.project }}", "--grep", "{{ matrix.run.grep }}", "--list"},
+			want: []string{"--project", "firefox", "--grep", "", "--list"},
+		},
+		"null literal": {
+			args: []string{"--grep", "{{ null }}", "--list"},
+			want: []string{"--grep", "", "--list"},
+		},
+		"next to an expanded list": {
+			args: []string{"{{ matrix.run.grep }}", "{{ list('a','b') }}"},
+			want: []string{"", "a", "b"},
+		},
+		"empty list still adds nothing": {
+			args: []string{"--list", "{{ list() }}"},
+			want: []string{"--list"},
+		},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			simplified := slices.Clone(tt.args)
+			assert.NoError(t, Simplify(&testObjWithSliceTemplate{Args: &simplified}, machine))
+			assert.Equal(t, tt.want, simplified)
+
+			finalized := slices.Clone(tt.args)
+			assert.NoError(t, Finalize(&testObjWithSliceTemplate{Args: &finalized}, machine))
+			assert.Equal(t, tt.want, finalized)
+		})
+	}
 }
 
 func TestGenericSimplifyArrayExpansionNonPureTemplate(t *testing.T) {

@@ -207,8 +207,9 @@ func resolve(v reflect.Value, t tagData, m []Machine, force bool, finalize bool)
 								expr, compileErr = expr.Resolve(FinalizerFail)
 							}
 							if compileErr == nil && expr.Static() != nil {
-								// Array result: expand into parent slice
-								if items, sliceErr := expr.Static().SliceValue(); sliceErr == nil {
+								// Array result: expand into parent slice. SliceValue() reads null as
+								// an empty list, but null is a single empty value, so keep its place.
+								if items, sliceErr := expr.Static().SliceValue(); sliceErr == nil && !expr.Static().IsNone() {
 									for _, item := range items {
 										sv := NewValue(item)
 										s, _ := sv.StringValue()
