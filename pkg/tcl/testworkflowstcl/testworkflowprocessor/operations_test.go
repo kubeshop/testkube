@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	testworkflowsv1 "github.com/kubeshop/testkube/api/testworkflows/v1"
+	"github.com/kubeshop/testkube/pkg/paralleldata"
 	"github.com/kubeshop/testkube/pkg/tcl/expressionstcl"
 	"github.com/kubeshop/testkube/pkg/tcl/testworkflowstcl/agentsettings"
 	"github.com/kubeshop/testkube/pkg/testworkflows/testworkflowprocessor"
@@ -290,6 +291,49 @@ func TestProcessParallel(t *testing.T) {
 			}
 			require.NoError(t, err)
 			assert.NotNil(t, got)
+		})
+	}
+}
+
+func TestProcessParallelPassesStepId(t *testing.T) {
+	tests := []struct {
+		name   string
+		id     string
+		wantId []string
+	}{
+		{name: "a step with an id", id: "shard", wantId: []string{"shard"}},
+		{name: "a step without an id"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			result, err := ProcessParallel(nil, testworkflowprocessor.NewIntermediate(""), stage.NewContainer(), testworkflowsv1.Step{
+				StepMeta: testworkflowsv1.StepMeta{Id: tt.id},
+				Parallel: &testworkflowsv1.StepParallel{},
+			})
+			require.NoError(t, err)
+			containerStage, ok := result.(stage.ContainerStage)
+			require.True(t, ok)
+
+			// An older toolkit image fails on an unknown flag, so the id must not change the arguments
+			args := containerStage.Container().Args()
+			require.Len(t, args, 2)
+			assert.Equal(t, base64Flag, args[0])
+
+			var ids []string
+			for _, env := range containerStage.Container().Env() {
+				if env.Name == paralleldata.StepIdEnv {
+					ids = append(ids, env.Value)
+				}
+			}
+			assert.Equal(t, tt.wantId, ids)
+
+			// The workers are separate steps, so they must not get the id of this one
+			var spec testworkflowsv1.StepParallel
+			require.NoError(t, expressionstcl.DecodeBase64JSON(args[1], &spec))
+			for _, env := range spec.Container.Env {
+				assert.NotEqual(t, paralleldata.StepIdEnv, env.Name)
+			}
 		})
 	}
 }

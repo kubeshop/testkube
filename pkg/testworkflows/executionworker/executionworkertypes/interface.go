@@ -6,6 +6,7 @@ import (
 
 	testworkflowsv1 "github.com/kubeshop/testkube/api/testworkflows/v1"
 	"github.com/kubeshop/testkube/pkg/api/v1/testkube"
+	"github.com/kubeshop/testkube/pkg/paralleldata"
 	"github.com/kubeshop/testkube/pkg/testworkflows/executionworker/utils"
 	"github.com/kubeshop/testkube/pkg/testworkflows/testworkflowconfig"
 )
@@ -33,6 +34,8 @@ type ExecuteRequest struct {
 	Execution           testworkflowconfig.ExecutionConfig
 	ControlPlane        testworkflowconfig.ControlPlaneConfig // TODO: Think if it's required
 	ArtifactsPathPrefix string
+	// ParallelGroups are the parallel steps of the caller that the workflow reads with parallel().
+	ParallelGroups map[string]paralleldata.Group
 }
 
 type ServiceRequest struct {
@@ -164,6 +167,9 @@ type StatusNotificationsOptions struct {
 	Hints Hints
 	// NoFollow gives a hint to ignore following the further actions.
 	NoFollow bool
+	// Outputs asks to forward the outputs instructions of the steps as notifications with Output.
+	// Consumers that read every notification as a status change leave it off.
+	Outputs bool
 }
 
 type GetOptions struct {
@@ -208,6 +214,10 @@ type StatusNotification struct {
 	Ref string
 	// Result stores the latest result change.
 	Result *testkube.TestWorkflowResult
+	// Output is the outputs instruction of a step, which carries the values the step wrote to its outputs
+	// directory. It is sent only when StatusNotificationsOptions.Outputs is set, and a notification with
+	// Output carries nothing else.
+	Output *testkube.TestWorkflowOutput
 }
 
 type IdentifiableError struct {

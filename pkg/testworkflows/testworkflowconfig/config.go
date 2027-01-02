@@ -7,6 +7,7 @@ import (
 
 	testworkflowsv1 "github.com/kubeshop/testkube/api/testworkflows/v1"
 	"github.com/kubeshop/testkube/pkg/api/v1/testkube"
+	"github.com/kubeshop/testkube/pkg/paralleldata"
 )
 
 const (
@@ -19,6 +20,9 @@ type InternalConfig struct {
 	Resource     ResourceConfig     `json:"r,omitempty"`
 	ControlPlane ControlPlaneConfig `json:"c,omitempty"`
 	Worker       WorkerConfig       `json:"W,omitempty"`
+	// ParallelGroups are the parallel steps that finished in the pod that started this one, which
+	// parallel() still reads here. See pkg/paralleldata.
+	ParallelGroups map[string]paralleldata.Group `json:"p,omitempty"`
 }
 
 type ExecutionConfig struct {

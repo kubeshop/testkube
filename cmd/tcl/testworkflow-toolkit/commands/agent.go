@@ -94,10 +94,11 @@ func agentCapabilityError(published []*cloud.Capability, spec testworkflowsv1.St
 }
 
 // agentMachine returns the values that the spec of the step can read. These are the values of the
-// workflow and its steps, and the data of the executions that an earlier step started. The init
-// process resolves the same set for a step that it does not hide.
-func agentMachine(executions expressions.Machine) expressions.Machine {
-	return expressions.CombinedMachines(data.GetBaseTestWorkflowMachine(), data.ExecutionMachine(), executions)
+// workflow and its steps, the data of the executions that an earlier step started, and the data that
+// the workers of an earlier parallel step published. The init process resolves the same set for a
+// step that it does not hide.
+func agentMachine(executions, parallels expressions.Machine) expressions.Machine {
+	return expressions.CombinedMachines(data.GetBaseTestWorkflowMachine(), data.ExecutionMachine(), executions, parallels)
 }
 
 // resolveAgentSpec resolves the expressions in the spec of the step. The processor hides the spec
@@ -580,7 +581,7 @@ func NewAgentCmd() *cobra.Command {
 				toolkitcommon.Fail(&DefinitionError{Subject: agentSubject, Err: err})
 			}
 
-			machine := agentMachine(data.ExecutionDataMachine())
+			machine := agentMachine(data.ExecutionDataMachine(), data.ParallelDataMachine())
 			published, capabilitiesErr := env.ReadCapabilities()
 			resultsDir, _ := expressions.EvalExpression("step.results", machine)
 			step := &agentStep{
