@@ -3,6 +3,7 @@
   "extends": [
     "config:recommended"
   ],
+  "postUpdateOptions": ["gomodTidy"],
   "packageRules": [
     {
       "description": "Projects under test/ are fixtures with pinned framework versions, not product dependencies.",
