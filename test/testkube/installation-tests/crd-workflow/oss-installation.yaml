@@ -9,7 +9,7 @@ metadata:
     testkube.io/description: "Checks that standalone Testkube OSS installs on a fresh kind cluster and can run a workflow."
 spec:
   job:
-    activeDeadlineSeconds: 900
+    activeDeadlineSeconds: 1200 # leaves room to retry the smoke run after a slow install
   system:
     pureByDefault: true
   content:
@@ -55,6 +55,10 @@ spec:
         kubectl apply -f smoke.yaml -n testkube
         kubectl get testworkflow postman-workflow-smoke-junit -n testkube && echo "found" || kubectl get all -n testkube
     - name: Run TestWorkflow
+      # The smoke workflow clones from GitHub inside the kind cluster. That connection is
+      # sometimes reset, and the stalled clone uses up the workflow's 180s deadline.
+      retry:
+        count: 1
       shell: testkube run tw postman-workflow-smoke-junit --watch && echo "executed correctly"
     - name: Dump pod logs and describe
       condition: always
