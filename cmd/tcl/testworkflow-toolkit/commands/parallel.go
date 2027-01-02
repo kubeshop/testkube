@@ -41,6 +41,7 @@ import (
 	"github.com/kubeshop/testkube/pkg/testworkflows/executionworker/executionworkertypes"
 	"github.com/kubeshop/testkube/pkg/testworkflows/testworkflowconfig"
 	"github.com/kubeshop/testkube/pkg/testworkflows/testworkflowprocessor/constants"
+	"github.com/kubeshop/testkube/pkg/testworkflows/testworkflowresolver"
 	"github.com/kubeshop/testkube/pkg/ui"
 )
 
@@ -582,6 +583,9 @@ func (b *ParallelWorkersBuilder) buildSingleWorkerSpec(parallel *testworkflowsv1
 	if markers := executiondata.WithheldMarkersIn(&spec); len(markers) > 0 {
 		return WorkerSpec{}, executiondata.WithheldError(fmt.Sprintf("worker %d of this parallel step", index), markers)
 	}
+
+	// The global template reaches only the main workflow pod; give workers its pod config too.
+	spec.Pod = testworkflowresolver.MergePodConfig(b.cfg.Internal().Execution.GlobalPod.DeepCopy(), spec.Pod)
 
 	tarballs, err := spawn.ProcessTransfer(b.transferSrv, spec.Transfer, machines...)
 	if err != nil {
